@@ -1,0 +1,435 @@
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
+import Markdown from 'react-markdown'
+import gfm from 'remark-gfm'
+import { Lab } from './Lab.js'
+import {
+  ArrowUp,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  CircleHelp,
+  CircleAlert,
+  ShieldCheck,
+  LoaderCircle,
+  MessageCircle,
+  Network,
+  Play,
+  Plus,
+  Square,
+  Users,
+  X,
+} from 'lucide-react'
+import type { Thread, Message } from './shared.js'
+import { call, FileCard, IconBtn, ModelIcon, useRoom, when } from './ui-base.js'
+
+function ThreadCard({ thread }: { thread: Thread }) {
+  const { v, go, dialog } = useRoom()
+  const approval = v.approvals.find((a) => a.thread === thread.id)
+  const question = thread.state === 'Needs reply'
+  const status = approval ? 'Needs approval' : thread.state === 'Idle' ? 'Done' : thread.state
+  const Icon = approval
+    ? ShieldCheck
+    : question
+      ? CircleHelp
+      : status === 'Working'
+        ? LoaderCircle
+        : status === 'Done'
+          ? CheckCircle2
+          : CircleAlert
+  const model = v.models.find((m) => m.id === thread.model)
+  const preview = approval?.title || (question ? thread.messages.at(-1)?.text : undefined)
+  return (
+    <div className="thread-card" data-status={status}>
+      <div className="thread-info" role="status" aria-atomic="true">
+        <div className="flex">
+          <ModelIcon m={model} />
+          <strong>{thread.title}</strong>
+        </div>
+        <div className="thread-meta">
+          <span>
+            <Icon size={13} className={status === 'Working' ? 'loader' : ''} />
+            {status}
+          </span>
+          {model?.label || thread.model}
+        </div>
+      </div>
+      {preview && <div className="thread-preview">{preview}</div>}
+      <div className="thread-links">
+        {approval && <button onClick={() => dialog('approval', approval.id)}>Review</button>}
+        <button aria-label={'Open thread · ' + thread.title} onClick={() => go('Threads', thread.id)}>
+          {question ? 'Reply' : 'Open thread'}
+          <ChevronRight size={14} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Entry({ m }: { m: Message }) {
+  const { v, p, go, notice } = useRoom()
+  const mdl = v.models.find((x) => x.id === m.model),
+    thread = p.threads.find((t) => t.id === m.thread)
+  const copyLink = async (href: string) => {
+    await navigator.clipboard.writeText(href)
+    notice('Link copied')
+  }
+  return (
+    <div className={'entry ' + m.role} title={when(m.at)}>
+      {m.image && <img src={m.image} alt="Attached" />}
+      {m.role === 'tool' ? (
+        <details>
+          <summary className="cut" title="Show tool result">
+            › &nbsp;{m.text.split('\n')[0]?.slice(0, 130) || 'Tool result'}
+          </summary>
+          <pre>{m.text}</pre>
+        </details>
+      ) : m.role === 'agent' ? (
+        <>
+          {m.model && (
+            <div className="stamp flex">
+              <ModelIcon m={mdl} />
+              {mdl?.label || m.model}
+            </div>
+          )}
+          <div className="prose">
+            <Markdown
+              remarkPlugins={[gfm]}
+              components={{
+                a: ({ href, children }) => (
+                  <a
+                    role="button"
+                    tabIndex={0}
+                    title={'Copy link · ' + href}
+                    onClick={() => href && copyLink(href)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && href) void copyLink(href)
+                    }}
+                  >
+                    {children}
+                  </a>
+                ),
+                img: ({ alt }) => <i>{alt || 'Image'}</i>,
+              }}
+            >
+              {m.text}
+            </Markdown>
+          </div>
+        </>
+      ) : m.role === 'handoff' && thread ? (
+        thread === p.threads[0] ? (
+          <button className="backlink" onClick={() => go('Threads', thread.id)}>
+            From coordinator <ChevronRight size={14} />
+          </button>
+        ) : (
+          <ThreadCard thread={thread} />
+        )
+      ) : m.role === 'notice' && m.text === 'Restricted path' ? (
+        'Restricted path · Vector rejected the path in this earlier run. The project root (.) is now supported.'
+      ) : (
+        m.text
+      )}
+      {m.file && (
+        <div>
+          <FileCard file={m.file} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+const drafts = new Map<string, { text: string; image?: string }>()
+export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
+  const { v, p, dialog, stream } = useRoom()
+  const [draft, set] = useState(drafts.get(t.id) || { text: '', image: undefined as string | undefined })
+  const [submitting, busy] = useState(false)
+  const change = (delta: Partial<typeof draft>) => {
+    const d = { ...draft, ...delta }
+    drafts.set(t.id, d)
+    set(d)
+  }
+  const input = useRef<HTMLTextAreaElement>(null),
+    scroll = useRef<HTMLDivElement>(null),
+    stick = useRef(true)
+  const model = v.models.find((m) => m.id === t.model)
+  const active = v.active.includes(t.id),
+    live = active && stream[t.id]
+  const activity = lead ? p.threads.map((thread) => thread.state + thread.messages.length).join() : null
+  useLayoutEffect(() => {
+    const s = scroll.current
+    if (stick.current && s) s.scrollTop = s.scrollHeight
+  }, [t.messages.length, t.state, live, activity])
+  useLayoutEffect(() => {
+    const el = input.current
+    if (el) {
+      el.style.height = 'auto'
+      el.style.height = el.scrollHeight + 'px'
+    }
+  }, [draft.text])
+  const send = async () => {
+    if (!draft.text.trim() || active || submitting) return
+    const imported = !!t.imported && !t.imported.continued
+    if (
+      imported &&
+      !window.confirm(
+        'Continue with ' +
+          (model?.label || t.model) +
+          '? Vector will include recent messages from this imported chat and the current project instructions. The original chat stays unchanged.',
+      )
+    )
+      return
+    busy(true)
+    try {
+      stick.current = true
+      await call('send', {
+        project: p.id,
+        thread: t.id,
+        text: draft.text.trim(),
+        image: draft.image,
+        confirmed: imported,
+      })
+      change({ text: '', image: undefined })
+    } finally {
+      busy(false)
+      input.current?.focus()
+    }
+  }
+  const key = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      void send()
+    }
+  }
+  const attach = async () => {
+    const image = await call('attach')
+    if (image) change({ image })
+  }
+  return (
+    <div className="chat">
+      {lead && v.incidents && <Lab />}
+      <div
+        ref={scroll}
+        className="y-scroll"
+        onScroll={(e) => {
+          const s = e.currentTarget
+          stick.current = s.scrollHeight - s.clientHeight - s.scrollTop < 90
+        }}
+      >
+        {!t.messages.length && !active ? (
+          <div className="blank">
+            {lead ? (
+              <Network className="brand" size={33} strokeWidth={1.6} />
+            ) : (
+              <MessageCircle className="brand" size={30} />
+            )}
+            <h2>{lead ? (p.lab ? 'Vector Lab' : 'What are we working on?') : t.title}</h2>
+            <p>
+              {lead
+                ? p.lab
+                  ? 'Report a bug here or open the bug inbox to review captured errors.'
+                  : p.auto
+                    ? 'Describe your goal. The coordinator can split work across the models on your team.'
+                    : 'Ask your coordinator a question or set up a team to work in parallel.'
+                : 'Work directly with this agent. Each thread has its own conversation.'}
+            </p>
+            {lead && p.lab && (
+              <button className="secondary" onClick={() => dialog('notes', 'instructions')}>
+                Maintenance prompt
+              </button>
+            )}
+            {lead && !p.lab && (
+              <div className="options">
+                <button className="secondary" onClick={() => dialog('team')}>
+                  <Users size={15} />
+                  {p.auto ? 'Manage team' : 'Set up team'}
+                </button>
+                <button className="secondary" onClick={() => dialog('team', 'demo')}>
+                  <Play size={14} />
+                  Try offline demo
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="reading">
+            {t.tasks.length > 0 && !t.messages.some((m) => m.role === 'handoff') && (
+              <div className="taskbox">
+                {t.tasks.map((s, i) => (
+                  <div key={i} className="flex">
+                    {t.state === 'Idle' ? <CheckCircle2 size={15} /> : <Circle size={14} />}
+                    {s}
+                  </div>
+                ))}
+              </div>
+            )}
+            {t.messages.map((m) => (
+              <Entry key={m.id} m={m} />
+            ))}
+            {live && <Entry m={{ role: 'agent', model: t.model, id: 'live', at: Date.now(), text: live }} />}
+            {active && (
+              <div className="flex dim">
+                <LoaderCircle className="loader" size={15} />
+                {t.state === 'Waiting on you' ? 'Waiting for approval' : 'Working…'}
+              </div>
+            )}
+            {t.state === 'Interrupted' && !active && (
+              <div className="flex dim">
+                Interrupted
+                <button
+                  className="secondary"
+                  onClick={() => {
+                    change({
+                      text: 'Continue from the last completed step. Check current state before repeating any actions.',
+                    })
+                    input.current?.focus()
+                  }}
+                >
+                  Draft follow-up
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="composer">
+        {t.imported && !t.imported.continued && (
+          <small className="dim">
+            Imported from {t.imported.provider === 'codex' ? 'Codex' : 'Claude'} · Reply to continue in Vector
+          </small>
+        )}
+        {draft.image && (
+          <div className="attached flex">
+            <img src={draft.image} alt="Image attachment" />
+            <small>Image attached</small>
+            <IconBtn title="Remove image" onClick={() => change({ image: undefined })}>
+              <X size={14} />
+            </IconBtn>
+          </div>
+        )}
+        <div className="inputbox">
+          <IconBtn
+            title={model?.vision ? 'Attach an image' : 'Select a vision model to attach an image'}
+            disabled={!model?.vision || submitting}
+            onClick={attach}
+          >
+            <Plus size={19} />
+          </IconBtn>
+          <textarea
+            aria-label={lead ? 'Coordinator message' : 'Thread message'}
+            ref={input}
+            rows={1}
+            value={draft.text}
+            onKeyDown={key}
+            disabled={submitting}
+            placeholder={lead ? 'Ask a question or start a task…' : 'Reply in thread'}
+            onChange={(e) => change({ text: e.target.value })}
+          />
+          {active ? (
+            <button
+              title="Stop"
+              aria-label="Stop"
+              className="ico send"
+              onClick={() => call('stop', { thread: t.id })}
+            >
+              <Square size={13} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              title="Send"
+              aria-label="Send"
+              className="ico send"
+              onClick={send}
+              disabled={submitting || !draft.text.trim() || (!!draft.image && !model?.vision)}
+            >
+              <ArrowUp size={18} />
+            </button>
+          )}
+        </div>
+        <div className="flex options">
+          {lead ? (
+            <button onClick={() => dialog('team')}>
+              <Users size={14} />
+              {p.auto ? (t.model === 'demo' ? 'Demo team' : 'Team · ' + p.team.length) : 'Solo'}
+            </button>
+          ) : (
+            <span className="grow" />
+          )}
+          <button title="Change model" disabled={active} onClick={() => dialog('models', t.id)}>
+            <ModelIcon m={model} />
+            <span className="cut">{model?.label || t.model}</span>
+            <ChevronDown size={13} />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function Threads() {
+  const { v, p, go, dialog } = useRoom()
+  return (
+    <div className="y-scroll">
+      <section className="view-inner">
+        <div className="flex">
+          <h2 className="grow">Threads</h2>
+          <button className="secondary" onClick={() => dialog('newThread')}>
+            <Plus size={16} />
+            New thread
+          </button>
+        </div>
+        {p.artifacts.length > 0 && (
+          <details open className="section">
+            <summary>Artifacts · {p.artifacts.length}</summary>
+            {p.artifacts.map((f) => (
+              <FileCard key={f} file={f} />
+            ))}
+          </details>
+        )}
+        {p.threads.length === 1 && (
+          <div className="blank" style={{ minHeight: '36vh' }}>
+            <MessageCircle size={25} strokeWidth={1.6} />
+            <h3>No threads yet</h3>
+            <p>Start a separate conversation here or let your coordinator assign work to the team.</p>
+          </div>
+        )}
+        {['Waiting on you', 'Needs reply', 'Working', 'Interrupted', 'Idle'].map((state) => {
+          const rows = p.threads
+            .slice(1)
+            .filter((t) => t.state === state)
+            .reverse()
+          return !rows.length ? null : (
+            <details className="section" open key={state}>
+              <summary>
+                {state} · {rows.length}
+              </summary>
+              {rows.map((t) => (
+                <button key={t.id} className="threadrow flex" onClick={() => go('Threads', t.id)}>
+                  <ModelIcon m={v.models.find((m) => m.id === t.model)} />
+                  <span className="grow cut">
+                    <span>{t.title}</span>
+                    {t.imported && !t.imported.continued && (
+                      <span style={{ marginLeft: 8 }} className="tag">
+                        Imported
+                      </span>
+                    )}
+                    <small className="cut">
+                      {t.messages.at(-1)?.text || v.models.find((m) => m.id === t.model)?.label || t.model}
+                    </small>
+                  </span>
+                  {t.state === 'Working' ? (
+                    <LoaderCircle size={16} className="loader" />
+                  ) : t.state === 'Waiting on you' || t.state === 'Needs reply' ? (
+                    <span className="badge">!</span>
+                  ) : (
+                    <small>{t.messages.length ? when(t.messages.at(-1)!.at) : ''}</small>
+                  )}
+                  <ChevronRight size={15} color="#999" />
+                </button>
+              ))}
+            </details>
+          )
+        })}
+      </section>
+    </div>
+  )
+}

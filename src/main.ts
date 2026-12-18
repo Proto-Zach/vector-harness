@@ -1,0 +1,568 @@
+import { app, BrowserWindow, dialog, ipcMain, shell, session, powerMonitor } from 'electron'
+import { createTray } from './tray.js'
+import { investigate, nextIncident } from './maintenance.js'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import fs from 'node:fs'
+import { Engine, canRemember } from './engine.js'
+import { ProjectImporter } from './importer.js'
+import { claudeProjects } from './import-claude.js'
+import { codexProjects } from './import-codex.js'
+import { exportProjects } from './import-export.js'
+import { Store, project, thread, read, listFiles } from './store.js'
+import { Tools } from './tools.js'
+import { Scheduler } from './schedule.js'
+import { environment } from './environments.js'
+import { APP_NAME } from './brand.js'
+import { Web, endpoint } from './web.js'
+import { execFile } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
+import type { Project } from './shared.js'
+
+const home = fileURLToPath(new URL('..', import.meta.url))
+const page = path.join(home, 'dist', 'index.html')
+app.setName(APP_NAME)
+app.setAppUserModelId('local.vector.workbench')
+const dataDir = app.getPath('userData')
+const manual = new Map<string, AbortController>()
+const isolated = app.commandLine.hasSwitch('user-data-dir')
+const background = process.argv.includes('--background')
+let web: Web, tray: ReturnType<typeof createTray>
+let importer: ProjectImporter
+let checking: Promise<void> | undefined
+let nextRenewalCheck = 0
+const webSettings = path.join(process.env.LOCALAPPDATA || dataDir, 'Vector', 'web.json')
+function checkWeb() {
+  if (isolated || closing) return
+  if (checking) return checking
+  checking = (async () => {
+    if (web.origin) await web.checkForward()
+    if (!web.origin && !closing) {
+      const settings = endpoint(webSettings)
+      if (settings) await web.listen(settings)
+    }
+    if (web.origin && Date.now() >= nextRenewalCheck) {
+      nextRenewalCheck = Date.now() + 86400000
+      renew()
+    }
+  })()
+    .catch((e) => {
+      web.error = String(e.message)
+    })
+    .finally(() => {
+      checking = undefined
+      tray.refresh()
+    })
+  return checking
+}
+function renew() {
+  if (!web.origin || closing) return
+  try {
+    const cert = endpoint(webSettings)?.tls?.cert
+    if (!cert || Date.parse(new X509Certificate(cert).validTo) > Date.now() + 30 * 86400000) return
+    const node = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe')
+    execFile(
+      node,
+      [path.join(home, 'scripts', 'certificate.mjs'), '--renew'],
+      { windowsHide: true },
+      (err) => {
+        if (closing) return
+        try {
+          if (err) throw err
+          const fresh = endpoint(webSettings)?.tls
+          if (fresh) web.reloadCertificate(fresh)
+        } catch {
+          void dialog.showMessageBox(win, {
+            message: 'Vector HTTPS renewal needs attention',
+            detail: 'Check your Vercel CLI sign-in. See the guide for the renewal command.',
+          })
+        }
+      },
+    )
+  } catch {
+    web.error = 'Unable to check certificate expiry.'
+  }
+}
+let win: BrowserWindow, engine: Engine, scheduler: Scheduler
+let closing = false
+function show() {
+  if (!win || win.isDestroyed() || closing) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+function revokeBrowsers() {
+  show()
+  if (
+    dialog.showMessageBoxSync(win, {
+      message: 'Disconnect all browsers and remove all passkeys?',
+      detail: 'Every browser will need a new code from this PC to reconnect.',
+      buttons: ['Cancel', 'Disconnect all'],
+      defaultId: 0,
+      cancelId: 0,
+    }) === 1
+  )
+    web.revoke()
+}
+function quit() {
+  if (closing) return
+  if (engine.active.size || manual.size) {
+    show()
+    if (
+      dialog.showMessageBoxSync(win, {
+        message: 'Stop active work and quit Vector?',
+        detail:
+          'Browser access and scheduled tasks will stop. Remote processes may continue after SSH disconnects.',
+        buttons: ['Keep working', 'Stop and quit'],
+        cancelId: 0,
+        defaultId: 0,
+      }) !== 1
+    )
+      return
+  }
+  closing = true
+  tray.destroy()
+  web.close()
+  for (const key of engine.active.keys()) engine.stop(key)
+  for (const c of manual.values()) c.abort()
+  void Promise.race([engine.tools.cleanup(), new Promise((r) => setTimeout(r, 3500))]).finally(() => {
+    if (!win.isDestroyed()) win.destroy()
+    app.quit()
+  })
+}
+const checkImage = (image?: string) => {
+  if (
+    image !== undefined &&
+    (!/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(image) || image.length > 8 * 1024 * 1024)
+  )
+    throw Error('Attach a JPEG or PNG up to 6 MB.')
+}
+let usageRefresh: NodeJS.Timeout | undefined
+function start(p: Project, key: string, text: string, image?: string) {
+  const t = engine.find(p, key),
+    m = engine.model(t.model)
+  if (engine.active.has(t.id)) throw Error('Thread already running.')
+  if (!text.trim() || text.length > 32000) throw Error('Enter a message up to 32,000 characters.')
+  checkImage(image)
+  if (image && !m.vision) throw Error('This model does not accept images.')
+  void engine
+    .run(p, t, text, image)
+    .then(() => {
+      if (closing || isolated || m.provider === 'demo' || m.provider === 'ollama') return
+      clearTimeout(usageRefresh)
+      usageRefresh = setTimeout(() => {
+        if (!closing) void engine.refresh().catch(() => {})
+      }, 5000).unref()
+    })
+    .catch((e) => console.error(e.message))
+}
+async function route(op: string, d: any, remote = false) {
+  try {
+    return await dispatch(op, d, remote)
+  } catch (error) {
+    if (
+      !closing &&
+      op !== 'view' &&
+      op !== 'rendererFault' &&
+      !(op === 'send' && error instanceof Error && error.message.startsWith('Confirm sharing')) &&
+      !op.startsWith('import') &&
+      engine.all().some((x) => x.lab) &&
+      !engine.store.projects.get(d?.project || engine.chosen)?.lab
+    ) {
+      engine.incidents.record(remote ? 'browser' : 'desktop', op, error)
+      engine.notify(null)
+    }
+    throw error
+  }
+}
+function runInvestigation(p: Project, id: number) {
+  const item = engine.incidents.list().find((x) => x.id === id)
+  if (!item || !p.lab) throw Error('Issue unavailable.')
+  const model = engine.model(p.threads[0].model)
+  if (!model.tools) throw Error('Select a coordinator with tools to investigate issues.')
+  investigate(p, item, (t, prompt) => start(p, t.id, prompt))
+}
+function rendererFault(source: string) {
+  if (!closing && engine.all().some((p) => p.lab) && !engine.store.projects.get(engine.chosen)?.lab) {
+    engine.incidents.record('renderer', source, '')
+  }
+}
+async function dispatch(op: string, d: any, remote = false) {
+  if (closing) throw Error('Closing Vector')
+  if (remote && op.startsWith('import')) throw Error('Import projects from the desktop.')
+  switch (op) {
+    case 'importScan': {
+      const profile = isolated ? path.join(dataDir, 'import-profile') : app.getPath('home')
+      const sources = await Promise.allSettled([claudeProjects(profile), codexProjects(profile)])
+      return importer.preview(
+        sources.flatMap((s) => (s.status === 'fulfilled' ? s.value : [])),
+        sources.flatMap((s, i) =>
+          s.status === 'rejected' ? [(i ? 'Codex' : 'Claude') + ' local project index unavailable.'] : [],
+        ),
+      )
+    }
+    case 'importExport': {
+      const { filePaths } = await dialog.showOpenDialog(win, {
+        title: 'Open Claude export',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Claude export', extensions: ['json', 'zip'] }],
+      })
+      if (!filePaths.length) return null
+      const { projects, warnings } = await exportProjects(filePaths)
+      return importer.preview(projects, warnings)
+    }
+    case 'importClear':
+      if (typeof d.scan === 'string' && d.scan) importer.clear(d.scan)
+      return
+    case 'importProjects': {
+      const result = await importer.commit(d)
+      engine.notify(null)
+      return result
+    }
+    case 'rendererFault':
+      rendererFault('error')
+      return
+    case 'pair': {
+      if (!web.origin) await checkWeb()
+      if (!web.origin) {
+        await dialog.showMessageBox(win, {
+          message: 'Browser access unavailable',
+          detail: web.error || 'See the setup guide to enable private Tailscale access.',
+        })
+        return
+      }
+      const code = web.issue()
+      const result = await dialog.showMessageBox(win, {
+        message: 'Pair a trusted browser  ·  ' + code,
+        detail:
+          web.origin +
+          '\n\nConnect to Tailscale and enter this code within three minutes. Only pair a trusted browser. It can read projects, run commands and approve requests as you. Pairing survives restarts and renews for a year with use.\n\nFor remote recovery, choose Connections → Add passkey on your phone within ten minutes of pairing.',
+        buttons: ['Done', 'Disconnect all browsers'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (result.response === 1) revokeBrowsers()
+      return
+    }
+    case 'view':
+      return engine.view()
+    case 'refresh':
+      return engine.refresh()
+    case 'guide':
+      return shell.openPath(path.join(home, 'GUIDE.html'))
+    case 'loginClaude': {
+      const err = await shell.openPath(path.join(home, 'Claude Sign In.cmd'))
+      if (err) throw Error(err)
+      return
+    }
+    case 'attach': {
+      const file = (
+        await dialog.showOpenDialog(win, {
+          properties: ['openFile'],
+          filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg'] }],
+        })
+      ).filePaths[0]
+      if (!file) return
+      if (fs.statSync(file).size > 6e6) throw Error('Image exceeds 6 MB.')
+      return (
+        'data:image/' +
+        (/\.png$/i.test(file) ? 'png' : 'jpeg') +
+        ';base64,' +
+        fs.readFileSync(file).toString('base64')
+      )
+    }
+    case 'choose': {
+      const root = (
+        await dialog.showOpenDialog(win, {
+          title: 'Choose a project folder',
+          properties: ['openDirectory', 'createDirectory'],
+        })
+      ).filePaths[0]
+      if (!root) return
+      const item = project(root, d.name || '')
+      const p = engine.all().find((p) => p.root.toLowerCase() === item.root.toLowerCase()) || item
+      engine.chosen = p.id
+      engine.changed(p)
+      return p.id
+    }
+    case 'stop':
+      engine.stop(d.thread)
+      return
+    case 'approve':
+      engine.approve(d.id, d.decision)
+      return
+  }
+  const p = engine.get(d.project)
+  if (op.startsWith('schedule')) return scheduler.handle(op, d)
+  if (op.startsWith('environment')) {
+    const answer = await environment(engine.store, p, op, d, path.join(dataDir, 'drafts'))
+    if (op === 'environmentCreate' || op === 'environmentApply') engine.notify(null)
+    return answer
+  }
+  switch (op) {
+    case 'investigate':
+      return runInvestigation(p, d.id)
+    case 'resolveIncident':
+      if (!p.lab) throw Error('Open Vector Lab first.')
+      engine.incidents.resolve(d.id)
+      engine.notify(null)
+      return
+    case 'windows':
+      return engine.desktop.windows()
+    case 'sharedWindow':
+      return engine.desktop.owner === p.id ? engine.desktop.target : undefined
+    case 'shareWindow':
+      await engine.desktop.select(p.id, d.id)
+      engine.notify(null)
+      return
+    case 'select':
+      engine.chosen = p.id
+      engine.notify(null)
+      return
+    case 'reveal':
+      return shell.openPath(p.root)
+    case 'settings': {
+      const a = d.patch
+      if (p.lab && typeof a.watch === 'boolean') p.watch = a.watch
+      for (const key of ['name', 'instructions', 'memory'] as const)
+        if (typeof a[key] === 'string') p[key] = a[key].trim().slice(0, key === 'name' ? 100 : 32000)
+      for (const key of ['auto', 'trusted', 'pinned'] as const)
+        if (typeof a[key] === 'boolean') p[key] = a[key]
+      if (Array.isArray(a.team))
+        p.team = a.team.filter((id: string) => engine.models.some((m) => m.id === id))
+      break
+    }
+    case 'newThread': {
+      const t = thread(
+        (d.title || 'New thread').slice(0, 100),
+        engine.model(d.model || p.threads[0].model).id,
+      )
+      p.threads.push(t)
+      engine.changed(p)
+      return t.id
+    }
+    case 'model': {
+      const t = engine.find(p, d.thread)
+      if (engine.active.has(t.id)) throw Error('Wait for this thread to finish or stop it first.')
+      const m = engine.model(d.model)
+      if (remote && t.model !== m.id && t.messages.length && m.provider !== 'demo' && !d.confirmed)
+        throw Error('Confirm conversation sharing before switching models.')
+      if (!remote && t.model !== m.id && t.messages.length && m.provider !== 'demo') {
+        const answer = await dialog.showMessageBox(win, {
+          type: 'question',
+          message: 'Continue this conversation with ' + m.label + '?',
+          detail:
+            'Future replies will use this project’s instructions, memory and prior messages, which may contain sensitive summaries. Raw tool results from other models are excluded.',
+          buttons: ['Cancel', 'Switch'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (answer.response !== 1) return
+      }
+      if (!engine.active.has(t.id)) t.model = m.id
+      break
+    }
+    case 'send': {
+      const imported = engine.find(p, d.thread).imported
+      if (imported && !imported.continued && !d.confirmed)
+        throw Error('Confirm sharing the imported conversation before continuing.')
+      start(p, d.thread, d.text, d.image)
+      return
+    }
+    case 'list':
+      return listFiles(p, d.folder)
+    case 'read':
+      return read(p, d.file)
+    case 'write': {
+      const hash = engine.store.write(p, d.file, d.text, d.hash)
+      engine.notify(null)
+      return hash
+    }
+    case 'history':
+      return engine.store.history(p, d.file)
+    case 'version':
+      return engine.store.version(p, d.file, d.id)
+    case 'host': {
+      if (!engine.tools.hosts().includes(d.host) && !p.hosts.includes(d.host))
+        throw Error('Unknown SSH alias.')
+      p.hosts = p.hosts.filter((h) => h !== d.host)
+      if (d.enabled) p.hosts.push(d.host)
+      else p.grants = p.grants.filter((g) => g.host !== d.host)
+      break
+    }
+    case 'revoke':
+      p.grants = p.grants.filter((g) => g.cmd !== d.cmd || g.host !== d.host)
+      break
+    case 'cancelTool':
+      manual.get(p.id)?.abort()
+      return
+    case 'terminal':
+    case 'browser': {
+      if (manual.has(p.id)) throw Error('A manual tool is already running.')
+      const controller = new AbortController()
+      manual.set(p.id, controller)
+      try {
+        if (op === 'browser') {
+          if (engine.busyBrowser.has(p.id) && !['pause', 'close'].includes(d.action))
+            throw Error('Agent is using the browser. Take over first.')
+          return await engine.tools.browser(p, d.action, d.value || '', controller.signal)
+        }
+        if (d.remember && !canRemember(d.cmd))
+          throw Error('This command needs individual review. Uncheck Save and run once.')
+        if (d.remember && !p.grants.some((g) => g.cmd === d.cmd && g.host === d.host)) {
+          const answer = remote
+            ? { response: d.confirmed ? 1 : 0 }
+            : await dialog.showMessageBox(win, {
+                type: 'question',
+                message: 'Allow agents to run this exact command without asking?',
+                detail:
+                  (d.host || 'Local PowerShell') +
+                  '\n' +
+                  d.cmd +
+                  '\n\nCommands have your account permissions. A script’s contents can change. Output sharing requires separate approval.',
+                buttons: ['Cancel', 'Save and run'],
+                defaultId: 0,
+                cancelId: 0,
+              })
+          if (answer.response !== 1) return 'Cancelled.'
+          p.grants.push({ host: d.host, cmd: d.cmd, providers: [] })
+          engine.changed(p)
+        }
+        return await engine.tools.run(p, d.host, d.cmd, controller.signal, (text) =>
+          engine.notify({ thread: 'tool:' + p.id, text }),
+        )
+      } finally {
+        manual.delete(p.id)
+      }
+    }
+    default:
+      throw Error('Unknown operation')
+  }
+  engine.changed(p)
+}
+
+async function open() {
+  session.defaultSession.setPermissionRequestHandler((_w, _p, done) => done(false))
+  session.defaultSession.setPermissionCheckHandler(() => false)
+  const db = new Store(path.join(dataDir, 'workspace.sqlite'))
+  importer = new ProjectImporter(
+    db,
+    path.join(isolated ? dataDir : app.getPath('documents'), 'Vector Imports'),
+    (key) => manual.has(key) || [...engine.active.values()].some((run) => run.project === key),
+  )
+  web = new Web(home, (op, data) => route(op, data, true), db.db)
+  engine = new Engine(db, new Tools(path.join(dataDir, 'browser-profiles')), (e) => {
+    if (!closing) web.send(e)
+    if (!closing && win && !win.isDestroyed()) win.webContents.send('activity', e)
+  })
+  scheduler = new Scheduler(
+    db.db,
+    (pid, model, prompt, title) => {
+      const p = engine.get(pid)
+      if ([...engine.active.values()].filter((x) => x.project === pid).length >= 3)
+        throw Error('Project is busy.')
+      const t = thread(title, engine.model(model).id)
+      p.threads.push(t)
+      start(p, t.id, prompt)
+    },
+    () => engine.notify(null),
+  )
+  win = new BrowserWindow({
+    width: 1550,
+    height: 950,
+    minWidth: 850,
+    minHeight: 570,
+    backgroundColor: '#191919',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { height: 44, color: '#191919', symbolColor: '#eeeeee' },
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(home, 'out', 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: false,
+    },
+  })
+  win.setMenu(null)
+  win.webContents.on('render-process-gone', (_, details) => {
+    if (details.reason !== 'clean-exit') rendererFault('render-process-gone')
+  })
+  win.webContents.on('unresponsive', () => rendererFault('unresponsive'))
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (e) => e.preventDefault())
+  ipcMain.handle('room', (e, op, data) => {
+    if (
+      e.sender !== win.webContents ||
+      e.senderFrame !== win.webContents.mainFrame ||
+      e.senderFrame.url !== pathToFileURL(page).href
+    )
+      throw Error('Untrusted sender')
+    return route(op, data)
+  })
+  tray = createTray({
+    isolated,
+    home,
+    show,
+    quit,
+    pair: () => {
+      show()
+      void route('pair', {})
+    },
+    revoke: revokeBrowsers,
+    status: () => web.origin || (web.error ? 'Browser offline · retrying' : 'Browser access unavailable'),
+  })
+  win.on('session-end', () => {
+    closing = true
+    web.close()
+  })
+  app.on('before-quit', (event) => {
+    if (closing) return
+    event.preventDefault()
+    quit()
+  })
+  win.on('close', (event) => {
+    if (closing) return
+    event.preventDefault()
+    if (process.platform === 'win32' && (!isolated || background)) win.hide()
+    else quit()
+  })
+  await win.loadFile(page)
+  if (!background) show()
+  if (!isolated) {
+    void checkWeb()
+    setInterval(checkWeb, 30000).unref()
+    powerMonitor.on('resume', checkWeb)
+  }
+  await engine.refresh()
+  setInterval(() => {
+    if (closing) return
+    scheduler.tick()
+    const lab = engine.all().find((p) => p.lab && p.watch)
+    if (!lab || manual.has(lab.id)) return
+    const incident = nextIncident(lab, engine.incidents.list())
+    if (incident) {
+      try {
+        runInvestigation(lab, incident.id)
+      } catch {
+        lab.watch = false
+        engine.changed(lab)
+      }
+    }
+  }, 15000).unref()
+}
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', (_, argv) => {
+    if (!argv.includes('--background')) show()
+  })
+  app.on('window-all-closed', () => app.quit())
+  app
+    .whenReady()
+    .then(open)
+    .catch((err) => {
+      dialog.showErrorBox('Vector', String(err))
+      app.exit(1)
+    })
+}

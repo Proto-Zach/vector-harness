@@ -1,0 +1,89 @@
+.vector-tools {
+  overflow: auto;
+  min-height: 0;
+  padding: 30px clamp(16px, 5%, 80px);
+  flex: 1;
+  line-height: 1.55;
+}
+.vector-tools h2,
+.vector-tools label,
+.vector-tools form,
+.vt-browser,
+.vt-grant {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.vector-tools h2 {
+  font-size: 21px;
+  margin-bottom: 12px;
+}
+.vector-tools h3 {
+  margin: 24px 0 10px;
+}
+.vector-tools p,
+.vector-tools label,
+.vector-tools code {
+  color: var(--muted);
+  margin: 8px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.vector-tools form {
+  margin: 20px 0 10px;
+}
+.vector-tools form input,
+.vt-grant button:first-child {
+  font:
+    13px/1.55 Consolas,
+    monospace;
+  flex: 1;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vector-tools form input {
+  padding: 10px 12px;
+}
+.vector-tools form button {
+  background: #e5e4e2 !important;
+  color: #232323;
+  height: 40px;
+  padding: 0 15px;
+}
+.vt-hosts select {
+  width: 100%;
+  margin-top: 10px;
+}
+.vt-browser button {
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.vector-tools pre {
+  padding: 16px;
+  font:
+    13px/1.6 Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #111;
+  border-radius: 9px;
+  margin-top: 18px;
+  user-select: text;
+}
+.vector-tools img {
+  margin-top: 20px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.vector-tools .vt-err {
+  color: #ffad9b;
+}
+.vt-grant {
+  border-top: 1px solid var(--line);
+  padding: 5px 0;
+}
+.vt-grant small {
+  color: #aaa;
+}

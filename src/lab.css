@@ -1,0 +1,123 @@
+.lab {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  max-height: min(285px, 40%, calc(var(--visible-height, 100dvh) * 0.32));
+  min-height: 36px;
+  border-bottom: 1px solid var(--line);
+  color: #d2d2d2;
+  font-size: 13px;
+  background: #1d1d1d;
+}
+.lab-heading {
+  width: 100%;
+  min-height: 35px;
+  flex-shrink: 0;
+  gap: 7px;
+  padding: 0 13px;
+  border-radius: 0;
+}
+.lab-heading > svg:first-child {
+  color: #bbaefa;
+}
+.lab-heading[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
+}
+.lab-count {
+  background: #393939;
+  color: #dedede;
+  border-radius: 8px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lab-status {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+.lab-status[data-active='true'] {
+  color: #7bd7b2;
+}
+.lab-body {
+  padding: 0 14px 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.lab-switch {
+  width: 100%;
+  justify-content: space-between;
+  padding: 7px 0;
+  font-weight: 500;
+}
+.lab-switch span {
+  border-radius: 20px;
+  width: 30px;
+  padding: 3px;
+  background: #555;
+}
+.lab-switch span::before {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 12px;
+  background: #eee;
+  border-radius: 50%;
+}
+.lab-switch[aria-checked='true'] span {
+  background: #428369;
+}
+.lab-switch[aria-checked='true'] span::before {
+  margin-left: auto;
+}
+.lab p,
+.lab small {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #b4b4b4;
+}
+.lab p {
+  margin: 0 0 9px;
+}
+.lab article,
+.lab-empty {
+  border-top: 1px solid var(--line);
+  padding: 9px 0 6px;
+}
+.lab-label,
+.lab-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lab-label {
+  justify-content: space-between;
+}
+.lab-label span {
+  color: #ebb691;
+  flex-shrink: 0;
+}
+.lab-actions {
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+.lab-actions button {
+  font-size: 12px;
+  padding: 5px 9px;
+}
+.lab-actions button:first-child {
+  color: #aecfff;
+  background: #263244;
+}
+.lab-actions button:first-child:hover:enabled {
+  background: #334661;
+}
+@media (pointer: coarse) {
+  .lab {
+    min-height: 41px;
+  }
+  .lab button {
+    min-height: 40px;
+  }
+}

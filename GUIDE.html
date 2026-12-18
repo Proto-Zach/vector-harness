@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Vector · Field guide</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        color-scheme: dark;
+        background: #181818;
+        color: #eee;
+        font:
+          16px/1.65 'Segoe UI',
+          sans-serif;
+      }
+      body {
+        max-width: 850px;
+        padding: 30px clamp(18px, 5vw, 70px) 80px;
+        margin: auto;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 600;
+      }
+      header svg {
+        color: #b7a4ff;
+      }
+      h1,
+      h2 {
+        line-height: 1.17;
+        letter-spacing: -0.035em;
+      }
+      h1 {
+        font-size: clamp(36px, 6vw, 55px);
+        margin-bottom: 12px;
+      }
+      h2 {
+        margin-top: 48px;
+        font-size: 29px;
+        border-top: 1px solid #363636;
+        padding-top: 26px;
+      }
+      h3 {
+        margin: 28px 0 6px;
+      }
+      p,
+      li {
+        color: #c4c3c4;
+      }
+      li {
+        margin-bottom: 9px;
+      }
+      b,
+      strong {
+        color: #faf9fb;
+        font-weight: 600;
+      }
+      code {
+        background: #303030;
+        padding: 2px 5px;
+        border-radius: 4px;
+        overflow-wrap: anywhere;
+      }
+      nav {
+        display: flex;
+        gap: 15px;
+        flex-wrap: wrap;
+      }
+      a {
+        color: #a4c9ff;
+      }
+      blockquote,
+      aside {
+        background: #232323;
+        padding: 17px 21px;
+        border-left: 3px solid #ae9bf3;
+        margin: 20px 0;
+        border-radius: 3px 10px 10px 3px;
+      }
+      aside {
+        border-color: #81bfa3;
+      }
+      .flow {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .flow b {
+        padding: 10px 14px;
+        background: #272727;
+        border: 1px solid #404040;
+        border-radius: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <svg width="25" height="25" viewBox="0 0 32 32">
+        <path fill="currentColor" d="M2 8.5 30 2 18 30l-4-12L2 8.5Z" />
+        <path fill="none" stroke="#202020" stroke-width="2" d="m13 19 16-16" />
+      </svg>
+      Vector &nbsp; / &nbsp; Getting started
+    </header>
+    <h1>Run your first team.</h1>
+    <p>Virtual Engineering Companion for Task Optimization and Research</p>
+    <nav>
+      <a href="#start">First project</a><a href="#agents">Connections</a><a href="#how">How it works</a
+      ><a href="#tools">Tools</a><a href="#remote">Remote access</a>
+    </nav>
+    <h2 id="start">1. Try a rehearsal</h2>
+    <p>
+      Launch <b>Vector.cmd</b> on your PC. After the first launch, Vector starts in the system tray when
+      you sign in to Windows. <b>X</b> hides the window. Click the tray icon or launch Vector again to
+      reopen it. Right-click the icon to change <b>Start with Windows</b> or choose <b>Quit Vector</b>
+      to stop the app and remote access.
+    </p>
+    <ol>
+      <li>
+        Open <b>New project</b> on the Windows app. Select a folder you want to work in. Start with a small
+        folder containing a few non-sensitive files.
+      </li>
+      <li>
+        Choose <b>Try offline demo</b>, then <b>Start offline demo</b>. The demo uses scripted responses. No
+        inference or file changes are involved.
+      </li>
+      <li>
+        Watch the coordinator create two conversations. Open the review thread and follow the link back to the
+        coordinator. Each conversation has its own history and model selector.
+      </li>
+      <li>
+        Select <b>Demo team</b> under the composer to switch back to live models. Choose the coordinator,
+        enable delegation and select the workers it can call. Save the team.
+      </li>
+    </ol>
+    <aside>
+      Press <b>Ctrl+K</b> to search. <b>Ctrl+B</b> toggles the sidebar. Use <b>Shift+Enter</b> to add a line
+      in a message. Drag a vertical divider to change column widths.
+    </aside>
+    <h2>Bring existing projects into Vector</h2>
+    <ol>
+      <li>On Windows, open <b>Projects → Import from Claude or Codex</b>. You can also start from
+        <b>New project</b>. Only the desktop app can scan this PC.</li>
+      <li>Search the local Claude Cowork, Claude Code and Codex entries. For an exported Claude
+        project, choose <b>Open export</b> and select a ZIP, project JSON, or multiple project and
+        conversation JSON files together. Chats without a project reference stay in a separate group.</li>
+      <li>Check the folders and project names. Vector opens existing folders in place.
+        Folderless entries get a new directory under <b>Documents → Vector Imports</b>.
+        A multi-folder Codex project has a separate choice for each local folder.</li>
+      <li>Choose any instructions, conversations or exported text documents you want.
+        These start unchecked. Review the source before including instructions. Models receive them
+        with future requests. A matching project keeps its original settings and instructions.</li>
+      <li>Choose <b>Import</b>, then <b>Open project</b>. Open a conversation in Threads to read it.
+        Vector asks before your first reply sends recent history to a model. Imported content is
+        available to your paired browsers.</li>
+    </ol>
+    <p>
+      Imports are local text snapshots. Reimporting skips chats that were already copied.
+      Very long chats may contain only recent messages. Attachments, model reasoning, tool runs,
+      login credentials and permissions are excluded. Plain messages can still contain sensitive
+      text. Cloud-only Codex projects and conversations that have no local records are unavailable.
+    </p>
+    <h2 id="agents">2. Choose your agents</h2>
+    <p>
+      Open <b>Connections</b> to see the current sign-in checks. Refresh after logging in. Model lists
+      describe candidates. Only a successful response verifies access to a specific model.
+    </p>
+    <ul>
+      <li>
+        <b>Codex</b> uses the installed Codex command-line program and your ChatGPT sign-in. If needed, run
+        <code>codex login</code> from PowerShell or sign in through the Codex app.
+      </li>
+      <li>
+        <b>Claude Code</b> uses the official local CLI. Choose <b>Sign in with Claude</b> in the desktop
+        Connections panel and complete Anthropic’s flow. A Claude Desktop session alone may be insufficient.
+        If necessary, use <code>.\node_modules\.bin\claude.cmd auth login</code> from the project source
+        directory.
+      </li>
+      <li>
+        <b>Ollama</b> connects to the local service on port 11434. Vision models can review JPEG or PNG
+        attachments. Use the plus button beside your message. Models without tool support are reviewers. Give
+        them the relevant text or image directly.
+      </li>
+    </ul>
+    <p>
+      Live requests use your provider's plan limits and any provider-side extra usage settings. Each worker
+      and tool round can generate more usage. Vector has no automatic API-key fallback.
+    </p>
+    <p>
+      <b>Plan usage</b> opens Connections. Usage percentages and reset times come from the providers.
+      Choose Refresh to update them. Token counts cover responses recorded by this installation since
+      tracking began, including worker and tool turns. The totals include cached input.
+    </p>
+    <h2>Follow worker threads</h2>
+    <p>
+      The coordinator shows one status card per thread. Choose <b>Open thread</b> for its result,
+      <b>Reply</b> to answer a question, or <b>Review</b> to inspect a permission request.
+      Answering a question continues the worker thread. The card updates in the coordinator chat.
+    </p>
+    <h2>Vector Lab</h2>
+    <p>
+      Open <b>Bug inbox</b> in Vector Lab to pause automatic investigations, inspect grouped errors
+      and start a manual investigation. Automatic investigations use your selected model and start
+      at most once every five minutes, one thread per new issue. Lab receives the operation, category
+      and count. Chats and raw errors stay out of these reports. Report visual issues or unexpected
+      behavior directly in the Lab chat if they produce no error.
+    </p>
+    <p>
+      Review changes and test them before deploying. The Lab follows existing approval settings.
+      Dismiss resolved items so a recurrence can trigger a fresh investigation.
+    </p>
+    <h2 id="how">3. See the two loops</h2>
+    <div class="flow"><b>Your question</b> → <b>Coordinator</b> → <b>Workers</b> → <b>Summary</b></div>
+    <p>
+      The coordinator sends a short assignment to each worker. A team can start up to three workers in
+      parallel, with a maximum of ten assignments per coordinator request. Workers cannot spawn another team.
+      You can also create independent threads and address them directly.
+    </p>
+    <div class="flow"><b>Model</b> → <b>Request a tool</b> → <b>Permission</b> → <b>Result</b> ↺</div>
+    <p>
+      A model asks Vector to take an action. Vector checks the arguments and permissions, runs the tool, then
+      sends the result back. Expand the tool entries to inspect what happened. The loop ends with a reply, a
+      stop, an error, or the 16-step limit. A model can occasionally answer in plain text instead of
+      requesting a tool. Check the recorded action and the saved file before relying on the result.
+    </p>
+    <h3>Try extending Vector</h3>
+    <p>
+      Open the Vector source folder. Use <b>+ → Environments</b> to make a draft containing
+      <code>src/ui-chat.tsx</code> and <code>src/style.css</code>. Set up your team in the draft, then try
+      this request.
+    </p>
+    <blockquote>
+      Help me add a copy button to assistant messages. Assign one worker to read the chat component and
+      propose an accessible interaction. Ask a second worker to review the CSS for small screens. Combine the
+      results and ask me before editing any files.
+    </blockquote>
+    <p>
+      Use <b>Context</b> to set instructions and memory. All new model requests receive those notes. Agents
+      can propose a memory update, which you approve. Keep secrets out of shared notes. Recent history is
+      bounded, so put lasting decisions there.
+    </p>
+    <h2 id="tools">4. Control the workspace</h2>
+    <h3>Files and environments</h3>
+    <p>
+      By default, review agent file requests. Trusting a folder in project settings allows direct reads and
+      writes. Content read by a cloud agent leaves this computer. Use Context to create or edit UTF-8 text
+      files up to 1 MB. Agent reads are limited to 32,000 characters. Open History in the editor to restore a
+      previous version and save it.
+    </p>
+    <p>
+      Drafts copy up to 50 selected text files totaling 8 MB. Review changes individually and apply them from
+      Environments. Conflicting edits are blocked. Deletions stay local to the draft. Drafts separate files
+      only. They provide no operating-system isolation for commands.
+    </p>
+    <h3>Browser and Desktop</h3>
+    <p>
+      The project browser opens in its own window on the PC, with a separate persistent sign-in profile. Take
+      control before signing in and resume when ready. Snapshot shows the page and numbered controls. Agent
+      browser requests require confirmation. Unexpected page instructions can be misleading. Review what each
+      action would do.
+    </p>
+    <p>
+      Desktop works with accessible controls exposed by Notepad, Calculator, Paint and WordPad. Share a window
+      from the Windows app. Only one project can hold it. Inspect returns text and available controls. Press
+      invokes a button and Replace overwrites an editable field. Review each request. Stop sharing when
+      finished.
+    </p>
+    <h3>Terminal and Servers</h3>
+    <p>
+      Terminal runs one PowerShell command at a time. Servers reads named aliases from
+      <code>%USERPROFILE%\.ssh\config</code>. Verify host keys and configure key-based sign-in with Windows
+      OpenSSH before enabling a host. Supply the alias and command in your request. Every connection is new.
+      Stopping SSH may leave a remote process running.
+    </p>
+    <p>
+      Commands can access anything allowed to your local or remote account. Only save exact commands that you
+      understand, including scripts they invoke. Cloud output sharing is a separate permission. Filtering
+      cannot catch every sensitive value. Revoke saved grants from the relevant tool tab.
+    </p>
+    <h3>Scheduled tasks and custom views</h3>
+    <p>
+      Scheduled tasks run in their own threads while this PC is awake and Vector is running, even in the tray.
+      Choose a model and a daily, weekly or interval schedule. Check the first run. Missed runs are skipped.
+      Custom view saves filters by text, status and model in the current device's browser storage.
+    </p>
+    <h2 id="remote">5. Use Vector away from the desk</h2>
+    <ol>
+      <li>Keep the PC awake and Vector running. Connect both devices to the same Tailscale network.</li>
+      <li>
+        On your PC, right-click the Vector tray icon and choose <b>Pair browser</b>. On the other device visit
+        <a href="https://vector.zacharycroberts.com">vector.zacharycroberts.com</a> and enter the eight-digit
+        code within three minutes. If DNS still points to another site, wait for cache expiry. Never submit
+        the code on another hostname or an untrusted certificate.
+      </li>
+      <li>
+        To add an optional passkey, choose <b>Connections → Add passkey</b> in the browser within ten minutes
+        of pairing by code. A passkey lets you sign in remotely if you clear cookies. If you miss the setup
+        window, sign out and pair again with a new code.
+      </li>
+      <li>
+        Use <b>Coordinator</b> and <b>Workspace</b> to switch panes on phones. The project selection is shared
+        with the desktop. Create projects, sign in to model providers and select native windows on the PC.
+      </li>
+    </ol>
+    <aside>
+      Pair only devices you control. A paired browser has access to all your projects and can approve actions
+      and run commands on this computer. <b>Sign out</b> ends just that browser session. If you lose a
+      device, right-click the tray icon and choose <b>Disconnect all browsers</b>. This revokes every
+      session and removes all registered passkeys from Vector.
+    </aside>
+    <p>
+      Your browser stays paired across restarts. Its session cookie lasts 365 days. Vector renews the
+      expiry on use at most once a day and stores a digest of the session token in SQLite on your PC.
+    </p>
+    <h3>If Vector is offline</h3>
+    <p>
+      After a reboot, sign in to Windows first. If Vector is missing from the tray, launch
+      <b>Vector.cmd</b>. Check the tray menu for remote access status. Access works only over Tailscale.
+      Vector retries automatically after service failures. If it stays offline, check that Tailscale
+      Serve port 443 is free and your DNS provider allows private addresses.
+    </p>
+    <p>
+      Vector checks for certificate renewal at startup and daily while running. Renewal needs current Vercel CLI
+      access. To retry, run <code>node scripts/certificate.mjs --renew</code> from the source directory and
+      restart Vector.
+    </p>
+    <p>
+      Project history, local snapshots, attachments and browser profiles live under
+      <code>%APPDATA%\Vector</code>. Protect your Windows account. To turn off web access, choose <b>Quit Vector</b>,
+      rename <code>%LOCALAPPDATA%\Vector\web.json</code> to <code>web.disabled.json</code>, and relaunch.
+    </p>
+  </body>
+</html>

@@ -1,0 +1,85 @@
+.env-panel {
+  width: min(100%, 960px);
+  margin: 0 auto;
+  padding: 24px clamp(18px, 4vw, 55px);
+  overflow-wrap: anywhere;
+}
+.env-panel p {
+  color: var(--muted);
+  margin: 15px 0 22px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.env-panel p.env-error {
+  color: #f1a89b;
+}
+.env-panel article {
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.env-panel article .flex {
+  margin-top: 5px;
+}
+.env-panel .env-empty {
+  padding: 28px 10%;
+  text-align: center;
+  border-top: 1px solid var(--line);
+}
+.env-form > label {
+  display: grid;
+  gap: 6px;
+  margin-top: 22px;
+}
+.env-form summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--muted);
+}
+.env-form details {
+  margin: 14px 0;
+}
+.env-form details label,
+.env-picker label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.env-picker {
+  max-height: 35vh;
+  overflow: auto;
+  background: var(--panel);
+  border-radius: 10px;
+  margin: 10px 0;
+  padding: 8px;
+}
+.env-picker label:hover {
+  background: #303030;
+}
+.env-picker button,
+.env-change {
+  display: flex;
+  width: 100%;
+  white-space: normal;
+  min-height: 34px;
+}
+.env-preview {
+  margin-top: 20px;
+}
+.env-preview > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.env-preview pre {
+  max-height: 50vh;
+  overflow: auto;
+  background: #121212;
+  padding: 12px;
+  border-radius: 8px;
+  margin-top: 6px;
+  user-select: text;
+}

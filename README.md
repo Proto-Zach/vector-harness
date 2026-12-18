@@ -1,0 +1,58 @@
+# Vector
+
+Virtual Engineering Companion for Task Optimization and Research
+
+A personal Windows desktop app for folder-based projects, agent teams and remote access. Open [the guide](GUIDE.html) for the walkthrough.
+
+## Development
+
+Use Node 24 on 64-bit Windows with the .NET Framework 4 compiler, Edge or Chrome, Git and OpenSSH. From PowerShell run the following.
+
+```powershell
+npm.cmd ci
+npx.cmd playwright install webkit
+npm.cmd test
+npm.cmd run smoke
+npm.cmd start
+```
+
+Double-click **Vector.cmd** for subsequent launches. Rebuild after editing source. The browser UI and desktop UI use the same React source.
+
+## Windows startup
+
+The first normal launch enables **Start with Windows** for your account. Vector starts in the system tray after Windows sign-in. **X** hides the window and leaves tasks and remote access running. Click the tray icon or launch **Vector.cmd** to reopen it. Right-click the icon to change **Start with Windows**, **Pair browser**, **Disconnect all browsers**, or **Quit Vector**. Isolated tests skip tray setup and startup registration.
+
+## Import projects
+
+Use **Projects → Import from Claude or Codex** in the desktop app. Discovery is read-only and requires no provider calls. The importer reads recognized local Claude Desktop, Cowork, Claude Code and Codex metadata. Codex uses its local desktop state and SQLite indexes. Cloud-only projects are outside this scan. Local formats are version dependent. Claude project and conversation exports can also be selected as JSON files or a ZIP with up to 96 MB of relevant JSON.
+
+Folders are linked in place, so changes made through Vector affect those same files. Folderless projects are created in Documents under Vector Imports. Optional exported documents become text files. Importing selected chat snapshots and instructions makes them available in the local Vector profile and to paired browsers. A repeat import skips existing snapshots. Very long local transcripts are limited to the most recent 500 usable messages with additional size limits. Provider credentials, settings and approvals are never migrated.
+
+## Vector Lab
+
+The pinned maintenance project uses [the maintenance prompt](VECTOR-LAB.md) as its project instructions. To initialize it on another installation, quit Vector, build it and run `node scripts/setup-lab.mjs` once. The setup script preserves an existing Lab and its preferences.
+
+The bug inbox groups failures by operation, area and error category. It stores counts and occurrence times. The report excludes raw errors, prompts, file contents and credentials. Vector checks the inbox every 15 seconds. Automatic investigations start at most once every five minutes, one thread per new issue. An open investigation waiting for approval blocks the next one. Dismiss a resolved issue so a recurrence can open a new investigation.
+
+Auto-investigation starts enabled. Change it under **Vector Lab → Bug inbox**. Pausing stops new automatic investigations and keeps collecting issues. Use **Stop** in the thread to cancel a running investigation. Model work uses the selected provider plan. File, tool and command permissions still apply. Fixes require testing and a separate deployment.
+
+## A tour of the code
+
+- **UI** — React calls a small request and event interface in shared.ts. Electron exposes it from an isolated preload. The browser client uses same-origin requests and an event stream.
+- **Engine** — engine.ts routes one user request through up to 16 model rounds. A structured tool request goes through a per-run MCP connection in actions.ts. Calls are scoped to the project and worker. No external MCP listener is opened.
+- **Providers** — providers.ts launches fresh, restricted Codex App Server and Claude Code sessions or streams from local Ollama. Vector assembles a bounded history and keeps tool outputs tied to the requesting model. Stop aborts the active round and its delegated workers.
+- **Storage** — store.ts uses node:sqlite for projects, settings, history and text revisions. Writes use content hashes. The database is local and unencrypted. Environments are selected file copies with independent trust and review. They are not VMs.
+- **Tools** — tools.ts handles browsers, commands and SSH. desktop.ts limits access to selected controls through a short-lived .NET accessibility helper. schedule.ts runs in the desktop process.
+- **Web** — web.ts checks host, origin, session, loopback transport and permitted operations. All paired clients are trusted operators of this one computer. No multi-user separation is provided.
+
+## Private browser access
+
+Access is limited to your Tailscale network. Vector starts a Tailscale Serve TCP forwarder on tailnet port 443 and handles TLS on a random loopback port. It retries after service failures and leaves conflicting mappings untouched. If the site is offline, sign in to Windows, wake the PC, check the tray status and confirm both devices are connected to Tailscale.
+
+Use **Pair browser** on the PC. Within ten minutes of code pairing, optionally choose **Connections → Add passkey** in the browser to sign in again after clearing cookies. Session cookies last 365 days, with expiry renewed on use at most once a day. SQLite stores session token digests. Sessions survive restarts. **Sign out** ends only the current session. **Disconnect all browsers** revokes every session and removes all passkey registrations.
+
+The desktop reads %LOCALAPPDATA%\Vector\web.json with fields ip and host. The IP must belong to the Tailscale network interface. Production requires matching key.pem and cert.pem under the sibling tls directory. The renewal script is specific to the configured Vercel domain. It uses the official CLI installed in %LOCALAPPDATA%\Vector\cli, and never reads Vercel tokens. Protect that directory and never commit credentials. No web service runs for the isolated test profile.
+
+## Testing
+
+The integration suite uses temporary profile folders, fixture model replies, offline DNS mocks where applicable, and a local browser fixture. Browser tests cover mobile pairing, events, origin checks and logout. The Electron smoke test starts the actual app and verifies the demo, context, local command output, scheduling, views and restart. Live cloud inference and real SSH administration require your own accounts and are excluded from the test suite.

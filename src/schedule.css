@@ -1,0 +1,53 @@
+.schedule-panel {
+  padding: 24px clamp(16px, 4vw, 54px);
+  width: min(100%, 850px);
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+.schedule-panel > .dim {
+  margin: 10px 0 23px;
+}
+.schedule-panel article {
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+}
+.schedule-panel article p {
+  margin: 10px 0;
+  white-space: pre-wrap;
+}
+.schedule-panel .schedule-alert {
+  color: #efa294;
+  margin-bottom: 14px;
+}
+.schedule-panel .schedule-empty {
+  color: var(--muted);
+  text-align: center;
+  padding: 28px 12%;
+  border-top: 1px solid var(--line);
+}
+.schedule-form {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  display: grid;
+  gap: 14px;
+  margin: 14px 0 24px;
+}
+.schedule-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  min-width: 0;
+}
+.schedule-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.schedule-fields label {
+  flex: 1 1 112px;
+}
+.schedule-actions {
+  justify-content: flex-end;
+}
