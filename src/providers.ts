@@ -8,6 +8,14 @@ import { promisify } from 'node:util'
 import { defaults, type Model } from './shared.js'
 import { APP_NAME } from './brand.js'
 import { claudeWindows, codexWindows, responseTokens, type ProviderUsage, type UsageReport } from './usage.js'
+import {
+  createSdkMcpServer,
+  query,
+  tool,
+  type Options,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk'
+import { descriptions, specs, type Action } from './actions.js'
 
 type Request = {
   model: Model
@@ -536,4 +544,140 @@ export async function complete(
   deadline.throwIfAborted()
   if (!result.trim()) throw Error('The model returned an empty response.')
   return result
+}
+
+// ---------------------------------------------------------------------------
+// Native agent loop (Claude)
+//
+// The legacy path above runs one CLI process per model round and asks the
+// model to answer with bare JSON when it wants a tool. Here Claude Code runs
+// its own multi-step loop inside ONE process per user message, and calls
+// Vector's tools through native tool use. The tools are served by an
+// in-process MCP server: the CLI sends each call back over its stdio control
+// channel, so no socket is opened. Each handler is Vector's own `perform`,
+// which still asks the user for approval exactly as before.
+// ---------------------------------------------------------------------------
+
+export type AgentTool = { name: Action; run: (args: any) => Promise<string> }
+export type AgentRequest = {
+  model: Model
+  system: string
+  prompt: string
+  image?: string
+  tools: AgentTool[]
+  maxTurns: number
+  signal: AbortSignal
+  delta: (s: string) => void
+  // Called when the model starts a new assistant turn, so the UI can drop
+  // prose it streamed before a tool call.
+  turn?: () => void
+  onUsage?: (report: UsageReport) => void
+}
+export type AgentRunner = (req: AgentRequest) => Promise<string>
+
+export const SERVER = 'vector'
+export const toolName = (name: Action) => 'mcp__' + SERVER + '__' + name
+
+// Every option that keeps the CLI isolated, in one place so a test can check it.
+export function claudeAgentOptions(
+  cwd: string,
+  req: AgentRequest,
+  abortController: AbortController,
+): Options {
+  const server = createSdkMcpServer({
+    name: SERVER,
+    version: '1.0.0',
+    alwaysLoad: true,
+    tools: req.tools.map((t) =>
+      tool(t.name, descriptions[t.name], specs[t.name], async (args) => ({
+        content: [{ type: 'text' as const, text: await t.run(args) }],
+      })),
+    ),
+  })
+  const allowed = req.tools.map((t) => toolName(t.name))
+  return {
+    pathToClaudeCodeExecutable: claude,
+    cwd,
+    env: environment(),
+    abortController,
+    systemPrompt: req.system,
+    model: req.model.model || undefined,
+    // No built-in tools (shell, file edit, web). Vector's tools are the only ones.
+    tools: [],
+    mcpServers: { [SERVER]: server },
+    strictMcpConfig: true,
+    settingSources: [],
+    persistSession: false,
+    includePartialMessages: true,
+    // dontAsk denies anything not listed here, so a tool the CLI adds later
+    // can't run without Vector knowing about it. Vector's own approvals run
+    // inside each tool handler, so the CLI needs no permission callback.
+    permissionMode: 'dontAsk',
+    allowedTools: allowed,
+    maxTurns: req.maxTurns,
+    extraArgs: { restricted: null, 'safe-mode': null, 'system-prompt-snapshot': 'off' },
+  }
+}
+
+function userMessage(req: AgentRequest): SDKUserMessage {
+  const content: any[] = [{ type: 'text', text: req.prompt }]
+  if (req.image) {
+    const [prefix, data] = req.image.split(',')
+    content.push({ type: 'image', source: { type: 'base64', media_type: prefix.slice(5, -7), data } })
+  }
+  return { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }
+}
+
+export async function claudeAgent(req: AgentRequest): Promise<string> {
+  req.signal.throwIfAborted()
+  if (req.image && (!req.model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(req.image)))
+    throw Error('Choose a vision model and a JPEG or PNG image.')
+  const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
+  return isolated(async (cwd) => {
+    await claudeAccount(cwd, deadline)
+    const abortController = new AbortController()
+    const abort = () => abortController.abort()
+    deadline.addEventListener('abort', abort, { once: true })
+    // SDK MCP servers need streaming input, so the prompt is an async iterable
+    // that yields the one user message.
+    const prompt = (async function* () {
+      yield userMessage(req)
+    })()
+    const run = query({ prompt, options: claudeAgentOptions(cwd, req, abortController) })
+    let text = ''
+    try {
+      for await (const message of run) {
+        deadline.throwIfAborted()
+        if (message.type === 'system' && message.subtype === 'init') {
+          const extra = message.tools.filter((t) => !t.startsWith('mcp__' + SERVER + '__'))
+          const servers = message.mcp_servers.filter((s) => s.name !== SERVER)
+          if (extra.length || servers.length) throw Error('Claude has native tools enabled. Task stopped.')
+        } else if (message.type === 'stream_event') {
+          const event: any = message.event
+          if (event.type === 'message_start') {
+            text = ''
+            req.turn?.()
+          } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+            text += event.delta.text
+            req.delta(event.delta.text)
+          }
+        } else if (message.type === 'result') {
+          const tokens = responseTokens('claude', message.usage)
+          if (tokens) req.onUsage?.(tokens)
+          if (message.subtype === 'error_max_turns')
+            throw Error('Reached the ' + req.maxTurns + '-step limit. Send another message to continue.')
+          if (message.subtype !== 'success' || message.is_error)
+            throw Error('Claude · ' + String((message as any).result || message.subtype).slice(0, 450))
+          const final = String(message.result || text)
+          if (!final.trim()) throw Error('The model returned an empty response.')
+          return final
+        }
+      }
+      deadline.throwIfAborted()
+      throw Error('Claude stopped unexpectedly.')
+    } finally {
+      deadline.removeEventListener('abort', abort)
+      run.close()
+    }
+  })
 }
