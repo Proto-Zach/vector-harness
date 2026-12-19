@@ -19,3 +19,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install webkit
       - run: npm test
+        env:
+          # The runner's default temp folder uses a Windows 8.3 short name
+          # (C:\Users\RUNNER~1). Vector rejects path aliases on purpose, so
+          # importer fixtures created there fail. Use a long-form temp path.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
