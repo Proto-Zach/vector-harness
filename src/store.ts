@@ -114,24 +114,67 @@ export function read(p: Project, rel: string) {
   if (b.includes(0) || !Buffer.from(b.toString()).equals(b)) throw Error('Only UTF-8 text can be edited.')
   return { text: b.toString(), hash: hash(b) }
 }
+// Storage layout (schema 2). A project row holds settings and thread
+// metadata. Messages live in their own rows and are append-only, so saving
+// a project writes only what changed instead of the whole history. Schema 1
+// kept every message inside the project row; it is migrated on open.
+type Saved = { count: number; last?: string }
 export class Store {
   db: DatabaseSync
   projects = new Map<string, Project>()
+  // Messages already on disk, by thread id.
+  private saved = new Map<string, Saved>()
   constructor(filename: string) {
     this.db = new DatabaseSync(filename)
     this.db.exec(
-      'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT); CREATE TABLE IF NOT EXISTS versions(id TEXT PRIMARY KEY,project TEXT,file TEXT,at INTEGER,body TEXT)',
+      'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT); CREATE TABLE IF NOT EXISTS versions(id TEXT PRIMARY KEY,project TEXT,file TEXT,at INTEGER,body TEXT); CREATE TABLE IF NOT EXISTS messages(thread TEXT NOT NULL, seq INTEGER NOT NULL, project TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(thread, seq)) WITHOUT ROWID',
     )
+    const load = this.db.prepare('SELECT data FROM messages WHERE thread=? ORDER BY seq')
+    const legacy: Project[] = []
     for (const r of this.db.prepare('SELECT data FROM projects').all()) {
       const p: Project = JSON.parse(String(r.data))
-      for (const t of p.threads)
+      let old = false
+      for (const t of p.threads) {
         if (t.state === 'Working' || t.state === 'Waiting on you') t.state = 'Interrupted'
+        if (t.messages?.length) old = true
+        else {
+          t.messages = load.all(t.id).map((m) => JSON.parse(String(m.data)))
+          this.saved.set(t.id, { count: t.messages.length, last: t.messages.at(-1)?.id })
+        }
+      }
       this.projects.set(p.id, p)
+      if (old) legacy.push(p)
     }
+    // Move schema 1 histories into message rows, one project per transaction.
+    for (const p of legacy) this.save(p, false)
+    this.db.exec('PRAGMA user_version=2')
   }
-  save(p: Project) {
-    p.updated = Date.now()
-    this.db.prepare('INSERT OR REPLACE INTO projects VALUES (?,?)').run(p.id, JSON.stringify(p))
+  save(p: Project, touch = true) {
+    if (touch) p.updated = Date.now()
+    const insert = this.db.prepare('INSERT OR REPLACE INTO messages VALUES (?,?,?,?)')
+    this.db.exec('BEGIN')
+    try {
+      for (const t of p.threads) {
+        let done = this.saved.get(t.id) ?? { count: 0 }
+        // Messages are append-only. If the saved prefix no longer matches
+        // (history replaced or trimmed), rewrite this thread's rows.
+        if (done.count > t.messages.length || (done.count && t.messages[done.count - 1]?.id !== done.last)) {
+          this.db.prepare('DELETE FROM messages WHERE thread=?').run(t.id)
+          done = { count: 0 }
+        }
+        for (let i = done.count; i < t.messages.length; i++)
+          insert.run(t.id, i, p.id, JSON.stringify(t.messages[i]))
+        this.saved.set(t.id, { count: t.messages.length, last: t.messages.at(-1)?.id })
+      }
+      const row = { ...p, threads: p.threads.map((t) => ({ ...t, messages: [] })) }
+      this.db.prepare('INSERT OR REPLACE INTO projects VALUES (?,?)').run(p.id, JSON.stringify(row))
+      this.db.exec('COMMIT')
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      // The cache may be ahead of the rolled-back rows. Rewrite next time.
+      for (const t of p.threads) this.saved.delete(t.id)
+      throw e
+    }
     this.projects.set(p.id, p)
   }
   write(p: Project, rel: string, body: string, expected: string) {
