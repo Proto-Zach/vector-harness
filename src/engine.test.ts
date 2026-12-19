@@ -185,7 +185,9 @@ test('disallowed workers, extra handoffs and malformed arguments are blocked', a
   outputs.push(action('delegate', { jobs }))
   assert.match(await app.run(p, lead, 'test'), /teammate/)
   p.team = ['claude']
-  app.infer = async (m) => (m.id === 'codex' ? action('delegate', { jobs }) : 'ok')
+  // Vary the assignments so duplicate-call protection does not fire first.
+  let job = 0
+  app.infer = async (m) => (m.id === 'codex' ? action('delegate', { jobs: [{ ...jobs[0], task: 'job ' + ++job }] }) : 'ok')
   assert.match(await app.run(p, lead, 'test'), /limit/)
   assert.equal(p.threads.length, 11)
   app.infer = async () => action('write', { file: 'test.md', text: 123 })
@@ -333,4 +335,22 @@ test('long histories keep the newest user request and valid JSON', async (t) => 
     return 'history checked'
   }
   assert.equal(await app.run(p, lead, 'latest question'), 'history checked')
+})
+test('a follow-up after a step-limited run keeps the request it continues', async (t) => {
+  const { p, lead, app } = fixture(t)
+  lead.messages.push({ role: 'user', text: 'ORIGINAL TASK', id: 'u0', at: 1 })
+  for (let i = 0; i < 31; i++)
+    lead.messages.push({ role: 'tool', text: 'step ' + i, id: 't' + i, at: 1, privateTo: 'codex' })
+  lead.messages.push({ role: 'notice', text: 'Reached the 16-step limit. Send another message to continue.', id: 'n0', at: 1 })
+  let prompt = ''
+  app.infer = async (_m, _s, text) => {
+    prompt = text
+    return 'resumed'
+  }
+  assert.equal(await app.run(p, lead, 'Continue from the last completed step.'), 'resumed')
+  const items = JSON.parse(prompt.substring(prompt.indexOf('\n') + 1))
+  assert.equal(items.at(-1).content, 'Continue from the last completed step.')
+  const original = items.findIndex((x: any) => x.role === 'user' && x.content === 'ORIGINAL TASK')
+  assert.ok(original >= 0, 'original request missing from prompt')
+  assert.ok(original < items.length - 1)
 })

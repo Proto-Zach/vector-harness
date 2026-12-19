@@ -6,7 +6,12 @@ export function nextIncident(p: Project, items: Incident[], now = Date.now()) {
   if (!p.lab || !p.watch) return
   const handled = new Set<number>()
   for (const t of p.threads) {
-    if (t.state === 'Working' || t.state === 'Waiting on you') return
+    if (
+      t.state === 'Working' ||
+      t.state === 'Waiting on you' ||
+      (t.incident !== undefined && t.state === 'Paused' && items.some((item) => item.id === t.incident))
+    )
+      return
     if (t.incident !== undefined) {
       handled.add(t.incident)
       if ((t.messages[0]?.at || 0) > now - 300000) return

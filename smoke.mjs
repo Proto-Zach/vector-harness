@@ -36,6 +36,10 @@ try {
   await page.locator('nav button').first().click()
   await page.getByLabel('Project name').fill('Vector Desktop')
   await button('Choose folder').click()
+  const permissions = page.getByLabel('Chat permissions').first()
+  assert.equal(await permissions.inputValue(), 'auto')
+  await permissions.selectOption('manual')
+  await page.locator('.chat-mode[data-mode="manual"]').first().waitFor()
   await button('Try offline demo').click()
   await button('Start offline demo').click()
   await page.getByText('This was an offline example', { exact: false }).first().waitFor()
@@ -93,6 +97,7 @@ try {
   app = await start()
   const restored = await app.firstWindow()
   await restored.getByText('Two demo threads finished.', { exact: false }).first().waitFor({ timeout: 9000 })
+  assert.equal(await restored.getByLabel('Chat permissions').first().inputValue(), 'manual')
   console.log('Project restored after restart')
   if (process.platform === 'win32') {
     const visibility = await app.evaluate(({ BrowserWindow, app }) => {

@@ -5,7 +5,7 @@ import type { Thread } from './shared.js'
 
 type Definition = { id: string; name: string; query: string; state: Thread['state'] | ''; model: string }
 type Saved = { active: string; items: Definition[] }
-const states: Thread['state'][] = ['Waiting on you', 'Needs reply', 'Working', 'Idle', 'Interrupted']
+const states: Thread['state'][] = ['Waiting on you', 'Needs reply', 'Paused', 'Working', 'Idle', 'Interrupted']
 const blank: Definition = { id: '', name: '', query: '', state: '', model: '' }
 
 function load(key: string): Saved {

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Project, Thread, Message } from './shared.js'
+import { isMode, type Mode, type Project, type Thread, type Message } from './shared.js'
 
 export const id = () => randomUUID()
 export const hash = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
@@ -121,6 +121,7 @@ export function read(p: Project, rel: string) {
 type Saved = { count: number; last?: string }
 export class Store {
   db: DatabaseSync
+  defaultMode: Mode = 'auto'
   projects = new Map<string, Project>()
   // Messages already on disk, by thread id.
   private saved = new Map<string, Saved>()
@@ -129,6 +130,9 @@ export class Store {
     this.db.exec(
       'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT); CREATE TABLE IF NOT EXISTS versions(id TEXT PRIMARY KEY,project TEXT,file TEXT,at INTEGER,body TEXT); CREATE TABLE IF NOT EXISTS messages(thread TEXT NOT NULL, seq INTEGER NOT NULL, project TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(thread, seq)) WITHOUT ROWID',
     )
+    this.db.exec('CREATE TABLE IF NOT EXISTS preferences(name TEXT PRIMARY KEY, value TEXT NOT NULL)')
+    const mode = this.db.prepare("SELECT value FROM preferences WHERE name='defaultMode'").get()?.value
+    if (isMode(mode) && mode !== 'full') this.defaultMode = mode
     const load = this.db.prepare('SELECT data FROM messages WHERE thread=? ORDER BY seq')
     const legacy: Project[] = []
     for (const r of this.db.prepare('SELECT data FROM projects').all()) {
@@ -141,6 +145,9 @@ export class Store {
           t.messages = load.all(t.id).map((m) => JSON.parse(String(m.data)))
           this.saved.set(t.id, { count: t.messages.length, last: t.messages.at(-1)?.id })
         }
+        // Auto without a per-chat grant retains the original project trust checks.
+        t.mode = isMode(t.mode) ? t.mode : 'auto'
+        if (t !== p.threads[0] && t.messages[0]?.role === 'handoff') t.parentId ??= p.threads[0].id
       }
       this.projects.set(p.id, p)
       if (old) legacy.push(p)
@@ -149,7 +156,13 @@ export class Store {
     for (const p of legacy) this.save(p, false)
     this.db.exec('PRAGMA user_version=2')
   }
+  setDefaultMode(mode: unknown) {
+    if (!isMode(mode) || mode === 'full') throw Error('Full Access requires confirmation in each chat.')
+    this.db.prepare("INSERT OR REPLACE INTO preferences VALUES ('defaultMode', ?)").run(mode)
+    this.defaultMode = mode
+  }
   save(p: Project, touch = true) {
+    for (const t of p.threads) t.mode ??= this.defaultMode
     if (touch) p.updated = Date.now()
     const insert = this.db.prepare('INSERT OR REPLACE INTO messages VALUES (?,?,?,?)')
     this.db.exec('BEGIN')

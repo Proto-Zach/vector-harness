@@ -28,6 +28,21 @@ Use **Projects → Import from Claude or Codex** in the desktop app. Discovery i
 
 Folders are linked in place, so changes made through Vector affect those same files. Folderless projects are created in Documents under Vector Imports. Optional exported documents become text files. Importing selected chat snapshots and instructions makes them available in the local Vector profile and to paired browsers. A repeat import skips existing snapshots. Very long local transcripts are limited to the most recent 500 usable messages with additional size limits. Provider credentials, settings and approvals are never migrated.
 
+## Chat permissions and task limits
+
+Choose a mode next to the model in each chat. Under **Project settings**, the default for new chats applies across the installation. Existing chats start with Auto under their previous folder trust and saved command rules. The Team switch controls delegation separately.
+
+| Mode | What Vector allows |
+| --- | --- |
+| Plan | Inspect permitted project files and delegate planning. Blocks edits, memory changes, commands, browsing and desktop actions. |
+| Auto | Edit authorized files directly. In untrusted projects review once or grant folder access to the chat and its workers. |
+| Manual | Review each edit and command, including commands saved for the project. |
+| Full Access | After explicit confirmation, authorize project files for this chat and its workers. Requires confirmation per chat, so unavailable as a global default. |
+
+Workers inherit a ceiling from their coordinator. Switching modes expires pending approvals. Started operations can finish. Switch away from Auto to clear a chat folder grant. Existing path protections, provider sandbox restrictions, sensitive sharing checks and host permissions always apply. Command grants are project-wide. The chat policy controls agent actions. Direct user tools such as the file editor and Terminal remain independent.
+
+Vector pauses direct chats after 40 model rounds and delegated workers after 24. Choose **Continue** in the paused thread to grant a new turn, or type more specific instructions. A repeated action or recurring unchanged reads can pause earlier. Prior tool output is excerpted in model context while saved history stays intact.
+
 ## Vector Lab
 
 The pinned maintenance project uses [the maintenance prompt](VECTOR-LAB.md) as its project instructions. To initialize it on another installation, quit Vector, build it and run `node scripts/setup-lab.mjs` once. The setup script preserves an existing Lab and its preferences.
@@ -39,7 +54,7 @@ Auto-investigation starts enabled. Change it under **Vector Lab → Bug inbox**.
 ## A tour of the code
 
 - **UI** — React calls a small request and event interface in shared.ts. Electron exposes it from an isolated preload. The browser client uses same-origin requests and an event stream.
-- **Engine** — engine.ts routes one user request through up to 16 model rounds. A structured tool request goes through a per-run MCP connection in actions.ts. Calls are scoped to the project and worker. No external MCP listener is opened.
+- **Engine** — engine.ts routes a request through a bounded series of model rounds. A structured tool request goes through a per-run MCP connection in actions.ts. Calls are scoped to the project and worker. No external MCP listener is opened.
 - **Providers** — providers.ts launches fresh, restricted Codex App Server and Claude Code sessions or streams from local Ollama. Vector assembles a bounded history and keeps tool outputs tied to the requesting model. Stop aborts the active round and its delegated workers.
 - **Storage** — store.ts uses node:sqlite for projects, settings, history and text revisions. Writes use content hashes. The database is local and unencrypted. Environments are selected file copies with independent trust and review. They are not VMs.
 - **Tools** — tools.ts handles browsers, commands and SSH. desktop.ts limits access to selected controls through a short-lived .NET accessibility helper. schedule.ts runs in the desktop process.

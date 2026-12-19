@@ -764,8 +764,48 @@ small,
 }
 .composer .options {
   min-height: 36px;
+  flex-wrap: wrap;
   gap: 2px;
   justify-content: flex-end;
+}
+.chat-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #87d6b1;
+}
+.chat-mode[data-mode='manual'] {
+  color: #eec487;
+}
+.chat-mode[data-mode='plan'] {
+  color: #9fc7fb;
+}
+.chat-mode[data-mode='full'] {
+  color: #ffb7b7;
+  background: #542c32;
+  border-radius: 7px;
+  padding-right: 6px;
+}
+.chat-mode select {
+  color: inherit;
+  font-size: 12.5px;
+  width: auto;
+  field-sizing: content;
+  padding: 4px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.chat-mode option {
+  background: #262626;
+  color: #eee;
+}
+.chat-mode small {
+  font-size: 11px;
+}
+.composer .options button[title='Change model'] {
+  min-width: 0;
+  flex-shrink: 1;
 }
 .composer .options button {
   font-size: 12.5px;

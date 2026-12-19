@@ -30,17 +30,44 @@ export type Message = {
   thread?: string
   image?: string
   privateTo?: string
+  toolName?: string
+  checkpoint?: boolean
+}
+export const modes = ['plan', 'auto', 'manual', 'full'] as const
+export type Mode = (typeof modes)[number]
+export const modeLabels = { plan: 'Plan', auto: 'Auto', manual: 'Manual', full: 'Full Access' }
+export const modeHelp = {
+  plan: 'Inspect project files and propose changes. No edits, commands or app actions.',
+  auto: 'Edit authorized project files directly. Review unsaved commands and sensitive actions.',
+  manual: 'Review each edit and command, including saved commands.',
+  full: 'Authorize project files for this chat. Commands and sensitive actions still have safeguards.',
+}
+export function isMode(value: unknown): value is Mode {
+  return modes.some((m) => m === value)
 }
 export type Thread = {
+  mode?: Mode
+  parentId?: string
+  folderAccess?: boolean
   imported?: { key: string; provider: 'claude' | 'codex'; continued?: boolean }
   incident?: number
   id: string
   title: string
   model: string
   messages: Message[]
-  state: 'Idle' | 'Working' | 'Waiting on you' | 'Interrupted' | 'Needs reply'
+  state: 'Idle' | 'Working' | 'Waiting on you' | 'Interrupted' | 'Needs reply' | 'Paused'
   tasks: string[]
   sensitive?: boolean
+}
+export function resumePoint(t: Thread) {
+  // A visible coordinator can end in a synthetic worker card.
+  const last = t.messages.findLast((m) => m.role !== 'handoff')
+  if (last?.role !== 'notice') return
+  if (
+    (t.state === 'Paused' && last.checkpoint) ||
+    (t.state === 'Interrupted' && last.text.startsWith('Reached the 16-step limit.'))
+  )
+    return last.id
 }
 export type Grant = { host: string; cmd: string; providers: Provider[] }
 export type Project = {
@@ -74,6 +101,7 @@ export type Approval = {
   save?: string
 }
 export type View = {
+  defaultMode?: Mode
   incidents?: Incident[]
   usage?: SubscriptionUsage
   projects: Summary[]

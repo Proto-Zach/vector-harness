@@ -224,9 +224,19 @@
     <div class="flow"><b>Model</b> → <b>Request a tool</b> → <b>Permission</b> → <b>Result</b> ↺</div>
     <p>
       A model asks Vector to take an action. Vector checks the arguments and permissions, runs the tool, then
-      sends the result back. Expand the tool entries to inspect what happened. The loop ends with a reply, a
-      stop, an error, or the 16-step limit. A model can occasionally answer in plain text instead of
-      requesting a tool. Check the recorded action and the saved file before relying on the result.
+      sends the result back. Expand tool entries to inspect what happened. Direct chats pause after
+      40 model rounds and delegated workers stop after 24. Repeated requests can pause sooner.
+      Open a paused thread and choose <b>Continue</b> for a fresh turn, or type a more specific instruction.
+      Vector shortens older tool results for the model while keeping the saved conversation intact.
+    </p>
+    <h3>Choose chat permissions</h3>
+    <p>
+      Use the selector by the model in each chat. <b>Plan</b> allows project inspection only.
+      <b>Auto</b> edits authorized project files directly. <b>Manual</b> asks before each edit or command.
+      <b>Full Access</b> confirms folder access for this chat and its workers. Protected paths,
+      sensitive operations and host restrictions still apply. Workers cannot exceed their coordinator.
+      Switching modes expires pending requests. Set the default for future chats in Project settings.
+      Team mode controls who can delegate work.
     </p>
     <h3>Try extending Vector</h3>
     <p>
@@ -247,8 +257,8 @@
     <h2 id="tools">4. Control the workspace</h2>
     <h3>Files and environments</h3>
     <p>
-      By default, review agent file requests. Trusting a folder in project settings allows direct reads and
-      writes. Content read by a cloud agent leaves this computer. Use Context to create or edit UTF-8 text
+      In Auto, approve individual file requests or authorize the folder for this chat and its workers.
+      Project trust applies across chats. Content read by a cloud agent leaves this computer. Use Context to create or edit UTF-8 text
       files up to 1 MB. Agent reads are limited to 32,000 characters. Open History in the editor to restore a
       previous version and save it.
     </p>
