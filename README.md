@@ -53,11 +53,13 @@ Auto-investigation starts enabled. Change it under **Vector Lab → Bug inbox**.
 
 ## A tour of the code
 
+For a guided walk through a message's path, read [docs/HOW-VECTOR-WORKS.md](docs/HOW-VECTOR-WORKS.md).
+
 - **UI** — React calls a small request and event interface in shared.ts. Electron exposes it from an isolated preload. The browser client uses same-origin requests and an event stream.
-- **Engine** — engine.ts routes a request through a bounded series of model rounds. A structured tool request goes through a per-run MCP connection in actions.ts. Calls are scoped to the project and worker. No external MCP listener is opened.
-- **Providers** — providers.ts launches fresh, restricted Codex App Server and Claude Code sessions or streams from local Ollama. Vector assembles a bounded history and keeps tool outputs tied to the requesting model. Stop aborts the active round and its delegated workers.
-- **Storage** — store.ts uses node:sqlite for projects, settings, history and text revisions. Writes use content hashes. The database is local and unencrypted. Environments are selected file copies with independent trust and review. They are not VMs.
-- **Tools** — tools.ts handles browsers, commands and SSH. desktop.ts limits access to selected controls through a short-lived .NET accessibility helper. schedule.ts runs in the desktop process.
+- **Engine** — engine.ts owns threads, approvals, permission modes, teams and the run lifecycle. turn-runner.ts runs one model turn: tool handlers plus the native loop (provider tool calling) and the JSON fallback loop. Tools are defined once in actions.ts, and prompt.ts builds the system prompt from them.
+- **Providers** — providers.ts gives Claude Code (Agent SDK, persistent per-thread sessions) and the Codex App Server (dynamic tools) Vector's tools natively, with their own tools switched off. Local Ollama uses the JSON loop. Stop aborts the turn and its workers.
+- **Storage** — store.ts uses node:sqlite: project rows, append-only message rows (schema 2, migrated on open), preferences and text revisions. Writes use content hashes. The database is local and unencrypted. Environments are selected file copies with independent trust and review. They are not VMs.
+- **Tools** — tools.ts handles browsers, commands and SSH. commands.ts decides which commands can be saved. desktop.ts limits access to selected controls through a short-lived .NET accessibility helper. schedule.ts runs in the desktop process.
 - **Web** — web.ts checks host, origin, session, loopback transport and permitted operations. All paired clients are trusted operators of this one computer. No multi-user separation is provided.
 
 ## Private browser access
