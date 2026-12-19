@@ -13,7 +13,7 @@ import {
   type View,
 } from './shared.js'
 import { connectTools, parseAction, type Action } from './actions.js'
-import { complete, discover } from './providers.js'
+import { complete, discover, claudeAgent, type AgentRunner, type AgentTool } from './providers.js'
 import { Tools, redact } from './tools.js'
 import { Desktop } from './desktop.js'
 
@@ -38,6 +38,9 @@ export class Engine {
     public tools: Tools,
     public notify: (e: Live | null) => void,
     public infer = complete,
+    // Native agent loop for providers that support it. null keeps every
+    // model on the legacy JSON loop (tests that script raw replies do this).
+    public agent: AgentRunner | null = claudeAgent,
   ) {
     this.meter = new Meter(store.db)
     this.incidents = new Incidents(store.db)
@@ -342,6 +345,7 @@ export class Engine {
         }
       }
     }
+    const native = Boolean(this.agent && m.tools && m.provider === 'claude')
     const system = [
       'You are ' +
         (lead ? 'the project coordinator' : 'an independent project assistant') +
@@ -354,44 +358,35 @@ export class Engine {
       t !== p.threads[0]
         ? 'When blocked on user input, end with a single line starting "Question for you:" followed by the question. Otherwise finish with your result without a follow-up question.'
         : '',
-      m.tools
-        ? 'Your ONLY tools are executed by Vector. For ONE tool call return ONLY a JSON object like {"vector":1,"tool":"read","args":{"file":"README.md"}} without fences. Otherwise return your final answer. Do not show sample calls as standalone JSON. Tool results follow as messages. Available tools: list {folder?:relative path}, read {file}, write {file,text:full UTF-8 replacement, read first if existing}, command {cmd,host?:exact enabled SSH alias, omit for local Windows PowerShell}, browse {action:open|snapshot|click|fill,value:URL or control number or "number text"}, memory {note}. No absolute paths. Use relative forward slashes. Use the least authority needed.'
-        : 'Review text and supplied images only. You have no tools.',
+      !m.tools
+        ? 'Review text and supplied images only. You have no tools.'
+        : native
+          ? 'Use the Vector tools for project files, commands, the browser and memory. Paths are relative with forward slashes, never absolute. Use the least authority needed.'
+          : 'Your ONLY tools are executed by Vector. For ONE tool call return ONLY a JSON object like {"vector":1,"tool":"read","args":{"file":"README.md"}} without fences. Otherwise return your final answer. Do not show sample calls as standalone JSON. Tool results follow as messages. Available tools: list {folder?:relative path}, read {file}, write {file,text:full UTF-8 replacement, read first if existing}, command {cmd,host?:exact enabled SSH alias, omit for local Windows PowerShell}, browse {action:open|snapshot|click|fill,value:URL or control number or "number text"}, memory {note}. No absolute paths. Use relative forward slashes. Use the least authority needed.',
       lead && m.tools && p.team.length
-        ? 'For independent work use delegate {"jobs":[{"title":"short title","task":"standalone assignment","model":"exact ID"}]} with 1-3 jobs in parallel, 10 total maximum. Allowed IDs: ' +
+        ? (native
+            ? 'For independent work use the delegate tool with 1-3 jobs in parallel, 10 total maximum. Allowed model IDs: '
+            : 'For independent work use delegate {"jobs":[{"title":"short title","task":"standalone assignment","model":"exact ID"}]} with 1-3 jobs in parallel, 10 total maximum. Allowed IDs: ') +
           JSON.stringify(p.team)
         : 'Delegation is disabled.',
       m.tools
         ? 'Ask which SSH alias or saved command to use if missing. A host must be enabled in Servers.'
         : '',
       m.tools && this.desktop.owner === p.id
-        ? 'A desktop window is shared. Use desktop {action:"inspect"} first, then desktop {action:"press"|"replace",key:string,text?:string} for a single numbered control. Always verify afterward.'
+        ? native
+          ? 'A desktop window is shared. Use the desktop tool: inspect first, then press or replace one numbered control, then inspect again to verify.'
+          : 'A desktop window is shared. Use desktop {action:"inspect"} first, then desktop {action:"press"|"replace",key:string,text?:string} for a single numbered control. Always verify afterward.'
         : '',
     ].join('\n')
+    if (native) return this.agentWork(p, t, m, system, image, signal, perform, lead)
     const bus = m.tools ? await connectTools(perform) : undefined
     try {
       for (let step = 0; step < 16; step++) {
         signal.throwIfAborted()
-        const messages = t.messages.filter((x) => !x.privateTo || x.privateTo === m.id)
-        const goal = messages.findLast(
-          (x) => x.role === 'user' || (x.role === 'handoff' && t !== p.threads[0]),
-        )
-        const history = []
-        let remaining = 82000 - (goal ? Math.min(goal.text.length, 33000) : 0)
-        for (const item of messages.slice(-32).reverse()) {
-          if (item === goal) continue
-          const content = cap(item.text, 33000)
-          if (content.length > remaining) break
-          remaining -= content.length
-          history.unshift({ role: item.role, content, index: messages.lastIndexOf(item) })
-        }
-        if (goal)
-          history.push({ role: goal.role, content: cap(goal.text, 33000), index: messages.lastIndexOf(goal) })
-        const prompt = JSON.stringify(history.sort((a, b) => a.index - b.index))
         const text = await this.infer(
           m,
           system,
-          'Conversation, latest last:\n' + prompt,
+          this.transcript(p, t, m),
           image,
           signal,
           streamProse((s) => this.notify({ thread: t.id, text: s })),
@@ -428,6 +423,87 @@ export class Engine {
     } finally {
       await bus?.close()
     }
+  }
+  // The conversation as the model sees it: user, agent, handoff and tool
+  // messages for this model, newest last, within a character budget.
+  private transcript(p: Project, t: Thread, m: Model) {
+    const messages = t.messages.filter((x) => !x.privateTo || x.privateTo === m.id)
+    const goal = messages.findLast((x) => x.role === 'user' || (x.role === 'handoff' && t !== p.threads[0]))
+    const history = []
+    let remaining = 82000 - (goal ? Math.min(goal.text.length, 33000) : 0)
+    for (const item of messages.slice(-32).reverse()) {
+      if (item === goal) continue
+      const content = cap(item.text, 33000)
+      if (content.length > remaining) break
+      remaining -= content.length
+      history.unshift({ role: item.role, content, index: messages.lastIndexOf(item) })
+    }
+    if (goal)
+      history.push({ role: goal.role, content: cap(goal.text, 33000), index: messages.lastIndexOf(goal) })
+    return 'Conversation, latest last:\n' + JSON.stringify(history.sort((a, b) => a.index - b.index))
+  }
+  // One provider session runs the whole multi-step loop. Each tool call comes
+  // back to `perform`, so approvals, path checks and consent are unchanged.
+  private async agentWork(
+    p: Project,
+    t: Thread,
+    m: Model,
+    system: string,
+    image: string | undefined,
+    signal: AbortSignal,
+    perform: (name: Action, args: any) => Promise<string>,
+    lead: boolean,
+  ) {
+    const names: Action[] = ['list', 'read', 'write', 'memory', 'command', 'browse']
+    if (this.desktop.owner === p.id) names.push('desktop')
+    if (lead && p.team.length) names.push('delegate')
+    const live = (text: string, replace?: boolean) => this.notify({ thread: t.id, text, replace })
+    const tools: AgentTool[] = names.map((name) => ({
+      name,
+      run: async (args) => {
+        signal.throwIfAborted()
+        const subject =
+          name === 'read' || name === 'write'
+            ? String(args.file)
+            : name === 'list'
+              ? String(args.folder || '.')
+              : ''
+        t.messages.push(msg('tool', name + (subject ? ' · ' + cap(subject, 250) : ''), { privateTo: m.id }))
+        this.changed(p)
+        const active = this.active.get(t.id)!
+        active.operation = name
+        try {
+          const result = cap(await perform(name, args), 33000)
+          t.messages.push(msg('tool', result, { privateTo: m.id }))
+          return result
+        } catch (e: any) {
+          // A refused or failed tool is reported to the model, which can adapt,
+          // unless the user stopped the run.
+          signal.throwIfAborted()
+          const error =
+            e.message === 'Permission denied.'
+              ? 'The user denied this action. Do not retry it. Continue without it, or explain what you need.'
+              : 'Error: ' + cap(redact(String(e.message)), 1800)
+          t.messages.push(msg('tool', error, { privateTo: m.id }))
+          return error
+        } finally {
+          active.operation = undefined
+          this.changed(p)
+        }
+      },
+    }))
+    return this.agent!({
+      model: m,
+      system,
+      prompt: this.transcript(p, t, m),
+      image,
+      tools,
+      maxTurns: 16,
+      signal,
+      delta: (s) => live(s),
+      turn: () => live('', true),
+      onUsage: (report) => this.meter.record(m, report),
+    })
   }
   async run(p: Project, t: Thread, text: string, image?: string, parent?: string) {
     if (this.active.has(t.id)) throw Error('Thread is already working.')
