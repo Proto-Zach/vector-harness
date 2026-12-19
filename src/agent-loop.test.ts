@@ -16,6 +16,9 @@ import {
   toolName,
   type AgentRequest,
   type AgentRunner,
+  NativeUnsupported,
+  codexAgent,
+  codexProcess,
 } from './providers.js'
 
 // The native loop hands the provider a list of tools and lets it call them.
@@ -113,7 +116,7 @@ test('Stop during an approval ends the provider session', async (t) => {
   assert.equal(app.pending.size, 0)
 })
 
-test('only the coordinator gets delegate, and other providers keep the legacy loop', async (t) => {
+test('only the coordinator gets delegate, and local models keep the legacy loop', async (t) => {
   const offered: string[][] = []
   const { app, p, lead } = fixture(t, async (req) => {
     offered.push(req.tools.map((x) => x.name))
@@ -128,9 +131,34 @@ test('only the coordinator gets delegate, and other providers keep the legacy lo
   assert.deepEqual(offered[0], ['list', 'read', 'write', 'memory', 'command', 'browse'])
   assert.ok(offered[1].includes('delegate'))
   lead.model = 'codex'
+  await app.run(p, lead, 'codex turn')
+  assert.equal(offered.length, 3)
+  app.models = [
+    ...app.models,
+    { id: 'ollama:x', provider: 'ollama', label: 'Local', model: 'x', tools: true, vision: false },
+  ]
+  lead.model = 'ollama:x'
   app.infer = async () => 'legacy'
-  assert.equal(await app.run(p, lead, 'codex turn'), 'legacy')
-  assert.equal(offered.length, 2)
+  assert.equal(await app.run(p, lead, 'local turn'), 'legacy')
+  assert.equal(offered.length, 3)
+})
+
+test('an older provider that refuses native tools falls back to the JSON loop', async (t) => {
+  let attempts = 0
+  const { app, p, lead } = fixture(t, async () => {
+    attempts++
+    throw new NativeUnsupported('old version')
+  })
+  lead.model = 'codex'
+  const prompts: string[] = []
+  app.infer = async (_m, system) => {
+    prompts.push(system)
+    return 'legacy answer'
+  }
+  assert.equal(await app.run(p, lead, 'one'), 'legacy answer')
+  assert.equal(await app.run(p, lead, 'two'), 'legacy answer')
+  assert.equal(attempts, 1)
+  assert.match(prompts[0], /"vector":1/)
 })
 
 test('Claude runs with no built-in tools, settings or other MCP servers', async () => {
@@ -273,4 +301,135 @@ test('one Claude process serves a thread across messages and restarts when it mu
   await claudeAgent(request({ system: 'changed', resume: true, followUp: 'last' }))
   await delay(50)
   assert.equal(claudeSessions.has('t1'), false)
+})
+
+// A stand-in for the Codex App Server: answers the JSON-RPC handshake, then
+// runs one turn that calls a Vector tool and finishes with the tool's output.
+function fakeCodex(options: { rejectTools?: boolean } = {}) {
+  const log = { thread: undefined as any, responses: [] as any[] }
+  codexProcess.path = async () => 'codex'
+  codexProcess.stream = async function* (_exe, _args, _cwd, signal, init) {
+    const queue: any[] = []
+    let wake: (() => void) | undefined
+    const push = (data: any) => {
+      queue.push(data)
+      wake?.()
+    }
+    const send = (msg: any): boolean => {
+      reply(msg)
+      return true
+    }
+    const reply = (msg: any) => {
+      if (msg.id === 100) {
+        log.responses.push(msg)
+        push({ method: 'item/started', params: { threadId: 'th', item: { type: 'agentMessage' } } })
+        push({ method: 'item/agentMessage/delta', params: { threadId: 'th', delta: 'Done' } })
+        const text = 'Done: ' + msg.result.contentItems[0].text
+        push({ method: 'item/completed', params: { threadId: 'th', item: { type: 'agentMessage', text } } })
+        push({ method: 'turn/completed', params: { threadId: 'th', turn: { status: 'completed' } } })
+        return
+      }
+      const results: Record<string, any> = {
+        initialize: {},
+        'account/read': { account: { type: 'chatgpt' } },
+        'config/read': {
+          config: {
+            features: Object.fromEntries(
+              [
+                'apps',
+                'browser_use',
+                'computer_use',
+                'shell_tool',
+                'unified_exec',
+                'hooks',
+                'plugins',
+                'view_image',
+                'image_generation',
+                'code_mode',
+                'multi_agent',
+                'multi_agent_v2',
+                'skill_search',
+                'tool_search',
+                'memories',
+                'remote_plugin',
+                'tool_suggest',
+              ].map((k) => [k, false]),
+            ),
+            web_search: 'disabled',
+          },
+        },
+        'thread/start': {
+          modelProvider: 'openai',
+          approvalPolicy: 'never',
+          sandbox: { type: 'readOnly', networkAccess: false },
+          thread: { id: 'th' },
+        },
+        'mcpServerStatus/list': { data: [] },
+        'turn/start': {},
+      }
+      if (msg.id === undefined) return
+      if (msg.method === 'thread/start') {
+        log.thread = msg.params
+        if (options.rejectTools) return push({ id: msg.id, error: { message: 'unknown field dynamicTools' } })
+      }
+      push({ id: msg.id, result: results[msg.method] })
+      if (msg.method === 'turn/start') {
+        push({ method: 'item/started', params: { threadId: 'th', item: { type: 'agentMessage' } } })
+        push({ method: 'item/agentMessage/delta', params: { threadId: 'th', delta: 'Let me look. ' } })
+        push({
+          id: 100,
+          method: 'item/tool/call',
+          params: { threadId: 'th', namespace: null, tool: 'read', arguments: { file: 'note.md' } },
+        })
+      }
+    }
+    init(send)
+    while (true) {
+      signal.throwIfAborted()
+      const data = queue.shift()
+      if (data) yield { data, send }
+      else await new Promise<void>((resolve) => (wake = resolve))
+    }
+  }
+  return log
+}
+
+test('Codex calls Vector tools natively inside one App Server turn', async (t) => {
+  const real = { ...codexProcess }
+  t.after(() => Object.assign(codexProcess, real))
+  const log = fakeCodex()
+  const reads: unknown[] = []
+  const turns: string[] = []
+  let streamed = ''
+  const answer = await codexAgent({
+    ...request({ thread: undefined }),
+    model: { id: 'codex', provider: 'codex', label: 'Codex', model: '', tools: true, vision: true },
+    tools: [{ name: 'read', run: async (args) => (reads.push(args), 'file text') }],
+    delta: (s) => (streamed += s),
+    turn: () => turns.push(streamed),
+  })
+  assert.equal(answer, 'Done: file text')
+  assert.deepEqual(reads, [{ file: 'note.md' }])
+  assert.equal(log.thread.isolatedDynamicTools, true)
+  assert.equal(log.thread.developerInstructions, '')
+  assert.deepEqual(log.thread.environments, [])
+  assert.deepEqual(
+    log.thread.dynamicTools.map((d: any) => [d.type, d.name, d.inputSchema.type]),
+    [['function', 'read', 'object']],
+  )
+  assert.equal(log.responses[0].result.success, true)
+  assert.equal(turns.length, 2)
+})
+
+test('a Codex version without dynamic tools reports NativeUnsupported', async (t) => {
+  const real = { ...codexProcess }
+  t.after(() => Object.assign(codexProcess, real))
+  fakeCodex({ rejectTools: true })
+  await assert.rejects(
+    codexAgent({
+      ...request({ thread: undefined }),
+      model: { id: 'codex', provider: 'codex', label: 'Codex', model: '', tools: true, vision: true },
+    }),
+    NativeUnsupported,
+  )
 })
