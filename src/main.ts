@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fs from 'node:fs'
 import { Engine, canRemember } from './engine.js'
+import { resumeText } from './turn.js'
 import { ProjectImporter } from './importer.js'
 import { claudeProjects } from './import-claude.js'
 import { codexProjects } from './import-codex.js'
@@ -17,7 +18,7 @@ import { APP_NAME } from './brand.js'
 import { Web, endpoint } from './web.js'
 import { execFile } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
-import type { Project } from './shared.js'
+import { resumePoint, type Project } from './shared.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 const page = path.join(home, 'dist', 'index.html')
@@ -246,6 +247,10 @@ async function dispatch(op: string, d: any, remote = false) {
     }
     case 'view':
       return engine.view()
+    case 'defaultMode':
+      engine.store.setDefaultMode(d.mode)
+      engine.notify(null)
+      return
     case 'refresh':
       return engine.refresh()
     case 'guide':
@@ -300,6 +305,14 @@ async function dispatch(op: string, d: any, remote = false) {
     return answer
   }
   switch (op) {
+    case 'chatMode':
+      return engine.setMode(p, engine.find(p, d.thread), d.mode, d.confirmed)
+    case 'resume': {
+      const t = engine.find(p, d.thread)
+      if (!d.checkpoint || d.checkpoint !== resumePoint(t)) throw Error('This pause is no longer current.')
+      start(p, t.id, resumeText)
+      return
+    }
     case 'investigate':
       return runInvestigation(p, d.id)
     case 'resolveIncident':
@@ -323,6 +336,7 @@ async function dispatch(op: string, d: any, remote = false) {
       return shell.openPath(p.root)
     case 'settings': {
       const a = d.patch
+      const previousTrust = p.trusted
       if (p.lab && typeof a.watch === 'boolean') p.watch = a.watch
       for (const key of ['name', 'instructions', 'memory'] as const)
         if (typeof a[key] === 'string') p[key] = a[key].trim().slice(0, key === 'name' ? 100 : 32000)
@@ -330,6 +344,14 @@ async function dispatch(op: string, d: any, remote = false) {
         if (typeof a[key] === 'boolean') p[key] = a[key]
       if (Array.isArray(a.team))
         p.team = a.team.filter((id: string) => engine.models.some((m) => m.id === id))
+      if (previousTrust !== p.trusted) {
+        if (!p.trusted)
+          for (const t of p.threads) {
+            delete t.folderAccess
+            if (t.mode === 'full') t.mode = 'auto'
+          }
+        return engine.invalidate(p)
+      }
       break
     }
     case 'newThread': {

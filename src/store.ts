@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import type { Project, Thread, Message } from './shared.js'
+import { isMode, type Mode, type Project, type Thread, type Message } from './shared.js'
 
 export const id = () => randomUUID()
 export const hash = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
@@ -116,20 +116,34 @@ export function read(p: Project, rel: string) {
 }
 export class Store {
   db: DatabaseSync
+  defaultMode: Mode = 'auto'
   projects = new Map<string, Project>()
   constructor(filename: string) {
     this.db = new DatabaseSync(filename)
     this.db.exec(
       'PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, data TEXT); CREATE TABLE IF NOT EXISTS versions(id TEXT PRIMARY KEY,project TEXT,file TEXT,at INTEGER,body TEXT)',
     )
+    this.db.exec('CREATE TABLE IF NOT EXISTS preferences(name TEXT PRIMARY KEY, value TEXT NOT NULL)')
+    const mode = this.db.prepare("SELECT value FROM preferences WHERE name='defaultMode'").get()?.value
+    if (isMode(mode) && mode !== 'full') this.defaultMode = mode
     for (const r of this.db.prepare('SELECT data FROM projects').all()) {
       const p: Project = JSON.parse(String(r.data))
-      for (const t of p.threads)
+      for (const t of p.threads) {
+        // Auto without a per-chat grant retains the original project trust checks.
+        t.mode = isMode(t.mode) ? t.mode : 'auto'
+        if (t !== p.threads[0] && t.messages[0]?.role === 'handoff') t.parentId ??= p.threads[0].id
         if (t.state === 'Working' || t.state === 'Waiting on you') t.state = 'Interrupted'
+      }
       this.projects.set(p.id, p)
     }
   }
+  setDefaultMode(mode: unknown) {
+    if (!isMode(mode) || mode === 'full') throw Error('Full Access requires confirmation in each chat.')
+    this.db.prepare("INSERT OR REPLACE INTO preferences VALUES ('defaultMode', ?)").run(mode)
+    this.defaultMode = mode
+  }
   save(p: Project) {
+    for (const t of p.threads) t.mode ??= this.defaultMode
     p.updated = Date.now()
     this.db.prepare('INSERT OR REPLACE INTO projects VALUES (?,?)').run(p.id, JSON.stringify(p))
     this.projects.set(p.id, p)
