@@ -20,11 +20,50 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { Thread, Message } from './shared.js'
+import type { Approval, Thread, Message } from './shared.js'
 import { call, FileCard, IconBtn, ModelIcon, useRoom, when } from './ui-base.js'
 
+// Allow or deny a request where it was raised: on the thread card in the
+// coordinator chat and at the bottom of the waiting thread.
+function ApprovalActions({ approval, detail = false }: { approval: Approval; detail?: boolean }) {
+  const { notice } = useRoom()
+  const [busy, setBusy] = useState('')
+  const decide = async (decision: string) => {
+    setBusy(decision)
+    try {
+      await call('approve', { id: approval.id, decision })
+    } catch {
+      notice('Could not send your decision. Try again.')
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <div className="approval">
+      {detail && (
+        <>
+          <strong>{approval.title}</strong>
+          {approval.detail && <pre className="mono">{approval.detail}</pre>}
+        </>
+      )}
+      <div className="approval-actions">
+        {['deny', ...(approval.save ? ['save'] : []), 'allow'].map((decision) => (
+          <button
+            key={decision}
+            className={decision === 'allow' ? 'primary' : 'secondary'}
+            disabled={!!busy}
+            onClick={() => decide(decision)}
+          >
+            {decision === 'deny' ? 'Deny' : decision === 'save' ? approval.save : 'Allow once'}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function ThreadCard({ thread }: { thread: Thread }) {
-  const { v, go, dialog } = useRoom()
+  const { v, go } = useRoom()
   const approval = v.approvals.find((a) => a.thread === thread.id)
   const question = thread.state === 'Needs reply'
   const status = approval ? 'Needs approval' : thread.state === 'Idle' ? 'Done' : thread.state
@@ -55,8 +94,9 @@ function ThreadCard({ thread }: { thread: Thread }) {
         </div>
       </div>
       {preview && <div className="thread-preview">{preview}</div>}
+      {approval?.detail && <pre className="mono approval-detail">{approval.detail}</pre>}
+      {approval && <ApprovalActions approval={approval} />}
       <div className="thread-links">
-        {approval && <button onClick={() => dialog('approval', approval.id)}>Review</button>}
         <button aria-label={'Open thread · ' + thread.title} onClick={() => go('Threads', thread.id)}>
           {question ? 'Reply' : 'Open thread'}
           <ChevronRight size={14} />
@@ -154,11 +194,12 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
   const model = v.models.find((m) => m.id === t.model)
   const active = v.active.includes(t.id),
     live = active && stream[t.id]
+  const pending = v.approvals.filter((a) => a.thread === t.id)
   const activity = lead ? p.threads.map((thread) => thread.state + thread.messages.length).join() : null
   useLayoutEffect(() => {
     const s = scroll.current
     if (stick.current && s) s.scrollTop = s.scrollHeight
-  }, [t.messages.length, t.state, live, activity])
+  }, [t.messages.length, t.state, live, activity, pending.length])
   useLayoutEffect(() => {
     const el = input.current
     if (el) {
@@ -266,7 +307,10 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
               <Entry key={m.id} m={m} />
             ))}
             {live && <Entry m={{ role: 'agent', model: t.model, id: 'live', at: Date.now(), text: live }} />}
-            {active && (
+            {pending.map((a) => (
+              <ApprovalActions key={a.id} approval={a} detail />
+            ))}
+            {active && !pending.length && (
               <div className="flex dim">
                 <LoaderCircle className="loader" size={15} />
                 {t.state === 'Waiting on you' ? 'Waiting for approval' : 'Working…'}
