@@ -2,12 +2,22 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { defaults, type Model } from './shared.js'
 import { APP_NAME } from './brand.js'
 import { claudeWindows, codexWindows, responseTokens, type ProviderUsage, type UsageReport } from './usage.js'
+import {
+  createSdkMcpServer,
+  query,
+  tool,
+  type Options,
+  type SDKUserMessage,
+} from '@anthropic-ai/claude-agent-sdk'
+import { descriptions, specs, type Action } from './actions.js'
+import { z } from 'zod'
 
 type Request = {
   model: Model
@@ -16,8 +26,16 @@ type Request = {
   image?: string
   delta: (s: string) => void
   onUsage?: (report: UsageReport) => void
+  // Native tools (Codex dynamic tools). Without them Codex has no tools.
+  tools?: AgentTool[]
+  maxTurns?: number
+  turn?: () => void
 }
 const run = promisify(execFile)
+
+// The installed provider can't take Vector's tools natively. The engine falls
+// back to the legacy JSON loop for that provider.
+export class NativeUnsupported extends Error {}
 const claude = fileURLToPath(
   new URL('../node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe', import.meta.url),
 )
@@ -148,6 +166,9 @@ async function* stream(
   }
 }
 
+// How Vector starts the Codex App Server. Tests swap in a scripted server.
+export const codexProcess = { path: (signal: AbortSignal) => codexPath(signal), stream }
+
 // Sequential JSON-RPC. Do not create a thread until sign-in and effective
 // configuration are verified. Discovery sends account and catalog reads only.
 async function codex(
@@ -156,7 +177,7 @@ async function codex(
   req?: Request,
   discovery?: { models?: Model[]; usage: ProviderUsage },
 ): Promise<string> {
-  const exe = await codexPath(signal)
+  const exe = await codexProcess.path(signal)
   const config = [
     'notify=[]',
     'model_provider="openai"',
@@ -166,7 +187,7 @@ async function codex(
     'project_doc_max_bytes=0',
     ...codexOff.map((k) => 'features.' + k + '=false'),
   ]
-  const packets = stream(
+  const packets = codexProcess.stream(
     exe,
     ['app-server', '--stdio', ...config.flatMap((c) => ['-c', c])],
     cwd,
@@ -184,10 +205,32 @@ async function codex(
   )
   let threadId = '',
     text = '',
-    final = ''
+    final = '',
+    calls = 0
   let tokens: UsageReport | undefined
   for await (const { data, send } of packets) {
     const { id, method, result, params, error } = data
+    if (
+      method === 'item/tool/call' &&
+      id !== undefined &&
+      req?.tools &&
+      threadId &&
+      params?.threadId === threadId
+    ) {
+      // Codex asks Vector to run one of the tools it was given. Its own
+      // shell, file and MCP tools stay disabled and are refused below.
+      const found = params.namespace ? undefined : req.tools.find((t) => t.name === params.tool)
+      if (!found) {
+        send({ id, result: { success: false, contentItems: [{ type: 'inputText', text: 'Unknown tool.' }] } })
+        continue
+      }
+      if (++calls > (req.maxTurns ?? 16))
+        throw Error('Reached the ' + (req.maxTurns ?? 16) + '-step limit. Send another message to continue.')
+      const output = await found.run(params.arguments ?? {})
+      signal.throwIfAborted()
+      send({ id, result: { success: true, contentItems: [{ type: 'inputText', text: output }] } })
+      continue
+    }
     if (method && id !== undefined) {
       send({ id, error: { code: -32601, message: 'Native actions are disabled' } })
       throw Error('Blocked a native Codex request. Use the project tools instead.')
@@ -197,6 +240,8 @@ async function codex(
       if (windows.length) discovery.usage.codex = windows
       return ''
     }
+    if (error && id === 5 && req?.tools)
+      throw new NativeUnsupported('This Codex version does not accept Vector tools natively.')
     if (error) throw Error('Codex · ' + String(error.message).slice(0, 450))
     if (id === 1) {
       send({ method: 'initialized', params: {} })
@@ -245,6 +290,19 @@ async function codex(
           sandbox: 'read-only',
           baseInstructions: req.system,
           config: { mcp_servers },
+          ...(req.tools && {
+            // A fresh thread without inherited instructions, MCP or built-in
+            // tools, holding only Vector's tools.
+            // Isolation requires both instruction fields to be explicit.
+            developerInstructions: '',
+            isolatedDynamicTools: true,
+            dynamicTools: req.tools.map((t) => ({
+              type: 'function',
+              name: t.name,
+              description: descriptions[t.name],
+              inputSchema: z.toJSONSchema(z.object(specs[t.name]).strict()),
+            })),
+          }),
         },
       })
     } else if (req && id === 5) {
@@ -270,6 +328,10 @@ async function codex(
       if (method === 'thread/tokenUsage/updated') {
         // Each completion has a fresh ephemeral thread. Updates are cumulative.
         tokens = responseTokens('codex', params.tokenUsage?.total) ?? tokens
+      } else if (method === 'item/started' && params.item?.type === 'agentMessage') {
+        // A new message after a tool call: drop prose streamed before it.
+        text = ''
+        req.turn?.()
       } else if (method === 'item/agentMessage/delta') {
         text += params.delta
         req.delta(params.delta)
@@ -537,3 +599,292 @@ export async function complete(
   if (!result.trim()) throw Error('The model returned an empty response.')
   return result
 }
+
+// ---------------------------------------------------------------------------
+// Native agent loop (Claude)
+//
+// The legacy path above runs one CLI process per model round and asks the
+// model to answer with bare JSON when it wants a tool. Here Claude Code runs
+// its own multi-step loop and calls Vector's tools through native tool use.
+// The tools are served by an in-process MCP server: the CLI sends each call
+// back over its stdio control channel, so no socket is opened. Each handler
+// is Vector's own `perform`, which still asks the user for approval.
+//
+// A thread keeps one live Claude Code session between messages, so a
+// follow-up sends only the new message instead of replaying the whole
+// conversation, and the provider's prompt cache stays warm.
+// ---------------------------------------------------------------------------
+
+export type AgentTool = { name: Action; run: (args: any) => Promise<string> }
+export type AgentRequest = {
+  model: Model
+  system: string
+  // The whole conversation, used when a session starts.
+  prompt: string
+  image?: string
+  tools: AgentTool[]
+  maxTurns: number
+  signal: AbortSignal
+  delta: (s: string) => void
+  // Called when the model starts a new assistant turn, so the UI can drop
+  // prose it streamed before a tool call.
+  turn?: () => void
+  onUsage?: (report: UsageReport) => void
+  // Keep the session alive for this thread. With resume, a live session that
+  // matches sends only followUp, the newest message.
+  thread?: string
+  resume?: boolean
+  followUp?: string
+}
+export type AgentRunner = (req: AgentRequest) => Promise<string>
+
+export const SERVER = 'vector'
+export const toolName = (name: Action) => 'mcp__' + SERVER + '__' + name
+
+// Every option that keeps the CLI isolated, in one place so a test can check
+// it. `run` receives each tool call; a session points it at the current turn.
+export function claudeAgentOptions(
+  cwd: string,
+  req: Pick<AgentRequest, 'model' | 'system' | 'tools' | 'maxTurns'>,
+  abortController: AbortController,
+  run: (name: Action, args: any) => Promise<string> = (name, args) =>
+    req.tools.find((t) => t.name === name)!.run(args),
+): Options {
+  const server = createSdkMcpServer({
+    name: SERVER,
+    version: '1.0.0',
+    alwaysLoad: true,
+    tools: req.tools.map((t) =>
+      tool(t.name, descriptions[t.name], specs[t.name], async (args) => ({
+        content: [{ type: 'text' as const, text: await run(t.name, args) }],
+      })),
+    ),
+  })
+  const allowed = req.tools.map((t) => toolName(t.name))
+  return {
+    pathToClaudeCodeExecutable: claude,
+    cwd,
+    env: environment(),
+    abortController,
+    systemPrompt: req.system,
+    model: req.model.model || undefined,
+    // No built-in tools (shell, file edit, web). Vector's tools are the only ones.
+    tools: [],
+    mcpServers: { [SERVER]: server },
+    strictMcpConfig: true,
+    settingSources: [],
+    persistSession: false,
+    includePartialMessages: true,
+    // dontAsk denies anything not listed here, so a tool the CLI adds later
+    // can't run without Vector knowing about it. Vector's own approvals run
+    // inside each tool handler, so the CLI needs no permission callback.
+    permissionMode: 'dontAsk',
+    allowedTools: allowed,
+    // A limit per user message: each message in a session starts a new count.
+    maxTurns: req.maxTurns,
+    extraArgs: { restricted: null, 'safe-mode': null, 'system-prompt-snapshot': 'off' },
+  }
+}
+
+function userMessage(text: string, image?: string): SDKUserMessage {
+  const content: any[] = [{ type: 'text', text }]
+  if (image) {
+    const [prefix, data] = image.split(',')
+    content.push({ type: 'image', source: { type: 'base64', media_type: prefix.slice(5, -7), data } })
+  }
+  return { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }
+}
+
+// A session is reused only for the same model, instructions and tool set.
+// Changing project instructions or memory, or switching model, starts fresh.
+const sessionKey = (req: AgentRequest) =>
+  createHash('sha256')
+    .update(JSON.stringify([req.model.id, req.system, req.tools.map((t) => t.name), req.maxTurns]))
+    .digest('hex')
+
+// Swappable for tests, which feed scripted CLI messages through it.
+export const claudeRuntime = {
+  query: query as (params: {
+    prompt: AsyncIterable<SDKUserMessage>
+    options: Options
+  }) => AsyncIterable<any> & {
+    close(): void
+  },
+  account: (cwd: string, signal: AbortSignal) => claudeAccount(cwd, signal),
+  idleMs: 10 * 60_000,
+}
+
+export class ClaudeSession {
+  private cwd = mkdtempSync(join(tmpdir(), 'agent-run-'))
+  private controller = new AbortController()
+  private inbox: SDKUserMessage[] = []
+  private wake?: () => void
+  private stream: AsyncIterator<any>
+  private handle: { close(): void }
+  private current?: AgentRequest
+  private idle?: NodeJS.Timeout
+  private checked = false
+  closed = false
+  turns = 0
+  constructor(
+    readonly key: string,
+    req: AgentRequest,
+    private onClose: () => void = () => {},
+  ) {
+    const self = this
+    // The CLI reads user messages from this generator for as long as the
+    // session lives. It waits here between messages.
+    const input = (async function* () {
+      while (!self.closed) {
+        const next = self.inbox.shift()
+        if (next) yield next
+        else await new Promise<void>((resolve) => (self.wake = resolve))
+      }
+    })()
+    const options = claudeAgentOptions(this.cwd, req, this.controller, (name, args) => {
+      const found = this.current?.tools.find((t) => t.name === name)
+      if (!found) throw Error('No active request for this tool call.')
+      return found.run(args)
+    })
+    const run = claudeRuntime.query({ prompt: input, options })
+    this.handle = run
+    this.stream = run[Symbol.asyncIterator]()
+  }
+  // Send one user message and read until its result.
+  async send(req: AgentRequest, text: string): Promise<string> {
+    if (this.closed) throw Error('Claude session ended.')
+    if (this.current) throw Error('Claude session is busy.')
+    clearTimeout(this.idle)
+    this.current = req
+    this.turns++
+    const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
+    const stop = () => this.close()
+    deadline.addEventListener('abort', stop, { once: true })
+    try {
+      if (!this.checked) await claudeRuntime.account(this.cwd, deadline)
+      this.inbox.push(userMessage(text, req.image))
+      this.wake?.()
+      let streamed = ''
+      // Stop must not wait for the CLI to notice: race each read against it.
+      const stopped = new Promise<never>((_, reject) => {
+        const fail = () => reject(deadline.reason ?? Error('Stopped.'))
+        if (deadline.aborted) fail()
+        else deadline.addEventListener('abort', fail, { once: true })
+      })
+      stopped.catch(() => {})
+      while (true) {
+        const { value: message, done } = await Promise.race([this.stream.next(), stopped])
+        deadline.throwIfAborted()
+        if (done) throw Error('Claude stopped unexpectedly.')
+        if (message.type === 'system' && message.subtype === 'init') {
+          const extra = message.tools.filter((t: string) => !t.startsWith('mcp__' + SERVER + '__'))
+          const servers = message.mcp_servers.filter((s: any) => s.name !== SERVER)
+          if (extra.length || servers.length) throw Error('Claude has native tools enabled. Task stopped.')
+          this.checked = true
+        } else if (message.type === 'stream_event') {
+          const event = message.event
+          if (event.type === 'message_start') {
+            streamed = ''
+            req.turn?.()
+          } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+            streamed += event.delta.text
+            req.delta(event.delta.text)
+          }
+        } else if (message.type === 'result') {
+          const tokens = responseTokens('claude', message.usage)
+          if (tokens) req.onUsage?.(tokens)
+          if (message.subtype === 'error_max_turns')
+            throw Error('Reached the ' + req.maxTurns + '-step limit. Send another message to continue.')
+          if (message.subtype !== 'success' || message.is_error)
+            throw Error('Claude · ' + String(message.result || message.subtype).slice(0, 450))
+          const final = String(message.result || streamed)
+          if (!final.trim()) throw Error('The model returned an empty response.')
+          return final
+        }
+      }
+    } catch (e) {
+      // After an error or Stop the session's state is uncertain. Start over.
+      this.close()
+      throw e
+    } finally {
+      deadline.removeEventListener('abort', stop)
+      this.current = undefined
+      if (!this.closed) this.idle = setTimeout(() => this.close(), claudeRuntime.idleMs)
+    }
+  }
+  close() {
+    if (this.closed) return
+    this.closed = true
+    clearTimeout(this.idle)
+    this.controller.abort()
+    this.wake?.()
+    try {
+      this.handle.close()
+    } catch {}
+    try {
+      rmSync(this.cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 30 })
+    } catch {}
+    this.onClose()
+  }
+}
+
+// Live sessions by thread id.
+export const claudeSessions = new Map<string, ClaudeSession>()
+export function closeClaudeSessions(thread?: string) {
+  for (const [key, session] of claudeSessions) if (!thread || key === thread) session.close()
+}
+
+export async function claudeAgent(req: AgentRequest): Promise<string> {
+  req.signal.throwIfAborted()
+  if (req.image && (!req.model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(req.image)))
+    throw Error('Choose a vision model and a JPEG or PNG image.')
+  const key = sessionKey(req)
+  if (!req.thread) {
+    const session = new ClaudeSession(key, req)
+    try {
+      return await session.send(req, req.prompt)
+    } finally {
+      session.close()
+    }
+  }
+  const thread = req.thread
+  const live = claudeSessions.get(thread)
+  if (live && req.resume && live.key === key && !live.closed)
+    return live.send(req, req.followUp ?? req.prompt)
+  live?.close()
+  const session = new ClaudeSession(key, req, () => {
+    if (claudeSessions.get(thread) === session) claudeSessions.delete(thread)
+  })
+  claudeSessions.set(thread, session)
+  return session.send(req, req.prompt)
+}
+
+// Codex runs its multi-step loop inside one App Server turn and calls
+// Vector's tools as dynamic tools. One process per user message for now.
+export async function codexAgent(req: AgentRequest): Promise<string> {
+  req.signal.throwIfAborted()
+  if (req.image && (!req.model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(req.image)))
+    throw Error('Choose a vision model and a JPEG or PNG image.')
+  const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
+  const result = await isolated((cwd) =>
+    codex(cwd, deadline, {
+      model: req.model,
+      system: req.system,
+      prompt: req.prompt,
+      image: req.image,
+      delta: req.delta,
+      onUsage: req.onUsage,
+      tools: req.tools,
+      maxTurns: req.maxTurns,
+      turn: req.turn,
+    }),
+  )
+  deadline.throwIfAborted()
+  if (!result.trim()) throw Error('The model returned an empty response.')
+  return result
+}
+
+// The engine's entry point for native tool use, by provider.
+export const nativeAgent: AgentRunner = (req) =>
+  req.model.provider === 'codex' ? codexAgent(req) : claudeAgent(req)
+export const nativeProviders = new Set(['claude', 'codex'])

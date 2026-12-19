@@ -24,6 +24,8 @@ function fixture(t: import('node:test').TestContext) {
     tools,
     () => {},
     async () => outputs.shift() || 'finished',
+    // These tests script raw model replies, so they use the legacy JSON loop.
+    null,
   )
   t.after(async () => {
     await tools.cleanup()

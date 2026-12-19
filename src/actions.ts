@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 
 const str = z.string().max(2000)
-const specs = {
+export const specs = {
   list: { folder: str.optional() },
   read: { file: str },
   write: { file: str, text: z.string().max(1024 * 1024) },
@@ -20,6 +20,25 @@ const specs = {
   },
 }
 export type Action = keyof typeof specs
+
+// What each tool does, in words the model reads. Native tool calling sends
+// these with each tool's schema, so the system prompt no longer has to.
+export const descriptions: Record<Action, string> = {
+  list: 'List files and folders in the project. folder is a relative path; omit it or use "." for the project root.',
+  read: 'Read a UTF-8 text file in the project, by relative path with forward slashes. Read a file before replacing it.',
+  write:
+    'Replace or create a project text file. text is the full new UTF-8 content. Read an existing file first; the write fails if it changed since that read.',
+  memory:
+    'Add a short note to the shared project memory that every thread sees. The user approves each note.',
+  command:
+    'Run one command. Omit host for local Windows PowerShell, or give the exact name of an SSH host enabled in Servers. The user approves commands.',
+  browse:
+    'Use the project browser. action open takes a URL, snapshot lists numbered controls, click takes a control number, fill takes "number text".',
+  desktop:
+    'Operate the shared desktop window. Call inspect first, then press or replace a single numbered control by key, then inspect again to verify.',
+  delegate:
+    'Hand independent work to teammates. jobs holds 1 to 3 standalone assignments that run in parallel, each with a short title and an exact teammate model ID.',
+}
 export function parseAction(s: string) {
   const clean = s
     .trim()

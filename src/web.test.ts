@@ -133,7 +133,8 @@ for (const kind of ['Edge', 'WebKit']) {
         if (op === 'view') return engine.view()
         throw Error('Unexpected operation')
       })
-      const engine = new Engine(db, new Tools(os.tmpdir()), (e) => web.send(e))
+      // Scripted replies use the legacy loop, never a real provider.
+      const engine = new Engine(db, new Tools(os.tmpdir()), (e) => web.send(e), undefined, null)
       const origin = await web.listen(localhost)
       t.after(() => {
         web.close()

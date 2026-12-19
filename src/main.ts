@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fs from 'node:fs'
 import { Engine, canRemember } from './engine.js'
+import { closeClaudeSessions } from './providers.js'
 import { ProjectImporter } from './importer.js'
 import { claudeProjects } from './import-claude.js'
 import { codexProjects } from './import-codex.js'
@@ -124,6 +125,7 @@ function quit() {
   tray.destroy()
   web.close()
   for (const key of engine.active.keys()) engine.stop(key)
+  closeClaudeSessions()
   for (const c of manual.values()) c.abort()
   void Promise.race([engine.tools.cleanup(), new Promise((r) => setTimeout(r, 3500))]).finally(() => {
     if (!win.isDestroyed()) win.destroy()
