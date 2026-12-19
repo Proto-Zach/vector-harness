@@ -23,6 +23,11 @@ import { effectiveMode, permitted, policy } from './permissions.js'
 import { Pause } from './turn.js'
 
 type Decision = 'deny' | 'allow' | 'save'
+// Files a worker saved, so the coordinator can have them reviewed.
+function changedFiles(w: Thread) {
+  const files = [...new Set(w.messages.filter((m) => m.role === 'notice' && m.file).map((m) => m.file!))]
+  return files.length ? '\nFiles changed: ' + files.join(', ') : ''
+}
 type Crew = {
   running: Set<Promise<void>>
   results: { text: string; sensitive: boolean }[]
@@ -245,7 +250,7 @@ export class Engine {
   async delegate(
     p: Project,
     t: Thread,
-    jobs: { title: string; model: string; task: string }[],
+    jobs: { title: string; model: string; task: string; review?: boolean }[],
     signal: AbortSignal,
     demo = false,
   ) {
@@ -266,7 +271,7 @@ export class Engine {
     const workers = jobs.map((j) => {
       const child = thread(j.title.slice(0, 100), j.model)
       child.parentId = t.id
-      child.mode = effectiveMode(p, t)
+      child.mode = j.review ? 'plan' : effectiveMode(p, t)
       child.tasks = [j.title.slice(0, 120)]
       p.threads.push(child)
       t.messages.push(msg('handoff', child.title, { thread: child.id, model: j.model }))
@@ -287,7 +292,8 @@ export class Engine {
               ']' +
               (w.state === 'Needs reply' ? ' (needs a user reply in its thread)' : '') +
               ': ' +
-              cap(result, 5000),
+              cap(result, 5000) +
+              changedFiles(w),
             sensitive: !!w.sensitive,
           })
           c.wake?.()
