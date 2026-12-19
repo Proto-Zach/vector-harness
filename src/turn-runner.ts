@@ -1,0 +1,321 @@
+// One model turn: the tools a model may call (`perform`), and the two loops
+// that drive them. The native loop hands the provider real tools; the JSON
+// loop parses a Vector action out of each reply. Both share `perform`, so
+// approvals, path checks, modes and loop detection are identical.
+import { msg, listFiles, read, projectPath } from './store.js'
+import { streamProse } from './conversation.js'
+import type { Model, Project, Thread } from './shared.js'
+import { connectTools, offered, parseAction, subject, type Action } from './actions.js'
+import { nativeProviders, NativeUnsupported, StepLimit, type AgentTool } from './providers.js'
+import { redact } from './tools.js'
+import { capability, effectiveMode, policy } from './permissions.js'
+import { historyFor, Pause, Progress, turnSteps, workerSteps } from './turn.js'
+import { systemPrompt } from './prompt.js'
+import type { Engine } from './engine.js'
+
+const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[truncated]' : s)
+
+export async function runTurn(
+  engine: Engine,
+  p: Project,
+  t: Thread,
+  m: Model,
+  image: string | undefined,
+  signal: AbortSignal,
+) {
+  const lead = t === p.threads[0] && p.auto
+  const versions = new Map<string, string>()
+  const run = engine.active.get(t.id)!
+  const limit = run.parent ? workerSteps : turnSteps
+  const progress = new Progress()
+  let handoffs = 0
+  let revision = run.revision
+  const check = () => {
+    signal.throwIfAborted()
+    if (run.revision !== revision) throw new Pause('Permissions changed. Continue to reassess the next step.')
+  }
+  const perform = async (name: Action, a: any): Promise<string> => {
+    check()
+    const access = policy(p, t, name)
+    if (access === 'deny')
+      throw new Pause('Plan mode blocked ' + name + '. Continue with a plan or choose an editing mode.')
+    progress.before(name, a)
+    const file = name === 'read' || name === 'write' ? projectPath(a.file) : ''
+    switch (name) {
+      case 'desktop': {
+        const body = await engine.desktop.request(p.id, a, signal, (title, detail) =>
+          engine.ask(p, t, title, m.label + '\n\n' + detail),
+        )
+        t.sensitive = true
+        return body
+      }
+      case 'delegate':
+        if (!lead || (handoffs += a.jobs.length) > 10)
+          throw Error('Delegation unavailable or handoff limit reached.')
+        return engine.delegate(p, t, a.jobs, signal)
+      case 'list':
+      case 'read':
+      case 'write': {
+        if (access === 'ask') {
+          const answer = await engine.ask(
+            p,
+            t,
+            name + ' project ' + (name === 'list' ? 'folder' : 'file') + '?',
+            (file || a.folder || '.') + (name === 'write' ? '\n\n' + a.text : ''),
+            !t.parentId && effectiveMode(p, t) === 'auto'
+              ? 'Allow project reads and edits for this chat and its workers'
+              : undefined,
+          )
+          check()
+          if (answer === 'save') t.folderAccess = true
+        }
+        check()
+        if (name === 'list')
+          return (
+            listFiles(p, a.folder)
+              .map((d) => d.path + (d.dir ? '/' : ''))
+              .join('\n') || 'No visible files in this folder.'
+          )
+        if (name === 'read') {
+          const r = read(p, file)
+          if (r.text.length > 32000) throw Error('Choose a file under 32,000 characters for agent editing.')
+          versions.set(file, r.hash)
+          return r.hash === 'new' ? 'File does not exist.' : r.text
+        }
+        const next = engine.store.write(p, file, a.text, versions.get(file) ?? 'new')
+        versions.set(file, next)
+        t.messages.push(msg('notice', 'Saved ' + file, { file }))
+        engine.changed(p)
+        return 'Saved ' + file
+      }
+      case 'memory':
+        await engine.ask(p, t, 'Add to shared project memory?', a.note)
+        check()
+        p.memory = (p.memory + '\n' + a.note).trim()
+        engine.changed(p)
+        return 'Project memory updated.'
+      case 'command':
+        return engine.command(p, t, m, a.host || '', a.cmd, signal)
+      case 'browse': {
+        if (engine.busyBrowser.has(p.id)) throw Error('Project browser is busy.')
+        engine.busyBrowser.add(p.id)
+        try {
+          await engine.ask(
+            p,
+            t,
+            'Browser · ' + a.action + '?',
+            engine.tools.preview(p.id, a.action, a.value || '') +
+              '\n\nUses the signed-in project profile. Page text will be shared with ' +
+              m.provider +
+              '.',
+          )
+          check()
+          const result = await engine.tools.browser(p, a.action, a.value || '', signal)
+          t.sensitive = true
+          return redact(result.text)
+        } finally {
+          engine.busyBrowser.delete(p.id)
+        }
+      }
+    }
+  }
+  const prompt = (native: boolean) =>
+    systemPrompt({ p, t, m, lead, native, desktop: engine.desktop.owner === p.id })
+  if (engine.agent && m.tools && nativeProviders.has(m.provider) && !engine.legacy.has(m.provider)) {
+    try {
+      return await nativeTurn(
+        engine,
+        p,
+        t,
+        m,
+        prompt(true) + '\n' + capability(p, t, true),
+        image,
+        signal,
+        perform,
+        lead,
+        limit,
+        progress,
+      )
+    } catch (e) {
+      if (!(e instanceof NativeUnsupported)) throw e
+      // Refused before any tool ran: remember it and use the JSON loop.
+      engine.legacy.add(m.provider)
+    }
+  }
+  const instructions = prompt(false)
+  // MCP serializes errors. Keep the local reason for an intentional pause.
+  let pause: Pause | undefined
+  const bus = m.tools
+    ? await connectTools(async (name, args) => {
+        try {
+          return await perform(name, args)
+        } catch (e) {
+          if (e instanceof Pause) pause = e
+          throw e
+        }
+      })
+    : undefined
+  let repair = false
+  try {
+    for (let step = 0; step < limit; step++) {
+      signal.throwIfAborted()
+      revision = run.revision
+      const system = [
+        instructions,
+        capability(p, t, m.tools),
+        'Use the completed tool results below. Older outputs may be excerpted. Avoid re-reading the same files. Do not repeat a completed assignment or automatically retry a stopped worker.',
+        'Model rounds remaining including this one: ' +
+          (limit - step) +
+          '. ' +
+          (step === limit - 1
+            ? 'Finish with your findings, completed work and any remaining steps now.'
+            : ''),
+        repair
+          ? 'Your last response mixed prose with a tool request. Nothing ran. Return just one valid Vector action object if needed, or give the final answer without a tool request.'
+          : '',
+      ].join('\n')
+      const text = await engine.infer(
+        m,
+        system,
+        historyFor(t, t !== p.threads[0], m.id),
+        image,
+        signal,
+        streamProse((s) => engine.notify({ thread: t.id, text: s })),
+        (report) => engine.meter.record(m, report),
+      )
+      signal.throwIfAborted()
+      if (!text.trim()) throw Error('No response returned.')
+      const request = parseAction(text)
+      if (run.revision !== revision) {
+        engine.notify({ thread: t.id, text: '', replace: true })
+        continue
+      }
+      if (bus && !request && /\{\s*"vector"\s*:\s*1\s*,\s*"tool"\s*:/i.test(text) && !text.includes('```')) {
+        engine.notify({ thread: t.id, text: '', replace: true })
+        if (repair)
+          throw new Pause(
+            'The model mixed an action with its reply twice. No action was run. Try a different model or clarify the task.',
+          )
+        repair = true
+        continue
+      }
+      repair = false
+      if (request && !bus) throw Error('This model cannot run tools. Choose a tool-enabled model.')
+      if (!bus || !request) return text
+      engine.notify({ thread: t.id, text: '', replace: true })
+      const args = request.arguments
+      const about = subject(request.name, args)
+      const label = request.name + (about ? ' · ' + cap(about, 250) : '')
+      t.messages.push(msg('tool', label, { privateTo: m.id }))
+      engine.changed(p)
+      const active = engine.active.get(t.id)!
+      active.operation = request.name
+      const result = await bus.call(request, signal).catch((e) => {
+        throw pause ?? e
+      })
+      active.operation = undefined
+      signal.throwIfAborted()
+      t.messages.push(msg('tool', cap(result, 33000), { privateTo: m.id, toolName: label }))
+      progress.observe(request.name, about, result)
+      engine.changed(p)
+    }
+    throw limitPause(engine, t, limit)
+  } finally {
+    await bus?.close()
+  }
+}
+
+// One provider session runs the whole multi-step loop. Each tool call comes
+// back to `perform`, so approvals, path checks and consent are unchanged.
+async function nativeTurn(
+  engine: Engine,
+  p: Project,
+  t: Thread,
+  m: Model,
+  system: string,
+  image: string | undefined,
+  signal: AbortSignal,
+  perform: (name: Action, args: any) => Promise<string>,
+  lead: boolean,
+  limit: number,
+  progress: Progress,
+) {
+  // A pause (step limit, loop, plan mode, changed permissions) ends the
+  // provider turn. Tool errors reach the model as text, so stop the
+  // provider here and rethrow the pause once it has wound down.
+  let pause: Pause | undefined
+  const inner = new AbortController()
+  const stop = () => inner.abort()
+  signal.addEventListener('abort', stop, { once: true })
+  const names = offered({ delegate: lead && p.team.length > 0, desktop: engine.desktop.owner === p.id })
+  const live = (text: string, replace?: boolean) => engine.notify({ thread: t.id, text, replace })
+  const tools: AgentTool[] = names.map((name) => ({
+    name,
+    run: async (args) => {
+      signal.throwIfAborted()
+      const about = subject(name, args)
+      const label = name + (about ? ' · ' + cap(about, 250) : '')
+      t.messages.push(msg('tool', label, { privateTo: m.id }))
+      engine.changed(p)
+      const active = engine.active.get(t.id)!
+      active.operation = name
+      try {
+        const result = cap(await perform(name, args), 33000)
+        t.messages.push(msg('tool', result, { privateTo: m.id, toolName: label }))
+        progress.observe(name, about, result)
+        return result
+      } catch (e: any) {
+        // A refused or failed tool is reported to the model, which can adapt,
+        // unless the user stopped the run or Vector paused it.
+        signal.throwIfAborted()
+        if (e instanceof Pause) {
+          pause = e
+          inner.abort()
+          throw e
+        }
+        const error =
+          e.message === 'Permission denied.'
+            ? 'The user denied this action. Do not retry it. Continue without it, or explain what you need.'
+            : 'Error: ' + cap(redact(String(e.message)), 1800)
+        t.messages.push(msg('tool', error, { privateTo: m.id }))
+        return error
+      } finally {
+        active.operation = undefined
+        engine.changed(p)
+      }
+    },
+  }))
+  try {
+    return await engine.agent!({
+      model: m,
+      system,
+      prompt: historyFor(t, t !== p.threads[0], m.id),
+      image,
+      tools,
+      maxTurns: limit,
+      signal: inner.signal,
+      delta: (s) => live(s),
+      turn: () => live('', true),
+      onUsage: (report) => engine.meter.record(m, report),
+      thread: t.id,
+      resume: engine.active.get(t.id)?.resume,
+      followUp: t.messages.at(-1)?.text,
+    })
+  } catch (e) {
+    signal.throwIfAborted()
+    if (pause) throw pause
+    if (e instanceof StepLimit) throw limitPause(engine, t, limit)
+    throw e
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+function limitPause(engine: Engine, t: Thread, limit: number) {
+  return new Pause(
+    engine.active.get(t.id)?.parent
+      ? 'Worker stopped at the ' +
+          limit +
+          '-step limit. Review its progress before continuing in this thread.'
+      : 'Paused after ' + limit + ' steps. Continue for up to ' + limit + ' more steps.',
+  )
+}
