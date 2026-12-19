@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -551,17 +552,21 @@ export async function complete(
 //
 // The legacy path above runs one CLI process per model round and asks the
 // model to answer with bare JSON when it wants a tool. Here Claude Code runs
-// its own multi-step loop inside ONE process per user message, and calls
-// Vector's tools through native tool use. The tools are served by an
-// in-process MCP server: the CLI sends each call back over its stdio control
-// channel, so no socket is opened. Each handler is Vector's own `perform`,
-// which still asks the user for approval exactly as before.
+// its own multi-step loop and calls Vector's tools through native tool use.
+// The tools are served by an in-process MCP server: the CLI sends each call
+// back over its stdio control channel, so no socket is opened. Each handler
+// is Vector's own `perform`, which still asks the user for approval.
+//
+// A thread keeps one live Claude Code session between messages, so a
+// follow-up sends only the new message instead of replaying the whole
+// conversation, and the provider's prompt cache stays warm.
 // ---------------------------------------------------------------------------
 
 export type AgentTool = { name: Action; run: (args: any) => Promise<string> }
 export type AgentRequest = {
   model: Model
   system: string
+  // The whole conversation, used when a session starts.
   prompt: string
   image?: string
   tools: AgentTool[]
@@ -572,17 +577,25 @@ export type AgentRequest = {
   // prose it streamed before a tool call.
   turn?: () => void
   onUsage?: (report: UsageReport) => void
+  // Keep the session alive for this thread. With resume, a live session that
+  // matches sends only followUp, the newest message.
+  thread?: string
+  resume?: boolean
+  followUp?: string
 }
 export type AgentRunner = (req: AgentRequest) => Promise<string>
 
 export const SERVER = 'vector'
 export const toolName = (name: Action) => 'mcp__' + SERVER + '__' + name
 
-// Every option that keeps the CLI isolated, in one place so a test can check it.
+// Every option that keeps the CLI isolated, in one place so a test can check
+// it. `run` receives each tool call; a session points it at the current turn.
 export function claudeAgentOptions(
   cwd: string,
-  req: AgentRequest,
+  req: Pick<AgentRequest, 'model' | 'system' | 'tools' | 'maxTurns'>,
   abortController: AbortController,
+  run: (name: Action, args: any) => Promise<string> = (name, args) =>
+    req.tools.find((t) => t.name === name)!.run(args),
 ): Options {
   const server = createSdkMcpServer({
     name: SERVER,
@@ -590,7 +603,7 @@ export function claudeAgentOptions(
     alwaysLoad: true,
     tools: req.tools.map((t) =>
       tool(t.name, descriptions[t.name], specs[t.name], async (args) => ({
-        content: [{ type: 'text' as const, text: await t.run(args) }],
+        content: [{ type: 'text' as const, text: await run(t.name, args) }],
       })),
     ),
   })
@@ -614,51 +627,114 @@ export function claudeAgentOptions(
     // inside each tool handler, so the CLI needs no permission callback.
     permissionMode: 'dontAsk',
     allowedTools: allowed,
+    // A limit per user message: each message in a session starts a new count.
     maxTurns: req.maxTurns,
     extraArgs: { restricted: null, 'safe-mode': null, 'system-prompt-snapshot': 'off' },
   }
 }
 
-function userMessage(req: AgentRequest): SDKUserMessage {
-  const content: any[] = [{ type: 'text', text: req.prompt }]
-  if (req.image) {
-    const [prefix, data] = req.image.split(',')
+function userMessage(text: string, image?: string): SDKUserMessage {
+  const content: any[] = [{ type: 'text', text }]
+  if (image) {
+    const [prefix, data] = image.split(',')
     content.push({ type: 'image', source: { type: 'base64', media_type: prefix.slice(5, -7), data } })
   }
   return { type: 'user', message: { role: 'user', content }, parent_tool_use_id: null }
 }
 
-export async function claudeAgent(req: AgentRequest): Promise<string> {
-  req.signal.throwIfAborted()
-  if (req.image && (!req.model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(req.image)))
-    throw Error('Choose a vision model and a JPEG or PNG image.')
-  const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
-  return isolated(async (cwd) => {
-    await claudeAccount(cwd, deadline)
-    const abortController = new AbortController()
-    const abort = () => abortController.abort()
-    deadline.addEventListener('abort', abort, { once: true })
-    // SDK MCP servers need streaming input, so the prompt is an async iterable
-    // that yields the one user message.
-    const prompt = (async function* () {
-      yield userMessage(req)
+// A session is reused only for the same model, instructions and tool set.
+// Changing project instructions or memory, or switching model, starts fresh.
+const sessionKey = (req: AgentRequest) =>
+  createHash('sha256')
+    .update(JSON.stringify([req.model.id, req.system, req.tools.map((t) => t.name), req.maxTurns]))
+    .digest('hex')
+
+// Swappable for tests, which feed scripted CLI messages through it.
+export const claudeRuntime = {
+  query: query as (params: {
+    prompt: AsyncIterable<SDKUserMessage>
+    options: Options
+  }) => AsyncIterable<any> & {
+    close(): void
+  },
+  account: (cwd: string, signal: AbortSignal) => claudeAccount(cwd, signal),
+  idleMs: 10 * 60_000,
+}
+
+export class ClaudeSession {
+  private cwd = mkdtempSync(join(tmpdir(), 'agent-run-'))
+  private controller = new AbortController()
+  private inbox: SDKUserMessage[] = []
+  private wake?: () => void
+  private stream: AsyncIterator<any>
+  private handle: { close(): void }
+  private current?: AgentRequest
+  private idle?: NodeJS.Timeout
+  private checked = false
+  closed = false
+  turns = 0
+  constructor(
+    readonly key: string,
+    req: AgentRequest,
+    private onClose: () => void = () => {},
+  ) {
+    const self = this
+    // The CLI reads user messages from this generator for as long as the
+    // session lives. It waits here between messages.
+    const input = (async function* () {
+      while (!self.closed) {
+        const next = self.inbox.shift()
+        if (next) yield next
+        else await new Promise<void>((resolve) => (self.wake = resolve))
+      }
     })()
-    const run = query({ prompt, options: claudeAgentOptions(cwd, req, abortController) })
-    let text = ''
+    const options = claudeAgentOptions(this.cwd, req, this.controller, (name, args) => {
+      const found = this.current?.tools.find((t) => t.name === name)
+      if (!found) throw Error('No active request for this tool call.')
+      return found.run(args)
+    })
+    const run = claudeRuntime.query({ prompt: input, options })
+    this.handle = run
+    this.stream = run[Symbol.asyncIterator]()
+  }
+  // Send one user message and read until its result.
+  async send(req: AgentRequest, text: string): Promise<string> {
+    if (this.closed) throw Error('Claude session ended.')
+    if (this.current) throw Error('Claude session is busy.')
+    clearTimeout(this.idle)
+    this.current = req
+    this.turns++
+    const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
+    const stop = () => this.close()
+    deadline.addEventListener('abort', stop, { once: true })
     try {
-      for await (const message of run) {
+      if (!this.checked) await claudeRuntime.account(this.cwd, deadline)
+      this.inbox.push(userMessage(text, req.image))
+      this.wake?.()
+      let streamed = ''
+      // Stop must not wait for the CLI to notice: race each read against it.
+      const stopped = new Promise<never>((_, reject) => {
+        const fail = () => reject(deadline.reason ?? Error('Stopped.'))
+        if (deadline.aborted) fail()
+        else deadline.addEventListener('abort', fail, { once: true })
+      })
+      stopped.catch(() => {})
+      while (true) {
+        const { value: message, done } = await Promise.race([this.stream.next(), stopped])
         deadline.throwIfAborted()
+        if (done) throw Error('Claude stopped unexpectedly.')
         if (message.type === 'system' && message.subtype === 'init') {
-          const extra = message.tools.filter((t) => !t.startsWith('mcp__' + SERVER + '__'))
-          const servers = message.mcp_servers.filter((s) => s.name !== SERVER)
+          const extra = message.tools.filter((t: string) => !t.startsWith('mcp__' + SERVER + '__'))
+          const servers = message.mcp_servers.filter((s: any) => s.name !== SERVER)
           if (extra.length || servers.length) throw Error('Claude has native tools enabled. Task stopped.')
+          this.checked = true
         } else if (message.type === 'stream_event') {
-          const event: any = message.event
+          const event = message.event
           if (event.type === 'message_start') {
-            text = ''
+            streamed = ''
             req.turn?.()
           } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
-            text += event.delta.text
+            streamed += event.delta.text
             req.delta(event.delta.text)
           }
         } else if (message.type === 'result') {
@@ -667,17 +743,65 @@ export async function claudeAgent(req: AgentRequest): Promise<string> {
           if (message.subtype === 'error_max_turns')
             throw Error('Reached the ' + req.maxTurns + '-step limit. Send another message to continue.')
           if (message.subtype !== 'success' || message.is_error)
-            throw Error('Claude · ' + String((message as any).result || message.subtype).slice(0, 450))
-          const final = String(message.result || text)
+            throw Error('Claude · ' + String(message.result || message.subtype).slice(0, 450))
+          const final = String(message.result || streamed)
           if (!final.trim()) throw Error('The model returned an empty response.')
           return final
         }
       }
-      deadline.throwIfAborted()
-      throw Error('Claude stopped unexpectedly.')
+    } catch (e) {
+      // After an error or Stop the session's state is uncertain. Start over.
+      this.close()
+      throw e
     } finally {
-      deadline.removeEventListener('abort', abort)
-      run.close()
+      deadline.removeEventListener('abort', stop)
+      this.current = undefined
+      if (!this.closed) this.idle = setTimeout(() => this.close(), claudeRuntime.idleMs)
     }
+  }
+  close() {
+    if (this.closed) return
+    this.closed = true
+    clearTimeout(this.idle)
+    this.controller.abort()
+    this.wake?.()
+    try {
+      this.handle.close()
+    } catch {}
+    try {
+      rmSync(this.cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 30 })
+    } catch {}
+    this.onClose()
+  }
+}
+
+// Live sessions by thread id.
+export const claudeSessions = new Map<string, ClaudeSession>()
+export function closeClaudeSessions(thread?: string) {
+  for (const [key, session] of claudeSessions) if (!thread || key === thread) session.close()
+}
+
+export async function claudeAgent(req: AgentRequest): Promise<string> {
+  req.signal.throwIfAborted()
+  if (req.image && (!req.model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(req.image)))
+    throw Error('Choose a vision model and a JPEG or PNG image.')
+  const key = sessionKey(req)
+  if (!req.thread) {
+    const session = new ClaudeSession(key, req)
+    try {
+      return await session.send(req, req.prompt)
+    } finally {
+      session.close()
+    }
+  }
+  const thread = req.thread
+  const live = claudeSessions.get(thread)
+  if (live && req.resume && live.key === key && !live.closed)
+    return live.send(req, req.followUp ?? req.prompt)
+  live?.close()
+  const session = new ClaudeSession(key, req, () => {
+    if (claudeSessions.get(thread) === session) claudeSessions.delete(thread)
   })
+  claudeSessions.set(thread, session)
+  return session.send(req, req.prompt)
 }

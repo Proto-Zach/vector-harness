@@ -7,7 +7,16 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Store, read, project } from './store.js'
 import { Engine } from './engine.js'
 import { Tools } from './tools.js'
-import { claudeAgentOptions, toolName, type AgentRequest, type AgentRunner } from './providers.js'
+import {
+  claudeAgent,
+  claudeAgentOptions,
+  claudeRuntime,
+  claudeSessions,
+  closeClaudeSessions,
+  toolName,
+  type AgentRequest,
+  type AgentRunner,
+} from './providers.js'
 
 // The native loop hands the provider a list of tools and lets it call them.
 // These tests replace the provider with a scripted runner that calls the
@@ -154,4 +163,114 @@ test('Claude runs with no built-in tools, settings or other MCP servers', async 
   // No API keys or provider overrides reach the CLI.
   assert.ok(!Object.keys(options.env!).some((k) => /ANTHROPIC|OPENAI|API_KEY/i.test(k)))
   assert.equal(options.canUseTool, undefined)
+})
+
+test('a thread resumes its session only when nothing changed since the last answer', async (t) => {
+  const seen: { resume?: boolean; followUp?: string; thread?: string }[] = []
+  let fail = false
+  const { app, p, lead } = fixture(t, async (req) => {
+    seen.push({ resume: req.resume, followUp: req.followUp, thread: req.thread })
+    if (fail) throw Error('provider crashed')
+    return 'ok'
+  })
+  await app.run(p, lead, 'first')
+  await app.run(p, lead, 'second')
+  fail = true
+  await app.run(p, lead, 'third')
+  fail = false
+  await app.run(p, lead, 'fourth')
+  await app.run(p, lead, 'fifth')
+  assert.deepEqual(
+    seen.map((s) => [s.resume, s.followUp, s.thread === lead.id]),
+    [
+      [false, 'first', true],
+      [true, 'second', true],
+      [true, 'third', true],
+      // The failed run left a notice in the thread, so the next message starts fresh.
+      [false, 'fourth', true],
+      [true, 'fifth', true],
+    ],
+  )
+})
+
+// A stand-in for the Claude Code process: it reads user messages from the
+// session's input and answers each with a short streamed reply.
+function fakeClaude() {
+  const log = { started: 0, closed: 0, prompts: [] as string[] }
+  claudeRuntime.account = async () => {}
+  claudeRuntime.query = ({ prompt }) => {
+    log.started++
+    let open = true
+    const messages = (async function* () {
+      yield { type: 'system', subtype: 'init', tools: [toolName('read')], mcp_servers: [{ name: 'vector' }] }
+      for await (const m of prompt) {
+        if (!open) return
+        const text = (m.message.content as any)[0].text
+        log.prompts.push(text)
+        if (text === 'hang') await new Promise(() => {})
+        yield { type: 'stream_event', event: { type: 'message_start' } }
+        yield {
+          type: 'stream_event',
+          event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'echo ' + text } },
+        }
+        yield { type: 'result', subtype: 'success', is_error: false, result: 'echo ' + text, usage: {} }
+      }
+    })()
+    return Object.assign(messages, {
+      close() {
+        open = false
+        log.closed++
+      },
+    })
+  }
+  return log
+}
+const request = (over: Partial<AgentRequest>): AgentRequest => ({
+  model: { id: 'claude', provider: 'claude', label: 'Claude', model: '', tools: true, vision: true },
+  system: 'system',
+  prompt: 'full history',
+  tools: [{ name: 'read', run: async () => '' }],
+  maxTurns: 16,
+  signal: new AbortController().signal,
+  delta: () => {},
+  thread: 't1',
+  ...over,
+})
+
+test('one Claude process serves a thread across messages and restarts when it must', async (t) => {
+  const real = { ...claudeRuntime }
+  t.after(() => {
+    Object.assign(claudeRuntime, real)
+    closeClaudeSessions()
+  })
+  const log = fakeClaude()
+  assert.equal(await claudeAgent(request({})), 'echo full history')
+  assert.equal(await claudeAgent(request({ resume: true, followUp: 'next' })), 'echo next')
+  assert.equal(log.started, 1)
+  assert.deepEqual(log.prompts, ['full history', 'next'])
+  // New project instructions change the system prompt: a fresh session.
+  await claudeAgent(request({ resume: true, followUp: 'x', system: 'changed' }))
+  assert.equal(log.started, 2)
+  assert.equal(log.closed, 1)
+  assert.equal(log.prompts.at(-1), 'full history')
+  // Without resume the engine saw other changes: a fresh session too.
+  await claudeAgent(request({ system: 'changed' }))
+  assert.equal(log.started, 3)
+  // Stop ends the process, and the next message starts over.
+  const controller = new AbortController()
+  const hung = claudeAgent(
+    request({ system: 'changed', resume: true, followUp: 'hang', signal: controller.signal }),
+  )
+  await delay(20)
+  controller.abort()
+  await assert.rejects(hung)
+  assert.equal(claudeSessions.has('t1'), false)
+  await claudeAgent(request({ system: 'changed', resume: true, followUp: 'after stop' }))
+  assert.equal(log.started, 4)
+  assert.equal(log.prompts.at(-1), 'full history')
+  // Idle sessions close by themselves.
+  claudeRuntime.idleMs = 10
+  await claudeAgent(request({ system: 'changed', resume: true, followUp: 'last' }))
+  await delay(50)
+  assert.equal(claudeSessions.has('t1'), false)
 })
