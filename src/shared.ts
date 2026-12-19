@@ -49,6 +49,10 @@ export type Thread = {
   mode?: Mode
   parentId?: string
   folderAccess?: boolean
+  // Task board: a worker's latest status note and its open question to the
+  // coordinator, if any.
+  note?: string
+  question?: string
   imported?: { key: string; provider: 'claude' | 'codex'; continued?: boolean }
   incident?: number
   id: string

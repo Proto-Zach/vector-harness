@@ -12,6 +12,13 @@ export const specs = {
   command: { host: str.optional(), cmd: z.string().trim().min(1).max(8000) },
   browse: { action: z.enum(['open', 'click', 'fill', 'snapshot']), value: str.optional() },
   desktop: { action: z.enum(['inspect', 'press', 'replace']), key: str.optional(), text: str.optional() },
+  team: {
+    action: z.enum(['wait', 'reply', 'status']),
+    worker: str.optional(),
+    text: z.string().trim().max(8000).optional(),
+  },
+  ask_lead: { question: z.string().trim().min(1).max(4000) },
+  progress: { note: z.string().trim().min(1).max(500) },
   delegate: {
     jobs: z
       .array(z.object({ model: str, title: str.min(1), task: z.string().min(1).max(8000) }))
@@ -36,6 +43,11 @@ export const descriptions: Record<Action, string> = {
     'Use the project browser. action open takes a URL, snapshot lists numbered controls, click takes a control number, fill takes "number text".',
   desktop:
     'Operate the shared desktop window. Call inspect first, then press or replace a single numbered control by key, then inspect again to verify.',
+  team: 'Coordinate running workers. wait blocks until every worker has finished or one asks you a question. reply answers a question: worker is the worker id, text the answer. status shows the task board.',
+  ask_lead:
+    'Ask the coordinator a question and wait for the answer. Use it when the assignment is ambiguous or you need a decision; prefer it over guessing.',
+  progress:
+    'Post a short status note to the task board, such as what you are doing or have found. Does not wait.',
   delegate:
     'Hand independent work to teammates. jobs holds 1 to 3 standalone assignments that run in parallel, each with a short title and an exact teammate model ID.',
 }
@@ -48,14 +60,20 @@ export const signatures: Record<Action, string> = {
   browse: '{action:open|snapshot|click|fill,value:URL or control number or "number text"}',
   memory: '{note}',
   desktop: '{action:"inspect"|"press"|"replace",key?:string,text?:string}',
+  team: '{action:"wait"|"reply"|"status",worker?:worker id,text?:answer}',
+  ask_lead: '{question}',
+  progress: '{note}',
   delegate: '{"jobs":[{"title":"short title","task":"standalone assignment","model":"exact ID"}]}',
 }
 // Which tools a turn is offered. Delegation is for a team coordinator and the
 // desktop only while a window is shared with this project.
-export function offered(o: { delegate: boolean; desktop: boolean }): Action[] {
+// Workers (threads started by the coordinator) can report progress and ask
+// the coordinator questions.
+export function offered(o: { delegate: boolean; desktop: boolean; worker?: boolean }): Action[] {
   const names: Action[] = ['list', 'read', 'write', 'memory', 'command', 'browse']
   if (o.desktop) names.push('desktop')
-  if (o.delegate) names.push('delegate')
+  if (o.delegate) names.push('delegate', 'team')
+  if (o.worker) names.push('progress', 'ask_lead')
   return names
 }
 // The short label shown for a tool call: the file or folder it touches.

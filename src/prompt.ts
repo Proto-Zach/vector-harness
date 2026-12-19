@@ -14,7 +14,8 @@ export function systemPrompt(o: {
 }) {
   const { p, t, m, lead, native, desktop } = o
   const team = lead && m.tools && p.team.length > 0
-  const basic = offered({ delegate: false, desktop: false })
+  const worker = !!t.parentId
+  const basic = offered({ delegate: false, desktop: false, worker })
   return [
     'You are ' +
       (lead ? 'the project coordinator' : 'an independent project assistant') +
@@ -39,8 +40,14 @@ export function systemPrompt(o: {
           ? 'For independent work use the delegate tool with 1-3 jobs in parallel, 10 total maximum. Allowed model IDs: '
           : 'For independent work use delegate ' +
             signatures.delegate +
-            ' with 1-3 jobs in parallel, 10 total maximum. Allowed IDs: ') + JSON.stringify(p.team)
+            ' with 1-3 jobs in parallel, 10 total maximum. Allowed IDs: ') +
+        JSON.stringify(p.team) +
+        (native ? '' : '. Manage workers with team ' + signatures.team) +
+        '. Delegating waits until every worker finishes or one asks you a question. Answer questions with team reply, then team wait for the rest. Give your final answer only after every worker has finished.'
       : 'Delegation is disabled.',
+    m.tools && worker
+      ? 'You are a worker on a team. Post short progress notes with the progress tool. If the assignment is unclear or you need a decision, use ask_lead to ask the coordinator instead of guessing.'
+      : '',
     m.tools
       ? 'Ask which SSH alias or saved command to use if missing. A host must be enabled in Servers.'
       : '',
