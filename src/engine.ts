@@ -18,7 +18,15 @@ import { Tools, redact } from './tools.js'
 import { Desktop } from './desktop.js'
 
 type Decision = 'deny' | 'allow' | 'save'
-type Run = { controller: AbortController; project: string; parent?: string; operation?: string }
+type Run = {
+  controller: AbortController
+  project: string
+  parent?: string
+  operation?: string
+  // True when nothing was added to the thread since the last answer, so a
+  // live provider session can continue with only the new message.
+  resume?: boolean
+}
 const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[truncated]' : s)
 const dangerous =
   /[;&|\r\n><~]|(?:^|\s)(?:sudo|rm|del|erase|rmdir|remove-item|restart\S*|stop\S*|reboot|shutdown|kill\S*|poweroff|format|mkfs\S*|dd|reset|drop|delete|destroy|chmod|chown|install|uninstall|push|deploy|publish|start|reconfig\S*|enable|disable|set-\S+|curl|wget|invoke-\S+|iex|eval|bash|sh|cmd|powershell|pwsh|ssh|scp|run|exec)(?:\s|$)/i
@@ -33,6 +41,8 @@ export class Engine {
   pending = new Map<string, { data: Approval; resolve: (answer: Decision) => void }>()
   chosen = ''
   busyBrowser = new Set<string>()
+  // Thread length right after each thread's last completed answer.
+  private settled = new Map<string, number>()
   constructor(
     public store: Store,
     public tools: Tools,
@@ -503,6 +513,9 @@ export class Engine {
       delta: (s) => live(s),
       turn: () => live('', true),
       onUsage: (report) => this.meter.record(m, report),
+      thread: t.id,
+      resume: this.active.get(t.id)?.resume,
+      followUp: t.messages.at(-1)?.text,
     })
   }
   async run(p: Project, t: Thread, text: string, image?: string, parent?: string) {
@@ -513,7 +526,9 @@ export class Engine {
     if (image && !m.vision) throw Error('Choose a vision model for images.')
     if (!text.trim() && !image) throw Error('Enter a message.')
     const controller = new AbortController()
-    this.active.set(t.id, { controller, project: p.id, parent })
+    const resume = this.settled.get(t.id) === t.messages.length
+    this.settled.delete(t.id)
+    this.active.set(t.id, { controller, project: p.id, parent, resume })
     if (t.imported) t.imported.continued = true
     t.state = 'Working'
     t.messages.push(msg(parent ? 'handoff' : 'user', text, { image, thread: parent }))
@@ -522,6 +537,7 @@ export class Engine {
       const answer = await this.work(p, t, m, image, controller.signal)
       controller.signal.throwIfAborted()
       t.messages.push(msg('agent', answer, { model: m.id }))
+      this.settled.set(t.id, t.messages.length)
       t.state = t !== p.threads[0] && needsReply(answer) ? 'Needs reply' : 'Idle'
       return answer
     } catch (e: any) {
