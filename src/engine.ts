@@ -23,6 +23,13 @@ import { effectiveMode, permitted, policy } from './permissions.js'
 import { Pause } from './turn.js'
 
 type Decision = 'deny' | 'allow' | 'save'
+type Crew = {
+  running: Set<Promise<void>>
+  results: { text: string; sensitive: boolean }[]
+  questions: Map<string, { text: string; resolve: (answer: string) => void }>
+  wake?: () => void
+  closing?: boolean
+}
 type Run = {
   controller: AbortController
   project: string
@@ -266,30 +273,167 @@ export class Engine {
       return child
     })
     this.changed(p)
-    const results = await Promise.all(
-      workers.map((c, i) =>
-        this.run(p, c, jobs[i].task, undefined, t.id).catch((e) => 'Worker failed: ' + e.message),
-      ),
-    )
-    signal.throwIfAborted()
-    if (workers.some((w) => w.sensitive)) {
+    const c = this.crew(t.id)
+    for (const [i, w] of workers.entries()) {
+      const job: Promise<void> = this.run(p, w, jobs[i].task, undefined, t.id)
+        .catch((e) => 'Worker failed: ' + e.message)
+        .then((result) => {
+          c.running.delete(job)
+          c.results.push({
+            text:
+              w.title +
+              ' [' +
+              w.id +
+              ']' +
+              (w.state === 'Needs reply' ? ' (needs a user reply in its thread)' : '') +
+              ': ' +
+              cap(result, 5000),
+            sensitive: !!w.sensitive,
+          })
+          c.wake?.()
+        })
+      c.running.add(job)
+    }
+    return this.teamWait(p, t, signal)
+  }
+  // Team coordination. Each coordinator thread has a crew: its running
+  // workers, their finished results not yet reported, and open questions.
+  crews = new Map<string, Crew>()
+  private crew(lead: string) {
+    let c = this.crews.get(lead)
+    if (!c) this.crews.set(lead, (c = { running: new Set(), results: [], questions: new Map() }))
+    return c
+  }
+  // Returns when a worker asks a question or every worker has finished.
+  async teamWait(p: Project, t: Thread, signal: AbortSignal) {
+    const c = this.crew(t.id)
+    while (!c.questions.size && c.running.size) {
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => reject(signal.reason)
+        c.wake = () => {
+          signal.removeEventListener('abort', abort)
+          c.wake = undefined
+          resolve()
+        }
+        signal.addEventListener('abort', abort, { once: true })
+        if (signal.aborted) abort()
+      })
+    }
+    const finished = c.results.splice(0)
+    const asked = [...c.questions.entries()].map(([worker, q]) => {
+      const w = p.threads.find((x) => x.id === worker)
+      return { worker: w, text: q.text }
+    })
+    if (finished.some((r) => r.sensitive) || asked.some((q) => q.worker?.sensitive)) {
       await this.ask(
         p,
         t,
         'Share worker results with ' + this.model(t.model).provider + '?',
-        results.join('\n\n'),
+        [...finished.map((r) => r.text), ...asked.map((q) => q.text)].join('\n\n'),
       )
       t.sensitive = true
     }
-    return workers
-      .map(
-        (w, i) =>
-          w.title +
-          (w.state === 'Needs reply' ? ' (needs a user reply in its thread)' : '') +
-          ': ' +
-          cap(results[i], 5000),
+    const parts = finished.map((r) => r.text)
+    for (const q of asked)
+      parts.push(
+        'Question from ' +
+          (q.worker?.title ?? 'a worker') +
+          ' [' +
+          q.worker?.id +
+          ']: ' +
+          q.text +
+          '\nAnswer with team reply, giving this worker id.',
       )
-      .join('\n\n')
+    const still = this.workers(p, t).filter((w) => c.running.size && w.state === 'Working')
+    if (still.length) parts.push('Still working: ' + still.map((w) => w.title + ' [' + w.id + ']').join(', '))
+    return parts.join('\n\n') || 'No workers are running.'
+  }
+  replyToWorker(p: Project, t: Thread, worker: string, text: string) {
+    const q = this.crew(t.id).questions.get(worker)
+    if (!q) throw Error('That worker has no open question. Use team status to see the board.')
+    if (!text.trim()) throw Error('Give the answer in text.')
+    this.crews.get(t.id)!.questions.delete(worker)
+    q.resolve(text)
+    return 'Answer sent. Use team wait to continue.'
+  }
+  private workers(p: Project, t: Thread) {
+    return p.threads.filter((w) => w.parentId === t.id)
+  }
+  board(p: Project, t: Thread) {
+    const rows = this.workers(p, t).map(
+      (w) =>
+        '- ' +
+        w.title +
+        ' [' +
+        w.id +
+        '] · ' +
+        (w.question ? 'asking you' : w.state) +
+        (w.note ? ' · ' + w.note : '') +
+        (w.question ? '\n  Question: ' + w.question : ''),
+    )
+    return rows.length ? 'Task board:\n' + rows.join('\n') : 'No workers yet.'
+  }
+  // A worker's blocking question. It waits for the coordinator's reply, or
+  // gets told to continue if the coordinator is not taking questions.
+  async askLead(p: Project, t: Thread, question: string, signal: AbortSignal) {
+    const c = t.parentId ? this.crews.get(t.parentId) : undefined
+    if (!c || c.closing || !this.active.has(t.parentId!))
+      return 'The coordinator is not available. Continue with your best judgment, or if you need the user, finish with a line starting "Question for you:".'
+    t.question = question
+    this.changed(p)
+    try {
+      const answer = await new Promise<string>((resolve, reject) => {
+        const abort = () => {
+          c.questions.delete(t.id)
+          reject(signal.reason)
+        }
+        signal.addEventListener('abort', abort, { once: true })
+        c.questions.set(t.id, {
+          text: question,
+          resolve: (text) => {
+            signal.removeEventListener('abort', abort)
+            resolve(text)
+          },
+        })
+        c.wake?.()
+      })
+      return 'Coordinator: ' + answer
+    } finally {
+      t.question = undefined
+      this.changed(p)
+    }
+  }
+  // Called when a coordinator's turn ends. Open questions get a fallback
+  // answer and workers still running are awaited, so none is orphaned.
+  private async settleCrew(p: Project, t: Thread) {
+    const c = this.crews.get(t.id)
+    if (!c) return
+    c.closing = true
+    const fallback = 'The coordinator has finished its turn. Continue with your best judgment.'
+    const flush = () => {
+      for (const q of c.questions.values()) q.resolve(fallback)
+      c.questions.clear()
+    }
+    flush()
+    const state = t.state
+    if (c.running.size) {
+      t.state = 'Working'
+      this.changed(p)
+    }
+    while (c.running.size) {
+      c.wake = flush
+      await Promise.race(c.running)
+    }
+    c.wake = undefined
+    t.state = state
+    if (c.results.length)
+      t.messages.push(
+        msg(
+          'notice',
+          'Workers finished after the coordinator replied:\n\n' + c.results.map((r) => r.text).join('\n\n'),
+        ),
+      )
+    this.crews.delete(t.id)
   }
   async simulate(p: Project, t: Thread, signal: AbortSignal) {
     const parent = t === p.threads[0]
@@ -358,6 +502,7 @@ export class Engine {
       t.state = 'Interrupted'
       return 'Interrupted: ' + error
     } finally {
+      await this.settleCrew(p, t)
       this.active.delete(t.id)
       this.notify({ thread: t.id, text: '', replace: true })
       this.changed(p)

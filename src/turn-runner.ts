@@ -53,6 +53,20 @@ export async function runTurn(
         if (!lead || (handoffs += a.jobs.length) > 10)
           throw Error('Delegation unavailable or handoff limit reached.')
         return engine.delegate(p, t, a.jobs, signal)
+      case 'team':
+        if (!lead) throw Error('Only the team coordinator can manage workers.')
+        if (a.action === 'reply')
+          return engine.replyToWorker(p, t, String(a.worker ?? ''), String(a.text ?? ''))
+        if (a.action === 'status') return engine.board(p, t)
+        return engine.teamWait(p, t, signal)
+      case 'ask_lead':
+        if (!t.parentId) throw Error('Only workers can ask the coordinator.')
+        return engine.askLead(p, t, a.question, signal)
+      case 'progress':
+        if (!t.parentId) throw Error('Only workers post progress notes.')
+        t.note = a.note
+        engine.changed(p)
+        return 'Noted on the task board.'
       case 'list':
       case 'read':
       case 'write': {
@@ -247,7 +261,11 @@ async function nativeTurn(
   const inner = new AbortController()
   const stop = () => inner.abort()
   signal.addEventListener('abort', stop, { once: true })
-  const names = offered({ delegate: lead && p.team.length > 0, desktop: engine.desktop.owner === p.id })
+  const names = offered({
+    delegate: lead && p.team.length > 0,
+    desktop: engine.desktop.owner === p.id,
+    worker: !!t.parentId,
+  })
   const live = (text: string, replace?: boolean) => engine.notify({ thread: t.id, text, replace })
   const tools: AgentTool[] = names.map((name) => ({
     name,

@@ -32,6 +32,8 @@ export function authorizedFolder(p: Project, t: Thread): boolean {
 export function policy(p: Project, t: Thread, action: Action, saved = false): 'allow' | 'ask' | 'deny' {
   const mode = effectiveMode(p, t)
   if (action === 'delegate') return 'allow' // The child inherits the ceiling.
+  // Talking within the team changes nothing outside Vector.
+  if (action === 'team' || action === 'ask_lead' || action === 'progress') return 'allow'
   if (action === 'list' || action === 'read') return authorizedFolder(p, t) ? 'allow' : 'ask'
   if (mode === 'plan') return 'deny'
   if (action === 'write') return mode !== 'manual' && authorizedFolder(p, t) ? 'allow' : 'ask'

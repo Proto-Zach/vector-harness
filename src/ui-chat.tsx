@@ -87,7 +87,10 @@ function ThreadCard({ thread }: { thread: Thread }) {
           : CircleAlert
   const model = v.models.find((m) => m.id === thread.model)
   const preview =
-    approval?.title || (question || status === 'Paused' ? thread.messages.at(-1)?.text : undefined)
+    approval?.title ||
+    (thread.question ? 'Asking the coordinator: ' + thread.question : undefined) ||
+    (question || status === 'Paused' ? thread.messages.at(-1)?.text : undefined) ||
+    (status === 'Working' ? thread.note : undefined)
   return (
     <div className="thread-card" data-status={status}>
       <div className="thread-info" role="status" aria-atomic="true">

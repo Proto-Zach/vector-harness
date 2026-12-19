@@ -1,0 +1,103 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Store, project, thread } from './store.js'
+import { Engine } from './engine.js'
+import { Tools } from './tools.js'
+
+// Teams: workers post progress to a task board and can ask the coordinator
+// questions, which the coordinator answers with team reply.
+function fixture(t: import('node:test').TestContext) {
+  const folder = mkdtempSync(join(tmpdir(), 'vector-team-'))
+  const root = join(folder, 'project')
+  mkdirSync(root)
+  const store = new Store(join(folder, 'workspace.sqlite'))
+  const p = project(root, 'Example')
+  p.auto = true
+  p.team = ['claude']
+  store.save(p)
+  const tools = new Tools(join(folder, 'profiles'))
+  const app = new Engine(
+    store,
+    tools,
+    () => {},
+    async () => 'finished',
+    null,
+  )
+  t.after(async () => {
+    await tools.cleanup()
+    store.db.close()
+    rmSync(folder, { recursive: true, force: true })
+  })
+  return { p, lead: p.threads[0], app }
+}
+const action = (tool: string, args: object) => JSON.stringify({ vector: 1, tool, args })
+const jobs = [{ model: 'claude', title: 'Paint', task: 'Paint the fence.' }]
+
+test('a worker asks the coordinator, gets an answer and finishes', async (t) => {
+  const { app, p, lead } = fixture(t)
+  let board = ''
+  app.infer = async (m, _system, prompt) => {
+    if (m.id === 'claude') {
+      if (prompt.includes('Coordinator: blue')) return 'painted blue'
+      if (prompt.includes('Noted on the task board')) return action('ask_lead', { question: 'which color?' })
+      return action('progress', { note: 'mixing paint' })
+    }
+    if (prompt.includes('painted blue')) return 'all done'
+    if (prompt.includes('Answer sent')) return action('team', { action: 'wait' })
+    if (prompt.includes('Task board:')) {
+      board = prompt
+      const worker = /\[([0-9a-f-]{36})\] · asking you/.exec(prompt)![1]
+      return action('team', { action: 'reply', worker, text: 'blue' })
+    }
+    if (prompt.includes('which color?')) return action('team', { action: 'status' })
+    return action('delegate', { jobs })
+  }
+  assert.equal(await app.run(p, lead, 'paint the fence'), 'all done')
+  const worker = p.threads[1]
+  assert.equal(worker.messages.at(-1)?.text, 'painted blue')
+  assert.equal(worker.note, 'mixing paint')
+  assert.equal(worker.question, undefined)
+  assert.match(board, /mixing paint/)
+  assert.equal(lead.state, 'Idle')
+})
+
+test('a coordinator that ends early still collects its workers', async (t) => {
+  const { app, p, lead } = fixture(t)
+  app.infer = async (m, _system, prompt) => {
+    if (m.id === 'claude')
+      return prompt.includes('finished its turn')
+        ? 'guessed green'
+        : action('ask_lead', { question: 'which color?' })
+    return prompt.includes('which color?') ? 'replying now' : action('delegate', { jobs })
+  }
+  assert.equal(await app.run(p, lead, 'paint the fence'), 'replying now')
+  assert.equal(p.threads[1].messages.at(-1)?.text, 'guessed green')
+  assert.match(
+    lead.messages.at(-1)!.text,
+    /Workers finished after the coordinator replied[\s\S]*guessed green/,
+  )
+  assert.equal(lead.state, 'Idle')
+})
+
+test('a worker without a running coordinator is told to continue', async (t) => {
+  const { app, p, lead } = fixture(t)
+  const worker = thread('Paint', 'claude')
+  worker.parentId = lead.id
+  p.threads.push(worker)
+  app.infer = async (_m, _system, prompt) =>
+    prompt.includes('not available') ? 'continued' : action('ask_lead', { question: 'which color?' })
+  assert.equal(await app.run(p, worker, 'paint'), 'continued')
+})
+
+test('team tools stay with their roles', async (t) => {
+  const { app, p, lead } = fixture(t)
+  app.infer = async () => action('ask_lead', { question: 'hello?' })
+  assert.match(await app.run(p, lead, 'x'), /Only workers can ask/)
+  const direct = thread('Direct', 'claude')
+  p.threads.push(direct)
+  app.infer = async () => action('team', { action: 'status' })
+  assert.match(await app.run(p, direct, 'x'), /Only the team coordinator/)
+})

@@ -29,7 +29,7 @@ test('delegate and desktop are offered only when they apply', () => {
     'read',
     'write',
   ])
-  const all = offered({ delegate: true, desktop: true })
+  const all = offered({ delegate: true, desktop: true, worker: true })
   assert.deepEqual([...all].sort(), Object.keys(specs).sort())
   const p = project(tmpdir(), 'Example', model.id)
   p.team = [model.id]
