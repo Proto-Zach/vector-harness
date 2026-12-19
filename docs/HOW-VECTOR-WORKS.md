@@ -1,0 +1,79 @@
+# How Vector works
+
+This is a guided walk through what happens when you send a message, written for learning. Each section names the file to open next.
+
+## 1. A message arrives
+
+The UI talks to the desktop process through a small request interface (`shared.ts`). The Electron window uses an isolated preload, and the browser client over Tailscale uses HTTPS requests plus an event stream (`web.ts`). Either way the request reaches `main.ts`, which calls `Engine.run` in `engine.ts`.
+
+`Engine.run` does four things:
+- It records the run in `active`, the map of threads that are working. Stop uses this map to abort a thread and every worker it started.
+- It appends your message to the thread.
+- It calls `work`, which hands the turn to `runTurn` in `turn-runner.ts`.
+- When the turn ends, it appends the answer (or a pause or error notice) and saves.
+
+## 2. One turn, two loops
+
+`turn-runner.ts` holds one model turn. It has three parts:
+
+- **`perform`** runs a single tool call: list, read, write, command, browse, memory, desktop, delegate, team, ask_lead or progress. Every safety check lives here or in the engine methods it calls: path checks, approvals, permission modes and the loop detector. Because both loops go through `perform`, the rules are identical whichever loop runs.
+- **The native loop (`nativeTurn`)** is used for Claude and Codex. Vector gives the provider its tools as real tool definitions, and the provider runs its own multi-step loop, calling back into `perform` for each tool. One provider process handles the whole turn. For Claude the session stays alive between messages (see section 4), so later messages only send the new text.
+- **The JSON loop** is the fallback for local Ollama models, or if a provider refuses native tools. Vector asks the model to reply with a JSON object such as `{"vector":1,"tool":"read","args":{...}}`, runs it, appends the result and asks again. Each round is a fresh request with the history rebuilt by `historyFor` (`turn.ts`).
+
+**Why two loops?** Native tool calling is faster, streams cleanly and lets the model plan several steps itself. The JSON loop still works with any model that can follow instructions, so nothing breaks when a provider can't do native tools.
+
+## 3. Tools are defined once
+
+`actions.ts` is the tool catalog:
+- `specs` is each tool's argument schema (zod). It validates calls on both loops and becomes the JSON Schema sent to Claude and Codex.
+- `descriptions` is what the native loop shows the model.
+- `signatures` is the compact form listed in the JSON loop's prompt.
+- `offered()` decides which tools a turn gets. Only a team coordinator gets delegate and team, only workers get progress and ask_lead, and desktop appears only while a window is shared.
+
+`prompt.ts` builds the system prompt from those pieces. TypeScript requires a description and a signature for every tool, so a new tool can't be half-added.
+
+## 4. Providers
+
+`providers.ts` talks to three backends. None of them uses an API key: Vector drives the subscription CLIs you are already signed in to.
+
+- **Claude Code** runs through the Claude Agent SDK. Vector's tools are an in-process MCP server (`createSdkMcpServer`), and every built-in Claude tool is switched off. A `ClaudeSession` stays open per thread and closes after 10 idle minutes, on Stop, on an error or when Vector quits.
+- **Codex** runs `codex app-server`, which speaks JSON-RPC over stdin and stdout. Vector registers its tools as `dynamicTools` with `isolatedDynamicTools`, so Codex's own shell and file tools stay off. When Codex wants a tool, it sends `item/tool/call` and Vector answers with the result.
+- **Ollama** is a local HTTP API on port 11434, used through the JSON loop.
+
+The tests replace each provider with a script (`claudeRuntime`, `codexProcess`, or a fake `infer`), so the whole engine runs in CI without any accounts.
+
+## 5. Safety: modes, approvals and pauses
+
+- **Permission modes** (`permissions.ts`) are set per chat: Plan, Auto, Manual or Full Access. `policy()` answers allow, ask or deny for each tool call. Workers can never exceed their coordinator's mode, and review jobs start in Plan mode.
+- **Approvals** (`Engine.ask`) put a card in the UI and wait for your answer. If permissions change while a card is open, the card expires and the turn pauses, so an old approval can't be used under new rules.
+- **Pauses** (`Pause` in `turn.ts`) stop a turn cleanly without failing it. A turn pauses at the step limit (40 steps, or 24 for workers), when the loop detector catches a repeat, when Plan mode blocks an edit, or when permissions change. On the native loop a pause also stops the provider. Otherwise the model would see it as an ordinary error and could keep going.
+- **Commands** (`commands.ts`) can only be saved as "always allow" if they are read-only, checked against an allowlist of verbs.
+
+## 6. Teams
+
+When team mode is on, the first thread is the coordinator. Its tools work like this:
+- **`delegate`** starts 1 to 3 workers, each a normal thread with its own model. It waits until every worker has finished or one of them asks a question.
+- A worker can post **`progress`** notes, which show on its card, and can ask the coordinator a question with **`ask_lead`**. The coordinator answers with **`team reply`**, then calls **`team wait`** to collect the rest.
+- When the coordinator's turn ends, Vector answers any open questions with "continue with your best judgment" and waits for the remaining workers, so none is left orphaned.
+- A worker's result lists the files it changed. When the team spans more than one provider, the coordinator is told to have a teammate from a different provider review those changes in a read-only review job.
+
+The code for all of this is in `Engine.delegate`, `teamWait`, `askLead` and `settleCrew` in `engine.ts`.
+
+## 7. Storage
+
+`store.ts` keeps everything in one local SQLite file, `%APPDATA%\Vector\workspace.sqlite`:
+- `projects` holds settings and thread metadata, one row per project.
+- `messages` holds each thread's messages, one row per message. New messages are appended, so a save only writes what changed. The schema version is in `PRAGMA user_version` (now 2). Older databases are migrated when they are opened.
+- `versions` keeps the previous content of every file Vector edits.
+- `preferences` holds app-wide settings, such as the default permission mode.
+
+File writes check the content hash from the last read, so Vector never overwrites a file that changed underneath it.
+
+## 8. Where to start reading
+
+1. `engine.ts`, the `run` method.
+2. `turn-runner.ts`: `perform`, then `nativeTurn`.
+3. `actions.ts` and `prompt.ts`.
+4. `permissions.ts` and `turn.ts`.
+5. `providers.ts`: `ClaudeSession`, then `codexAgent`.
+6. The tests that match each file. `agent-loop.test.ts`, `team.test.ts` and `permissions.test.ts` read like specifications.
