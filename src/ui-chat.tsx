@@ -20,7 +20,16 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { Approval, Thread, Message } from './shared.js'
+import {
+  modeLabels,
+  modes,
+  modeHelp,
+  resumePoint,
+  type Approval,
+  type Thread,
+  type Message,
+} from './shared.js'
+import { effectiveMode, permitted, authorizedFolder } from './permissions.js'
 import { call, FileCard, IconBtn, ModelIcon, useRoom, when } from './ui-base.js'
 
 // Allow or deny a request where it was raised: on the thread card in the
@@ -77,7 +86,8 @@ function ThreadCard({ thread }: { thread: Thread }) {
           ? CheckCircle2
           : CircleAlert
   const model = v.models.find((m) => m.id === thread.model)
-  const preview = approval?.title || (question ? thread.messages.at(-1)?.text : undefined)
+  const preview =
+    approval?.title || (question || status === 'Paused' ? thread.messages.at(-1)?.text : undefined)
   return (
     <div className="thread-card" data-status={status}>
       <div className="thread-info" role="status" aria-atomic="true">
@@ -179,6 +189,52 @@ function Entry({ m }: { m: Message }) {
 }
 
 const drafts = new Map<string, { text: string; image?: string }>()
+function ChatMode({ t }: { t: Thread }) {
+  const { p, v } = useRoom()
+  const mode = effectiveMode(p, t)
+  const model = v.models.find((m) => m.id === t.model)
+  const note = !model
+    ? 'Model unavailable'
+    : !model.tools
+      ? 'No model tools'
+      : mode === 'plan'
+        ? 'Read only'
+        : mode === 'manual'
+          ? 'Review edits'
+          : !authorizedFolder(p, t)
+            ? 'Folder approval required'
+            : mode === 'full'
+              ? 'Elevated'
+              : ''
+  const inherited = t.mode && t.mode !== mode
+  return (
+    <div className="chat-mode" data-mode={mode}>
+      <select
+        aria-label="Chat permissions"
+        value={mode}
+        title={modeHelp[mode]}
+        onChange={async (e) => {
+          const next = e.target.value
+          if (
+            next === 'full' &&
+            !window.confirm(
+              'Enable Full Access for this chat and its delegated work? Agents can read and change project files without asking. File contents can be shared with the selected models. Command and sensitive action checks still apply.',
+            )
+          )
+            return
+          await call('chatMode', { project: p.id, thread: t.id, mode: next, confirmed: next === 'full' })
+        }}
+      >
+        {modes.map((m) => (
+          <option key={m} value={m} disabled={!permitted(p, t, m)} title={modeHelp[m]}>
+            {modeLabels[m]}
+          </option>
+        ))}
+      </select>
+      {(note || inherited) && <small>{inherited ? 'Limited by coordinator' : note}</small>}
+    </div>
+  )
+}
 export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
   const { v, p, dialog, stream } = useRoom()
   const [draft, set] = useState(drafts.get(t.id) || { text: '', image: undefined as string | undefined })
@@ -195,6 +251,7 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
   const active = v.active.includes(t.id),
     live = active && stream[t.id]
   const pending = v.approvals.filter((a) => a.thread === t.id)
+  const paused = resumePoint(t)
   const activity = lead ? p.threads.map((thread) => thread.state + thread.messages.length).join() : null
   useLayoutEffect(() => {
     const s = scroll.current
@@ -316,7 +373,25 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
                 {t.state === 'Waiting on you' ? 'Waiting for approval' : 'Working…'}
               </div>
             )}
-            {t.state === 'Interrupted' && !active && (
+            {paused && !active && (
+              <button
+                className="secondary"
+                disabled={submitting || !model}
+                onClick={async () => {
+                  busy(true)
+                  try {
+                    await call('resume', { project: p.id, thread: t.id, checkpoint: paused })
+                    stick.current = true
+                  } finally {
+                    busy(false)
+                  }
+                }}
+              >
+                <Play size={14} />
+                Continue
+              </button>
+            )}
+            {t.state === 'Interrupted' && !paused && !active && (
               <div className="flex dim">
                 Interrupted
                 <button
@@ -398,6 +473,7 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
           ) : (
             <span className="grow" />
           )}
+          <ChatMode t={t} />
           <button title="Change model" disabled={active} onClick={() => dialog('models', t.id)}>
             <ModelIcon m={model} />
             <span className="cut">{model?.label || t.model}</span>
@@ -436,7 +512,7 @@ export function Threads() {
             <p>Start a separate conversation here or let your coordinator assign work to the team.</p>
           </div>
         )}
-        {['Waiting on you', 'Needs reply', 'Working', 'Interrupted', 'Idle'].map((state) => {
+        {['Waiting on you', 'Needs reply', 'Paused', 'Working', 'Interrupted', 'Idle'].map((state) => {
           const rows = p.threads
             .slice(1)
             .filter((t) => t.state === state)

@@ -433,3 +433,59 @@ test('a Codex version without dynamic tools reports NativeUnsupported', async (t
     NativeUnsupported,
   )
 })
+
+// Per-chat permission modes on the native path. A pause must end the
+// provider turn, not reach the model as an ordinary tool error.
+test('native Plan mode pauses the turn and stops the provider', async (t) => {
+  let aborted = false
+  let seen: AgentRequest | undefined
+  const { app, p, lead, root } = fixture(t, async (req) => {
+    seen = req
+    req.signal.addEventListener('abort', () => (aborted = true))
+    await call(req, 'write', { file: 'note.md', text: 'changed' }).catch(() => {})
+    // A real provider would keep going; the aborted signal ends it.
+    req.signal.throwIfAborted()
+    return 'should not finish'
+  })
+  writeFileSync(join(root, 'note.md'), 'original')
+  lead.mode = 'plan'
+  const answer = await app.run(p, lead, 'change the note')
+  assert.match(answer, /^Paused: Plan mode blocked write/)
+  assert.equal(aborted, true)
+  assert.equal(lead.state, 'Paused')
+  assert.equal(read(p, 'note.md').text, 'original')
+  assert.ok(lead.messages.at(-1)?.checkpoint)
+  // The mode and step budget reach the provider.
+  assert.match(seen!.system, /Current Vector mode: Plan/)
+  assert.equal(seen!.maxTurns, 40)
+})
+
+test('native step limit becomes a resumable pause', async (t) => {
+  const { app, p, lead } = fixture(t, async (req) => {
+    const { StepLimit } = await import('./providers.js')
+    throw new StepLimit(req.maxTurns)
+  })
+  const answer = await app.run(p, lead, 'long task')
+  assert.equal(
+    answer,
+    'Paused: Paused after 40 steps. Continue for up to 40 more steps. Do not retry this job automatically.',
+  )
+  assert.equal(lead.state, 'Paused')
+})
+
+test('native loop detector pauses a third identical request', async (t) => {
+  let runs = 0
+  const { app, p, lead, root } = fixture(t, async (req) => {
+    for (let i = 0; i < 3; i++) {
+      const out = await call(req, 'read', { file: 'note.md' })
+      if (out.startsWith('Error')) runs++
+      req.signal.throwIfAborted()
+    }
+    return 'looped'
+  })
+  p.trusted = true
+  writeFileSync(join(root, 'note.md'), 'same')
+  const answer = await app.run(p, lead, 'read it')
+  assert.match(answer, /^Paused: Loop limit reached/)
+  assert.equal(runs, 0)
+})

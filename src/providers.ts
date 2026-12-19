@@ -36,6 +36,13 @@ const run = promisify(execFile)
 // The installed provider can't take Vector's tools natively. The engine falls
 // back to the legacy JSON loop for that provider.
 export class NativeUnsupported extends Error {}
+// The model used every step it was given. The engine turns this into a pause
+// the user can continue from.
+export class StepLimit extends Error {
+  constructor(public steps: number) {
+    super('Reached the ' + steps + '-step limit. Send another message to continue.')
+  }
+}
 const claude = fileURLToPath(
   new URL('../node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe', import.meta.url),
 )
@@ -224,8 +231,7 @@ async function codex(
         send({ id, result: { success: false, contentItems: [{ type: 'inputText', text: 'Unknown tool.' }] } })
         continue
       }
-      if (++calls > (req.maxTurns ?? 16))
-        throw Error('Reached the ' + (req.maxTurns ?? 16) + '-step limit. Send another message to continue.')
+      if (++calls > (req.maxTurns ?? 16)) throw new StepLimit(req.maxTurns ?? 16)
       const output = await found.run(params.arguments ?? {})
       signal.throwIfAborted()
       send({ id, result: { success: true, contentItems: [{ type: 'inputText', text: output }] } })
@@ -793,8 +799,7 @@ export class ClaudeSession {
         } else if (message.type === 'result') {
           const tokens = responseTokens('claude', message.usage)
           if (tokens) req.onUsage?.(tokens)
-          if (message.subtype === 'error_max_turns')
-            throw Error('Reached the ' + req.maxTurns + '-step limit. Send another message to continue.')
+          if (message.subtype === 'error_max_turns') throw new StepLimit(req.maxTurns)
           if (message.subtype !== 'success' || message.is_error)
             throw Error('Claude · ' + String(message.result || message.subtype).slice(0, 450))
           const final = String(message.result || streamed)

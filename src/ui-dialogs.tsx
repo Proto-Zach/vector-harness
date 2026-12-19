@@ -29,7 +29,7 @@ import {
   ProjectIcon,
   useRoom,
 } from './ui-base.js'
-import type { Project } from './shared.js'
+import { modeLabels, modes, type Project } from './shared.js'
 
 export const browser = location.protocol !== 'file:'
 export function showGuide() {
@@ -493,10 +493,29 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
           <span>
             Trust project folder
             <small style={{ display: 'block' }}>
-              Allow agents to access and change project files directly. File contents may be sent to the
-              selected model provider.
+              Allow project reads and Auto edits. Plan stays read-only. Manual still asks before edits.
+              Turning off trust clears chat folder grants and Full Access.
             </small>
           </span>
+        </label>
+        <label className="field">
+          Default for new chats in all projects
+          <select
+            value={v.defaultMode || 'auto'}
+            onChange={(e) => void call('defaultMode', { mode: e.target.value })}
+          >
+            {modes
+              .filter((mode) => mode !== 'full')
+              .map((mode) => (
+                <option key={mode} value={mode}>
+                  {modeLabels[mode]}
+                </option>
+              ))}
+          </select>
+          <small className="dim">
+            Applies immediately to future chats. Workers inherit from their coordinator. Confirm Full Access
+            per chat.
+          </small>
         </label>
         <div className="actions">
           <button

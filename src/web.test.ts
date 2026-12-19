@@ -103,6 +103,7 @@ test('web authentication restricts RPC, origins, pairing attempts and logout', a
   assert.equal(tailIP('100.99.198.78'), true)
   assert.equal(tailIP('192.168.0.12'), false)
   assert.equal((await post('/rpc', { op: 'view' })).status, 401)
+  assert.equal((await post('/rpc', { op: 'chatMode' })).status, 401)
   const old = web.issue()
   for (let i = 0; i < 5; i++) assert.equal((await post('/pair', { code: 'bad' })).status, 403)
   assert.equal((await post('/pair', { code: old })).status, 429)
@@ -129,8 +130,10 @@ for (const kind of ['Edge', 'WebKit']) {
       const db = new Store(':memory:')
       const p = project(process.cwd(), 'Browser test', 'demo')
       db.save(p)
-      const web = new Web(process.cwd(), async (op) => {
+      const web = new Web(process.cwd(), async (op, data) => {
         if (op === 'view') return engine.view()
+        if (op === 'chatMode')
+          return engine.setMode(p, engine.find(p, data.thread), data.mode, data.confirmed)
         throw Error('Unexpected operation')
       })
       // Scripted replies use the legacy loop, never a real provider.
@@ -163,6 +166,15 @@ for (const kind of ['Edge', 'WebKit']) {
       assert.equal((await response.request().allHeaders()).origin, origin)
       assert.equal(response.status(), 200)
       await page.getByText('What are we working on?').waitFor()
+      await page.getByLabel('Chat permissions').first().selectOption('plan')
+      await page.locator('.chat-mode[data-mode="plan"]').first().waitFor()
+      assert.equal(p.threads[0].mode, 'plan')
+      assert.ok(
+        await page
+          .locator('.composer')
+          .first()
+          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      )
       p.lab = true
       p.watch = true
       engine.incidents.record('agent', 'read', 'Restricted path')

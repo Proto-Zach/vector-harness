@@ -5,6 +5,7 @@ import { Meter } from './meter.js'
 import { Incidents } from './incidents.js'
 import {
   defaults,
+  isMode,
   type Approval,
   type Live,
   type Model,
@@ -19,11 +20,15 @@ import {
   nativeAgent,
   nativeProviders,
   NativeUnsupported,
+  StepLimit,
   type AgentRunner,
   type AgentTool,
 } from './providers.js'
 import { Tools, redact } from './tools.js'
 import { Desktop } from './desktop.js'
+
+import { capability, effectiveMode, permitted, policy } from './permissions.js'
+import { historyFor, Pause, Progress, turnSteps, workerSteps } from './turn.js'
 
 type Decision = 'deny' | 'allow' | 'save'
 type Run = {
@@ -34,6 +39,8 @@ type Run = {
   // True when nothing was added to the thread since the last answer, so a
   // live provider session can continue with only the new message.
   resume?: boolean
+  // Bumped when permissions change, so pending steps reassess.
+  revision?: number
 }
 const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[truncated]' : s)
 const dangerous =
@@ -173,6 +180,7 @@ export class Engine {
   view(): View {
     const selected = this.store.projects.get(this.chosen)
     return {
+      defaultMode: this.store.defaultMode,
       incidents: selected?.lab ? this.incidents.list() : undefined,
       usage: this.meter.usage,
       projects: this.all().map(({ id, name, pinned, root, updated, threads }) => ({
@@ -181,7 +189,9 @@ export class Engine {
         pinned,
         root,
         updated,
-        waiting: threads.filter((t) => t.state === 'Waiting on you' || t.state === 'Needs reply').length,
+        waiting: threads.filter(
+          (t) => t.state === 'Waiting on you' || t.state === 'Needs reply' || t.state === 'Paused',
+        ).length,
       })),
       project: selected ? visibleProject(selected) : undefined,
       models: this.models,
@@ -195,6 +205,23 @@ export class Engine {
     this.active.get(key)?.controller.abort()
     for (const [child, r] of this.active) if (r.parent === key) this.stop(child)
   }
+  setMode(p: Project, t: Thread, mode: unknown, confirmed = false) {
+    if (!isMode(mode) || !permitted(p, t, mode)) throw Error('Mode exceeds the coordinator’s permissions.')
+    if (mode === 'full' && confirmed !== true) throw Error('Confirm Full Access for this chat.')
+    if (mode === t.mode) return
+    t.mode = mode
+    delete t.folderAccess
+    this.invalidate(p, t)
+  }
+  invalidate(p: Project, changed?: Thread) {
+    for (const t of p.threads) {
+      if (changed && t !== changed && t.parentId !== changed.id) continue
+      const run = this.active.get(t.id)
+      if (run) run.revision = (run.revision ?? 0) + 1
+      for (const x of this.pending.values()) if (x.data.thread === t.id) x.resolve('deny')
+    }
+    this.changed(p)
+  }
   approve(key: string, decision: Decision) {
     const x = this.pending.get(key)
     if (!x || !['deny', 'allow', 'save'].includes(decision) || (decision === 'save' && !x.data.save))
@@ -202,16 +229,22 @@ export class Engine {
     x.resolve(decision)
   }
   ask(p: Project, t: Thread, title: string, detail: string, save?: string): Promise<Decision> {
-    const signal = this.active.get(t.id)!.controller.signal
+    const run = this.active.get(t.id)!
+    const revision = run.revision
+    const signal = run.controller.signal
     signal.throwIfAborted()
     const data = { id: id(), project: p.id, thread: t.id, title, detail, save }
     t.state = 'Waiting on you'
-    return new Promise((resolve, reject) => {
+    return new Promise<Decision>((resolve, reject) => {
       const abort = () => finish('deny')
       const finish = (answer: Decision) => {
         this.pending.delete(data.id)
         signal.removeEventListener('abort', abort)
         t.state = 'Working'
+        if (run.revision !== revision) {
+          reject(new Pause('Permissions changed. The pending request expired. Continue to reassess it.'))
+          return
+        }
         t.messages.push(
           msg(
             'notice',
@@ -225,12 +258,20 @@ export class Engine {
       this.pending.set(data.id, { data, resolve: finish })
       signal.addEventListener('abort', abort, { once: true })
       this.changed(p)
+    }).then((answer) => {
+      signal.throwIfAborted()
+      if (run.revision !== revision) throw new Pause('Permissions changed. The approval expired.')
+      return answer
     })
   }
   async command(p: Project, t: Thread, m: Model, host: string, cmd: string, signal: AbortSignal) {
     const target = host || 'Local PowerShell'
     if (host && !p.hosts.includes(host)) throw Error('Server is not enabled for this project.')
     let grant = p.grants.find((g) => g.host === host && g.cmd === cmd && canRemember(cmd))
+    const access = policy(p, t, 'command', !!grant)
+    if (access === 'deny') throw Error('Plan mode blocks commands.')
+    const manual = effectiveMode(p, t) === 'manual'
+    if (access !== 'allow') grant = undefined
     if (!grant) {
       const answer = await this.ask(
         p,
@@ -238,7 +279,7 @@ export class Engine {
         'Run command on ' + target + '?',
         cmd +
           '\n\nRuns as your account, with access beyond the project folder. Only save commands whose code and inputs you trust.',
-        canRemember(cmd) ? 'Always allow this exact command on ' + target : undefined,
+        !manual && canRemember(cmd) ? 'Save this exact command for the project on ' + target : undefined,
       )
       if (answer === 'save') {
         grant = { host, cmd, providers: [] }
@@ -295,6 +336,8 @@ export class Engine {
     signal.throwIfAborted()
     const workers = jobs.map((j) => {
       const child = thread(j.title.slice(0, 100), j.model)
+      child.parentId = t.id
+      child.mode = effectiveMode(p, t)
       child.tasks = [j.title.slice(0, 120)]
       p.threads.push(child)
       t.messages.push(msg('handoff', child.title, { thread: child.id, model: j.model }))
@@ -357,9 +400,22 @@ export class Engine {
     if (m.provider === 'demo') return this.simulate(p, t, signal)
     const lead = t === p.threads[0] && p.auto
     const versions = new Map<string, string>()
+    const run = this.active.get(t.id)!
+    const limit = run.parent ? workerSteps : turnSteps
+    const progress = new Progress()
     let handoffs = 0
-    const perform = async (name: Action, a: any): Promise<string> => {
+    let revision = run.revision
+    const check = () => {
       signal.throwIfAborted()
+      if (run.revision !== revision)
+        throw new Pause('Permissions changed. Continue to reassess the next step.')
+    }
+    const perform = async (name: Action, a: any): Promise<string> => {
+      check()
+      const access = policy(p, t, name)
+      if (access === 'deny')
+        throw new Pause('Plan mode blocked ' + name + '. Continue with a plan or choose an editing mode.')
+      progress.before(name, a)
       const file = name === 'read' || name === 'write' ? projectPath(a.file) : ''
       switch (name) {
         case 'desktop': {
@@ -376,14 +432,20 @@ export class Engine {
         case 'list':
         case 'read':
         case 'write': {
-          if (!p.trusted)
-            await this.ask(
+          if (access === 'ask') {
+            const answer = await this.ask(
               p,
               t,
               name + ' project ' + (name === 'list' ? 'folder' : 'file') + '?',
               (file || a.folder || '.') + (name === 'write' ? '\n\n' + a.text : ''),
+              !t.parentId && effectiveMode(p, t) === 'auto'
+                ? 'Allow project reads and edits for this chat and its workers'
+                : undefined,
             )
-          signal.throwIfAborted()
+            check()
+            if (answer === 'save') t.folderAccess = true
+          }
+          check()
           if (name === 'list')
             return (
               listFiles(p, a.folder)
@@ -404,7 +466,7 @@ export class Engine {
         }
         case 'memory':
           await this.ask(p, t, 'Add to shared project memory?', a.note)
-          signal.throwIfAborted()
+          check()
           p.memory = (p.memory + '\n' + a.note).trim()
           this.changed(p)
           return 'Project memory updated.'
@@ -423,7 +485,7 @@ export class Engine {
                 m.provider +
                 '.',
             )
-            signal.throwIfAborted()
+            check()
             const result = await this.tools.browser(p, a.action, a.value || '', signal)
             t.sensitive = true
             return redact(result.text)
@@ -468,22 +530,60 @@ export class Engine {
       ].join('\n')
     if (this.agent && m.tools && nativeProviders.has(m.provider) && !this.legacy.has(m.provider)) {
       try {
-        return await this.agentWork(p, t, m, prompt(true), image, signal, perform, lead)
+        return await this.agentWork(
+          p,
+          t,
+          m,
+          prompt(true) + '\n' + capability(p, t, true),
+          image,
+          signal,
+          perform,
+          lead,
+          limit,
+          progress,
+        )
       } catch (e) {
         if (!(e instanceof NativeUnsupported)) throw e
         // Refused before any tool ran: remember it and use the JSON loop.
         this.legacy.add(m.provider)
       }
     }
-    const system = prompt(false)
-    const bus = m.tools ? await connectTools(perform) : undefined
+    const instructions = prompt(false)
+    // MCP serializes errors. Keep the local reason for an intentional pause.
+    let pause: Pause | undefined
+    const bus = m.tools
+      ? await connectTools(async (name, args) => {
+          try {
+            return await perform(name, args)
+          } catch (e) {
+            if (e instanceof Pause) pause = e
+            throw e
+          }
+        })
+      : undefined
+    let repair = false
     try {
-      for (let step = 0; step < 16; step++) {
+      for (let step = 0; step < limit; step++) {
         signal.throwIfAborted()
+        revision = run.revision
+        const system = [
+          instructions,
+          capability(p, t, m.tools),
+          'Use the completed tool results below. Older outputs may be excerpted. Avoid re-reading the same files. Do not repeat a completed assignment or automatically retry a stopped worker.',
+          'Model rounds remaining including this one: ' +
+            (limit - step) +
+            '. ' +
+            (step === limit - 1
+              ? 'Finish with your findings, completed work and any remaining steps now.'
+              : ''),
+          repair
+            ? 'Your last response mixed prose with a tool request. Nothing ran. Return just one valid Vector action object if needed, or give the final answer without a tool request.'
+            : '',
+        ].join('\n')
         const text = await this.infer(
           m,
           system,
-          this.transcript(p, t, m),
+          historyFor(t, t !== p.threads[0], m.id),
           image,
           signal,
           streamProse((s) => this.notify({ thread: t.id, text: s })),
@@ -492,8 +592,25 @@ export class Engine {
         signal.throwIfAborted()
         if (!text.trim()) throw Error('No response returned.')
         const request = parseAction(text)
-        if (!request && /"tool"\s*:\s*"delegate"/.test(text) && /"jobs"\s*:/.test(text))
-          throw Error('The coordinator returned an invalid handoff. No new tasks were sent. Try again.')
+        if (run.revision !== revision) {
+          this.notify({ thread: t.id, text: '', replace: true })
+          continue
+        }
+        if (
+          bus &&
+          !request &&
+          /\{\s*"vector"\s*:\s*1\s*,\s*"tool"\s*:/i.test(text) &&
+          !text.includes('```')
+        ) {
+          this.notify({ thread: t.id, text: '', replace: true })
+          if (repair)
+            throw new Pause(
+              'The model mixed an action with its reply twice. No action was run. Try a different model or clarify the task.',
+            )
+          repair = true
+          continue
+        }
+        repair = false
         if (request && !bus) throw Error('This model cannot run tools. Choose a tool-enabled model.')
         if (!bus || !request) return text
         this.notify({ thread: t.id, text: '', replace: true })
@@ -510,34 +627,20 @@ export class Engine {
         this.changed(p)
         const active = this.active.get(t.id)!
         active.operation = request.name
-        const result = await bus.call(request, signal)
+        const result = await bus.call(request, signal).catch((e) => {
+          throw pause ?? e
+        })
         active.operation = undefined
         signal.throwIfAborted()
-        t.messages.push(msg('tool', cap(result, 33000), { privateTo: m.id }))
+        const label = request.name + (subject ? ' · ' + cap(subject, 250) : '')
+        t.messages.push(msg('tool', cap(result, 33000), { privateTo: m.id, toolName: label }))
+        progress.observe(request.name, subject, result)
         this.changed(p)
       }
-      throw Error('Reached the 16-step limit. Send another message to continue.')
+      throw this.limitPause(t, limit)
     } finally {
       await bus?.close()
     }
-  }
-  // The conversation as the model sees it: user, agent, handoff and tool
-  // messages for this model, newest last, within a character budget.
-  private transcript(p: Project, t: Thread, m: Model) {
-    const messages = t.messages.filter((x) => !x.privateTo || x.privateTo === m.id)
-    const goal = messages.findLast((x) => x.role === 'user' || (x.role === 'handoff' && t !== p.threads[0]))
-    const history = []
-    let remaining = 82000 - (goal ? Math.min(goal.text.length, 33000) : 0)
-    for (const item of messages.slice(-32).reverse()) {
-      if (item === goal) continue
-      const content = cap(item.text, 33000)
-      if (content.length > remaining) break
-      remaining -= content.length
-      history.unshift({ role: item.role, content, index: messages.lastIndexOf(item) })
-    }
-    if (goal)
-      history.push({ role: goal.role, content: cap(goal.text, 33000), index: messages.lastIndexOf(goal) })
-    return 'Conversation, latest last:\n' + JSON.stringify(history.sort((a, b) => a.index - b.index))
   }
   // One provider session runs the whole multi-step loop. Each tool call comes
   // back to `perform`, so approvals, path checks and consent are unchanged.
@@ -550,7 +653,16 @@ export class Engine {
     signal: AbortSignal,
     perform: (name: Action, args: any) => Promise<string>,
     lead: boolean,
+    limit: number,
+    progress: Progress,
   ) {
+    // A pause (step limit, loop, plan mode, changed permissions) ends the
+    // provider turn. Tool errors reach the model as text, so stop the
+    // provider here and rethrow the pause once it has wound down.
+    let pause: Pause | undefined
+    const inner = new AbortController()
+    const stop = () => inner.abort()
+    signal.addEventListener('abort', stop, { once: true })
     const names: Action[] = ['list', 'read', 'write', 'memory', 'command', 'browse']
     if (this.desktop.owner === p.id) names.push('desktop')
     if (lead && p.team.length) names.push('delegate')
@@ -565,18 +677,25 @@ export class Engine {
             : name === 'list'
               ? String(args.folder || '.')
               : ''
-        t.messages.push(msg('tool', name + (subject ? ' · ' + cap(subject, 250) : ''), { privateTo: m.id }))
+        const label = name + (subject ? ' · ' + cap(subject, 250) : '')
+        t.messages.push(msg('tool', label, { privateTo: m.id }))
         this.changed(p)
         const active = this.active.get(t.id)!
         active.operation = name
         try {
           const result = cap(await perform(name, args), 33000)
-          t.messages.push(msg('tool', result, { privateTo: m.id }))
+          t.messages.push(msg('tool', result, { privateTo: m.id, toolName: label }))
+          progress.observe(name, subject, result)
           return result
         } catch (e: any) {
           // A refused or failed tool is reported to the model, which can adapt,
-          // unless the user stopped the run.
+          // unless the user stopped the run or Vector paused it.
           signal.throwIfAborted()
+          if (e instanceof Pause) {
+            pause = e
+            inner.abort()
+            throw e
+          }
           const error =
             e.message === 'Permission denied.'
               ? 'The user denied this action. Do not retry it. Continue without it, or explain what you need.'
@@ -589,21 +708,39 @@ export class Engine {
         }
       },
     }))
-    return this.agent!({
-      model: m,
-      system,
-      prompt: this.transcript(p, t, m),
-      image,
-      tools,
-      maxTurns: 16,
-      signal,
-      delta: (s) => live(s),
-      turn: () => live('', true),
-      onUsage: (report) => this.meter.record(m, report),
-      thread: t.id,
-      resume: this.active.get(t.id)?.resume,
-      followUp: t.messages.at(-1)?.text,
-    })
+    try {
+      return await this.agent!({
+        model: m,
+        system,
+        prompt: historyFor(t, t !== p.threads[0], m.id),
+        image,
+        tools,
+        maxTurns: limit,
+        signal: inner.signal,
+        delta: (s) => live(s),
+        turn: () => live('', true),
+        onUsage: (report) => this.meter.record(m, report),
+        thread: t.id,
+        resume: this.active.get(t.id)?.resume,
+        followUp: t.messages.at(-1)?.text,
+      })
+    } catch (e) {
+      signal.throwIfAborted()
+      if (pause) throw pause
+      if (e instanceof StepLimit) throw this.limitPause(t, limit)
+      throw e
+    } finally {
+      signal.removeEventListener('abort', stop)
+    }
+  }
+  private limitPause(t: Thread, limit: number) {
+    return new Pause(
+      this.active.get(t.id)?.parent
+        ? 'Worker stopped at the ' +
+            limit +
+            '-step limit. Review its progress before continuing in this thread.'
+        : 'Paused after ' + limit + ' steps. Continue for up to ' + limit + ' more steps.',
+    )
   }
   async run(p: Project, t: Thread, text: string, image?: string, parent?: string) {
     if (this.active.has(t.id)) throw Error('Thread is already working.')
@@ -628,6 +765,11 @@ export class Engine {
       t.state = t !== p.threads[0] && needsReply(answer) ? 'Needs reply' : 'Idle'
       return answer
     } catch (e: any) {
+      if (e instanceof Pause && !controller.signal.aborted) {
+        t.messages.push(msg('notice', e.message, { checkpoint: true }))
+        t.state = 'Paused'
+        return 'Paused: ' + e.message + ' Do not retry this job automatically.'
+      }
       const error = controller.signal.aborted ? 'Stopped by you.' : cap(redact(String(e.message)), 1800)
       if (!p.lab && !controller.signal.aborted && this.all().some((x) => x.lab)) {
         this.incidents.record('agent', this.active.get(t.id)?.operation || 'run', e)
