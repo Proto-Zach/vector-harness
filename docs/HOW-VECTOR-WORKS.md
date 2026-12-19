@@ -44,7 +44,7 @@ The tests replace each provider with a script (`claudeRuntime`, `codexProcess`, 
 
 ## 5. Safety: modes, approvals and pauses
 
-- **Permission modes** (`permissions.ts`) are set per chat: Plan, Auto, Manual or Full Access. `policy()` answers allow, ask or deny for each tool call. Workers can never exceed their coordinator's mode, and review jobs always run in Plan mode.
+- **Permission modes** (`permissions.ts`) are set per chat: Plan, Auto, Manual or Full Access. `policy()` answers allow, ask or deny for each tool call. Workers can never exceed their coordinator's mode, and review jobs start in Plan mode.
 - **Approvals** (`Engine.ask`) put a card in the UI and wait for your answer. If permissions change while a card is open, the card expires and the turn pauses, so an old approval can't be used under new rules.
 - **Pauses** (`Pause` in `turn.ts`) stop a turn cleanly without failing it. A turn pauses at the step limit (40 steps, or 24 for workers), when the loop detector catches a repeat, when Plan mode blocks an edit, or when permissions change. On the native loop a pause also stops the provider. Otherwise the model would see it as an ordinary error and could keep going.
 - **Commands** (`commands.ts`) can only be saved as "always allow" if they are read-only, checked against an allowlist of verbs.
@@ -64,7 +64,7 @@ The code for all of this is in `Engine.delegate`, `teamWait`, `askLead` and `set
 `store.ts` keeps everything in one local SQLite file, `%APPDATA%\Vector\workspace.sqlite`:
 - `projects` holds settings and thread metadata, one row per project.
 - `messages` holds each thread's messages, one row per message. New messages are appended, so a save only writes what changed. The schema version is in `PRAGMA user_version` (now 2). Older databases are migrated when they are opened.
-- `versions` keeps the previous content of every file Vector edits, so an edit can be undone.
+- `versions` keeps the previous content of every file Vector edits.
 - `preferences` holds app-wide settings, such as the default permission mode.
 
 File writes check the content hash from the last read, so Vector never overwrites a file that changed underneath it.
