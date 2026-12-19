@@ -39,6 +39,31 @@ export const descriptions: Record<Action, string> = {
   delegate:
     'Hand independent work to teammates. jobs holds 1 to 3 standalone assignments that run in parallel, each with a short title and an exact teammate model ID.',
 }
+// The same tools for the JSON loop, as compact signatures in the prompt.
+export const signatures: Record<Action, string> = {
+  list: '{folder?:relative path}',
+  read: '{file}',
+  write: '{file,text:full UTF-8 replacement, read first if existing}',
+  command: '{cmd,host?:exact enabled SSH alias, omit for local Windows PowerShell}',
+  browse: '{action:open|snapshot|click|fill,value:URL or control number or "number text"}',
+  memory: '{note}',
+  desktop: '{action:"inspect"|"press"|"replace",key?:string,text?:string}',
+  delegate: '{"jobs":[{"title":"short title","task":"standalone assignment","model":"exact ID"}]}',
+}
+// Which tools a turn is offered. Delegation is for a team coordinator and the
+// desktop only while a window is shared with this project.
+export function offered(o: { delegate: boolean; desktop: boolean }): Action[] {
+  const names: Action[] = ['list', 'read', 'write', 'memory', 'command', 'browse']
+  if (o.desktop) names.push('desktop')
+  if (o.delegate) names.push('delegate')
+  return names
+}
+// The short label shown for a tool call: the file or folder it touches.
+export function subject(name: Action, args: Record<string, unknown>) {
+  if (name === 'read' || name === 'write') return String(args.file)
+  if (name === 'list') return String(args.folder || '.')
+  return ''
+}
 export function parseAction(s: string) {
   const clean = s
     .trim()
