@@ -21,6 +21,8 @@ test('a real failed agent operation generates one sanitized, isolated lab invest
     async () => {
       throw Error('Restricted path private-folder')
     },
+    // Scripted replies use the legacy loop, never a real provider.
+    null,
   )
   engine.chosen = p.id
   await engine.run(p, p.threads[0], 'private message')

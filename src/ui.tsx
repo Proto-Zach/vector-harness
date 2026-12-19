@@ -5,7 +5,6 @@ import {
   BookOpen,
   Boxes,
   ChevronLeft,
-  ChevronRight,
   CircleHelp,
   Clock3,
   Ellipsis,
@@ -25,7 +24,6 @@ import {
   Search,
   Server,
   Settings,
-  ShieldCheck,
   SquareStack,
   Terminal,
   Users,
@@ -236,7 +234,6 @@ function App() {
         {toast || 'Opening ' + APP_NAME + '…'}
       </div>
     )
-  const unread = v.approvals.length
   const projects = (pinned: boolean) =>
     v.projects
       .filter((s) => s.pinned === pinned)
@@ -411,16 +408,6 @@ function App() {
               </IconBtn>
             )}
           </div>
-          {unread > 0 && (
-            <button className="review" onClick={() => dialog('approval')}>
-              <ShieldCheck size={16} />
-              <span className="grow cut">
-                Waiting on you · {unread} {unread === 1 ? 'request' : 'requests'} · {v.approvals[0].title}
-              </span>
-              Review
-              <ChevronRight size={15} />
-            </button>
-          )}
           {!p ? (
             <div className="blank" style={{ minHeight: 0, flex: 1 }}>
               <div className="brand">
