@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    # Vector is a Windows app: the native desktop helper is compiled with the
+    # .NET Framework csc.exe and the browser tests use Microsoft Edge.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: npm test
+        env:
+          # The runner's default temp folder uses a Windows 8.3 short name
+          # (C:\Users\RUNNER~1). Vector rejects path aliases on purpose, so
+          # importer fixtures created there fail. Use a long-form temp path.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
