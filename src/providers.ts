@@ -17,6 +17,7 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import { descriptions, specs, type Action } from './actions.js'
+import { z } from 'zod'
 
 type Request = {
   model: Model
@@ -25,8 +26,16 @@ type Request = {
   image?: string
   delta: (s: string) => void
   onUsage?: (report: UsageReport) => void
+  // Native tools (Codex dynamic tools). Without them Codex has no tools.
+  tools?: AgentTool[]
+  maxTurns?: number
+  turn?: () => void
 }
 const run = promisify(execFile)
+
+// The installed provider can't take Vector's tools natively. The engine falls
+// back to the legacy JSON loop for that provider.
+export class NativeUnsupported extends Error {}
 const claude = fileURLToPath(
   new URL('../node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe', import.meta.url),
 )
@@ -157,6 +166,9 @@ async function* stream(
   }
 }
 
+// How Vector starts the Codex App Server. Tests swap in a scripted server.
+export const codexProcess = { path: (signal: AbortSignal) => codexPath(signal), stream }
+
 // Sequential JSON-RPC. Do not create a thread until sign-in and effective
 // configuration are verified. Discovery sends account and catalog reads only.
 async function codex(
@@ -165,7 +177,7 @@ async function codex(
   req?: Request,
   discovery?: { models?: Model[]; usage: ProviderUsage },
 ): Promise<string> {
-  const exe = await codexPath(signal)
+  const exe = await codexProcess.path(signal)
   const config = [
     'notify=[]',
     'model_provider="openai"',
@@ -175,7 +187,7 @@ async function codex(
     'project_doc_max_bytes=0',
     ...codexOff.map((k) => 'features.' + k + '=false'),
   ]
-  const packets = stream(
+  const packets = codexProcess.stream(
     exe,
     ['app-server', '--stdio', ...config.flatMap((c) => ['-c', c])],
     cwd,
@@ -193,10 +205,32 @@ async function codex(
   )
   let threadId = '',
     text = '',
-    final = ''
+    final = '',
+    calls = 0
   let tokens: UsageReport | undefined
   for await (const { data, send } of packets) {
     const { id, method, result, params, error } = data
+    if (
+      method === 'item/tool/call' &&
+      id !== undefined &&
+      req?.tools &&
+      threadId &&
+      params?.threadId === threadId
+    ) {
+      // Codex asks Vector to run one of the tools it was given. Its own
+      // shell, file and MCP tools stay disabled and are refused below.
+      const found = params.namespace ? undefined : req.tools.find((t) => t.name === params.tool)
+      if (!found) {
+        send({ id, result: { success: false, contentItems: [{ type: 'inputText', text: 'Unknown tool.' }] } })
+        continue
+      }
+      if (++calls > (req.maxTurns ?? 16))
+        throw Error('Reached the ' + (req.maxTurns ?? 16) + '-step limit. Send another message to continue.')
+      const output = await found.run(params.arguments ?? {})
+      signal.throwIfAborted()
+      send({ id, result: { success: true, contentItems: [{ type: 'inputText', text: output }] } })
+      continue
+    }
     if (method && id !== undefined) {
       send({ id, error: { code: -32601, message: 'Native actions are disabled' } })
       throw Error('Blocked a native Codex request. Use the project tools instead.')
@@ -206,6 +240,8 @@ async function codex(
       if (windows.length) discovery.usage.codex = windows
       return ''
     }
+    if (error && id === 5 && req?.tools)
+      throw new NativeUnsupported('This Codex version does not accept Vector tools natively.')
     if (error) throw Error('Codex · ' + String(error.message).slice(0, 450))
     if (id === 1) {
       send({ method: 'initialized', params: {} })
@@ -254,6 +290,19 @@ async function codex(
           sandbox: 'read-only',
           baseInstructions: req.system,
           config: { mcp_servers },
+          ...(req.tools && {
+            // A fresh thread without inherited instructions, MCP or built-in
+            // tools, holding only Vector's tools.
+            // Isolation requires both instruction fields to be explicit.
+            developerInstructions: '',
+            isolatedDynamicTools: true,
+            dynamicTools: req.tools.map((t) => ({
+              type: 'function',
+              name: t.name,
+              description: descriptions[t.name],
+              inputSchema: z.toJSONSchema(z.object(specs[t.name]).strict()),
+            })),
+          }),
         },
       })
     } else if (req && id === 5) {
@@ -279,6 +328,10 @@ async function codex(
       if (method === 'thread/tokenUsage/updated') {
         // Each completion has a fresh ephemeral thread. Updates are cumulative.
         tokens = responseTokens('codex', params.tokenUsage?.total) ?? tokens
+      } else if (method === 'item/started' && params.item?.type === 'agentMessage') {
+        // A new message after a tool call: drop prose streamed before it.
+        text = ''
+        req.turn?.()
       } else if (method === 'item/agentMessage/delta') {
         text += params.delta
         req.delta(params.delta)
@@ -805,3 +858,33 @@ export async function claudeAgent(req: AgentRequest): Promise<string> {
   claudeSessions.set(thread, session)
   return session.send(req, req.prompt)
 }
+
+// Codex runs its multi-step loop inside one App Server turn and calls
+// Vector's tools as dynamic tools. One process per user message for now.
+export async function codexAgent(req: AgentRequest): Promise<string> {
+  req.signal.throwIfAborted()
+  if (req.image && (!req.model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(req.image)))
+    throw Error('Choose a vision model and a JPEG or PNG image.')
+  const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
+  const result = await isolated((cwd) =>
+    codex(cwd, deadline, {
+      model: req.model,
+      system: req.system,
+      prompt: req.prompt,
+      image: req.image,
+      delta: req.delta,
+      onUsage: req.onUsage,
+      tools: req.tools,
+      maxTurns: req.maxTurns,
+      turn: req.turn,
+    }),
+  )
+  deadline.throwIfAborted()
+  if (!result.trim()) throw Error('The model returned an empty response.')
+  return result
+}
+
+// The engine's entry point for native tool use, by provider.
+export const nativeAgent: AgentRunner = (req) =>
+  req.model.provider === 'codex' ? codexAgent(req) : claudeAgent(req)
+export const nativeProviders = new Set(['claude', 'codex'])
