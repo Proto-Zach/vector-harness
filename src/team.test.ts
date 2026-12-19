@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Store, project, thread } from './store.js'
+import { Store, project, read, thread } from './store.js'
 import { Engine } from './engine.js'
 import { Tools } from './tools.js'
 
@@ -100,4 +100,36 @@ test('team tools stay with their roles', async (t) => {
   p.threads.push(direct)
   app.infer = async () => action('team', { action: 'status' })
   assert.match(await app.run(p, direct, 'x'), /Only the team coordinator/)
+})
+
+test('worker results list changed files and review jobs run read-only', async (t) => {
+  const { app, p, lead } = fixture(t)
+  p.trusted = true
+  let reviewer: import('./shared.js').Thread | undefined
+  let systemSeen = ''
+  app.infer = async (m, system, prompt) => {
+    if (m.id === 'claude') {
+      if (prompt.includes('Review notes.md')) {
+        reviewer = p.threads.find((x) => x.title === 'Review')
+        return prompt.includes('Plan mode blocked')
+          ? 'looks fine'
+          : action('write', { file: 'notes.md', text: 'x' })
+      }
+      return prompt.includes('Saved notes.md')
+        ? 'wrote notes'
+        : action('write', { file: 'notes.md', text: 'hello' })
+    }
+    systemSeen = system
+    if (prompt.includes('Plan mode blocked write')) return 'reviewed'
+    if (prompt.includes('Files changed: notes.md'))
+      return action('delegate', {
+        jobs: [{ model: 'claude', title: 'Review', task: 'Review notes.md', review: true }],
+      })
+    return action('delegate', { jobs })
+  }
+  assert.equal(await app.run(p, lead, 'write notes'), 'reviewed')
+  assert.equal(reviewer?.mode, 'plan')
+  // The reviewer's attempt to edit was blocked; the worker's edit stands.
+  assert.equal(read(p, 'notes.md').text, 'hello')
+  assert.match(systemSeen, /different provider review them/)
 })

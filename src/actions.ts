@@ -21,7 +21,15 @@ export const specs = {
   progress: { note: z.string().trim().min(1).max(500) },
   delegate: {
     jobs: z
-      .array(z.object({ model: str, title: str.min(1), task: z.string().min(1).max(8000) }))
+      .array(
+        z.object({
+          model: str,
+          title: str.min(1),
+          task: z.string().min(1).max(8000),
+          // A review job runs read-only (Plan mode) whatever the coordinator's mode.
+          review: z.boolean().optional(),
+        }),
+      )
       .min(1)
       .max(3),
   },
@@ -49,7 +57,7 @@ export const descriptions: Record<Action, string> = {
   progress:
     'Post a short status note to the task board, such as what you are doing or have found. Does not wait.',
   delegate:
-    'Hand independent work to teammates. jobs holds 1 to 3 standalone assignments that run in parallel, each with a short title and an exact teammate model ID.',
+    "Hand independent work to teammates. jobs holds 1 to 3 standalone assignments that run in parallel, each with a short title and an exact teammate model ID. Set review to true for a read-only review of another worker's changes.",
 }
 // The same tools for the JSON loop, as compact signatures in the prompt.
 export const signatures: Record<Action, string> = {
@@ -63,7 +71,8 @@ export const signatures: Record<Action, string> = {
   team: '{action:"wait"|"reply"|"status",worker?:worker id,text?:answer}',
   ask_lead: '{question}',
   progress: '{note}',
-  delegate: '{"jobs":[{"title":"short title","task":"standalone assignment","model":"exact ID"}]}',
+  delegate:
+    '{"jobs":[{"title":"short title","task":"standalone assignment","model":"exact ID","review?":true for read-only review}]}',
 }
 // Which tools a turn is offered. Delegation is for a team coordinator and the
 // desktop only while a window is shared with this project.
