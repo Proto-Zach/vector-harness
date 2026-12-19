@@ -130,6 +130,30 @@ test('remote command grant and provider output grant are independent, exact, fil
   assert.equal(runs, 3)
   for (const cmd of ['sudo reboot', 'rm -rf .', 'cat a; id', 'git push', 'systemctl restart app'])
     assert.equal(canRemember(cmd), false)
+  // PowerShell aliases that change things are never remembered.
+  for (const cmd of [
+    'ri -Recurse docs',
+    'ni file.txt',
+    'sc a.txt x',
+    'ac log.txt x',
+    'mv a b',
+    'cp a b',
+    'git checkout .',
+    'npm ci',
+    'node script.js',
+    'docker run x',
+  ])
+    assert.equal(canRemember(cmd), false, cmd)
+  for (const cmd of [
+    'uptime',
+    'df -h',
+    'Get-ChildItem docs',
+    'git status',
+    'git log --oneline',
+    'systemctl status nginx',
+    'docker ps',
+  ])
+    assert.equal(canRemember(cmd), true, cmd)
 })
 test('coordinator runs two selected workers concurrently, synthesizes results and forbids cascading delegation', async (t) => {
   const { app, p, lead } = fixture(t)
