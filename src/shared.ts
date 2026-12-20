@@ -1,5 +1,6 @@
 import type { UsageWindow } from './usage.js'
 import type { Incident } from './incidents.js'
+import type { FeedbackSummary } from './feedback-shared.js'
 export type Provider = 'codex' | 'claude' | 'ollama' | 'demo'
 export type SubscriptionUsage = Partial<
   Record<
@@ -55,6 +56,8 @@ export type Thread = {
   question?: string
   imported?: { key: string; provider: 'claude' | 'codex'; continued?: boolean }
   incident?: number
+  // The feedback report this Lab thread investigates (feedback.ts).
+  feedback?: number
   id: string
   title: string
   model: string
@@ -107,6 +110,9 @@ export type Approval = {
 export type View = {
   defaultMode?: Mode
   incidents?: Incident[]
+  // Counts and unseen updates for the Feedback launcher. lab: a Vector Lab
+  // project exists. queued: reports waiting for the Lab.
+  feedback?: FeedbackSummary & { lab: boolean; queued: number }
   usage?: SubscriptionUsage
   projects: Summary[]
   project?: Project

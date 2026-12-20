@@ -74,6 +74,7 @@ export type Modal =
   | 'notes'
   | 'addFile'
   | 'modules'
+  | 'feedback'
   | ''
 export const Ctx = createContext<{
   v: View

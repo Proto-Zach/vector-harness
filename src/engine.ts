@@ -3,6 +3,7 @@ import { Store, id, msg, thread } from './store.js'
 import { needsReply, visibleProject } from './conversation.js'
 import { Meter } from './meter.js'
 import { Incidents } from './incidents.js'
+import { Feedback } from './feedback.js'
 import {
   defaults,
   isMode,
@@ -51,6 +52,7 @@ const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[trunca
 export { canRemember }
 export class Engine {
   incidents: Incidents
+  feedback: Feedback
   meter: Meter
   desktop = new Desktop()
   models: Model[] = defaults
@@ -77,6 +79,7 @@ export class Engine {
   ) {
     this.meter = new Meter(store.db)
     this.incidents = new Incidents(store.db)
+    this.feedback = new Feedback(store.db)
     this.chosen = this.all()[0]?.id || ''
   }
   all() {
@@ -120,6 +123,11 @@ export class Engine {
     return {
       defaultMode: this.store.defaultMode,
       incidents: selected?.lab ? this.incidents.list() : undefined,
+      feedback: {
+        ...this.feedback.summary(),
+        lab: this.all().some((p) => p.lab),
+        queued: this.feedback.queue().length,
+      },
       usage: this.meter.usage,
       projects: this.all().map(({ id, name, pinned, root, updated, threads }) => ({
         id,

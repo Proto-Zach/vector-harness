@@ -45,7 +45,8 @@
   text-align: center;
 }
 .panel-error {
-  color: #f08c8c;
+  /* Alias of .error-note (src/ui-kit.tsx); new code uses ErrorNote. */
+  color: var(--danger);
   font-size: 13px;
   margin: 8px 12px;
   white-space: pre-wrap;

@@ -1,4 +1,5 @@
 import { desktop } from './panels/context.js'
+import { YourReports } from './Feedback.js'
 import { useState, useEffect } from 'react'
 import { Usage } from './UsagePanel.js'
 import { ImportProjects } from './ImportProjects.js'
@@ -221,6 +222,12 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
   if (!modal) return null
   if (modal === 'import' && !browser) return <ImportProjects />
   if (modal === 'editor') return <Editor file={id} />
+  if (modal === 'feedback')
+    return (
+      <ModalBox title="Your reports" wide>
+        <YourReports focus={Number(id) || undefined} />
+      </ModalBox>
+    )
   if (modal === 'modules')
     return (
       <ModalBox title="Modules" wide>
