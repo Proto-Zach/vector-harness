@@ -6,7 +6,7 @@ import { msg, listFiles, read, projectPath } from './store.js'
 import { streamProse } from './conversation.js'
 import type { Model, Project, Thread } from './shared.js'
 import { connectTools, offered, parseAction, subject, type Action } from './actions.js'
-import { nativeProviders, NativeUnsupported, StepLimit, type AgentTool } from './providers.js'
+import { nativeProviders, NativeUnsupported, StepLimit, outputText, type AgentTool, type ToolOutput } from './providers.js'
 import { redact } from './tools.js'
 import { capability, effectiveMode, policy } from './permissions.js'
 import { historyFor, Pause, Progress, turnSteps, workerSteps } from './turn.js'
@@ -35,7 +35,7 @@ export async function runTurn(
     signal.throwIfAborted()
     if (run.revision !== revision) throw new Pause('Permissions changed. Continue to reassess the next step.')
   }
-  const perform = async (name: Action, a: any): Promise<string> => {
+  const perform = async (name: Action, a: any): Promise<ToolOutput> => {
     check()
     const access = policy(p, t, name)
     if (access === 'deny')
@@ -112,7 +112,7 @@ export async function runTurn(
       case 'command':
         return engine.command(p, t, m, a.host || '', a.cmd, signal)
       case 'panel':
-        return panelAction(engine, p, t, a, check)
+        return panelAction(engine, p, t, m, a, check)
       case 'browse': {
         if (engine.busyBrowser.has(p.id)) throw Error('Project browser is busy.')
         engine.busyBrowser.add(p.id)
@@ -252,7 +252,7 @@ async function nativeTurn(
   system: string,
   image: string | undefined,
   signal: AbortSignal,
-  perform: (name: Action, args: any) => Promise<string>,
+  perform: (name: Action, args: any) => Promise<ToolOutput>,
   lead: boolean,
   limit: number,
   progress: Progress,
@@ -282,10 +282,11 @@ async function nativeTurn(
       const active = engine.active.get(t.id)!
       active.operation = name
       try {
-        const result = cap(await perform(name, args), 33000)
+        const out = await perform(name, args)
+        const result = cap(outputText(out), 33000)
         t.messages.push(msg('tool', result, { privateTo: m.id, toolName: label }))
         progress.observe(name, about, result)
-        return result
+        return typeof out === 'string' ? result : { text: result, image: out.image }
       } catch (e: any) {
         // A refused or failed tool is reported to the model, which can adapt,
         // unless the user stopped the run or Vector paused it.
@@ -344,7 +345,14 @@ function limitPause(engine: Engine, t: Thread, limit: number) {
 
 // The panel tool. Listing, opening and view commands only change the screen.
 // A command that edits files or runs a process follows the write rules.
-async function panelAction(engine: Engine, p: Project, t: Thread, a: any, check: () => void): Promise<string> {
+async function panelAction(
+  engine: Engine,
+  p: Project,
+  t: Thread,
+  m: Model,
+  a: any,
+  check: () => void,
+): Promise<ToolOutput> {
   const bridge = engine.panels
   if (!bridge) throw Error('Panels need the Vector desktop window.')
   const text = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value, null, 1) ?? 'Done.')
@@ -374,5 +382,14 @@ async function panelAction(engine: Engine, p: Project, t: Thread, a: any, check:
     }
     if (plan.effect === 'share') t.sensitive = true
   }
-  return text(await bridge(p.id, request))
+  const value: any = await bridge(p.id, request)
+  // A command may answer {text, image} with a data URL, such as a CAD view.
+  if (value && typeof value === 'object' && typeof value.image === 'string') {
+    const note = typeof value.text === 'string' ? value.text : 'Image of panel ' + a.panel + '.'
+    if (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(value.image) || value.image.length > 6_000_000)
+      return note + '\n[The image was not a PNG, JPEG, WebP or GIF under 4 MB.]'
+    if (!m.vision) return note + '\n[This model does not accept images.]'
+    return { text: note, image: value.image }
+  }
+  return text(value)
 }

@@ -1,3 +1,4 @@
+import { desktop } from './panels/context.js'
 import { useState, useEffect } from 'react'
 import { Usage } from './UsagePanel.js'
 import { ImportProjects } from './ImportProjects.js'
@@ -31,7 +32,7 @@ import {
 } from './ui-base.js'
 import { modeLabels, modes, type Project } from './shared.js'
 
-export const browser = location.protocol !== 'file:'
+export const browser = !desktop
 export function showGuide() {
   if (browser) window.open('/guide', '_blank', 'noopener,noreferrer')
   else void call('guide')
