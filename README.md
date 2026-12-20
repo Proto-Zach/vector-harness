@@ -41,7 +41,7 @@ Choose a mode next to the model in each chat. Under **Project settings**, the de
 | Plan | Inspect permitted project files and delegate planning. Blocks edits, memory changes, commands, browsing and desktop actions. |
 | Auto | Edit authorized files directly. In untrusted projects review once or grant folder access to the chat and its workers. |
 | Manual | Review each edit and command, including commands saved for the project. |
-| Full Access | After explicit confirmation, authorize project files for this chat and its workers. Requires confirmation per chat, so unavailable as a global default. |
+| Full Access | After explicit confirmation, authorize project files and run commands without asking for this chat and its workers. Requires confirmation per chat, so unavailable as a global default. |
 
 Workers inherit a ceiling from their coordinator. Switching modes expires pending approvals. Started operations can finish. Switch away from Auto to clear a chat folder grant. Existing path protections, provider sandbox restrictions, sensitive sharing checks and host permissions always apply. Command grants are project-wide. The chat policy controls agent actions. Direct user tools such as the file editor and Terminal remain independent.
 

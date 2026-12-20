@@ -132,7 +132,32 @@ test('Full Access requires confirmation, keeps protected paths and cannot be set
   assert.equal(await engine.run(p, lead, 'edit'), 'done')
   queue.push(call('write', { file: '.env', text: 'x' }))
   assert.match(await engine.run(p, lead, 'invalid'), /Restricted/)
-  assert.equal(policy(p, lead, 'command'), 'ask')
+  assert.equal(policy(p, lead, 'command'), 'allow')
+  let ran = ''
+  engine.tools.run = async (_p, _host, cmd) => {
+    ran = cmd
+    return 'ok'
+  }
+  queue.push(call('command', { cmd: 'npm test' }))
+  assert.equal(await engine.run(p, lead, 'run tests'), 'done')
+  assert.equal(ran, 'npm test')
+  assert.equal(engine.pending.size, 0)
+})
+test('workers get Full Access commands only under a Full Access coordinator', (ctx) => {
+  const { p, lead } = setup(ctx)
+  const child = thread('Worker', 'claude')
+  child.parentId = lead.id
+  child.mode = 'full'
+  p.threads.push(child)
+  lead.mode = 'auto'
+  assert.equal(effectiveMode(p, child), 'auto')
+  assert.equal(policy(p, child, 'command'), 'ask')
+  lead.mode = 'manual'
+  assert.equal(policy(p, child, 'command', true), 'ask')
+  lead.mode = 'full'
+  assert.equal(policy(p, child, 'command'), 'allow')
+  lead.mode = 'plan'
+  assert.equal(policy(p, child, 'command'), 'deny')
 })
 test('a per-chat folder grant stays local, delegated work follows the live parent ceiling', async (ctx) => {
   const { engine, p, lead, other, queue } = setup(ctx)
