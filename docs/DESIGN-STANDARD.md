@@ -45,6 +45,7 @@ Descriptions are one or two plain sentences, imperative, written for the model: 
 - Return short plain text. The first line states the outcome ("Wrote src/a.ts (42 lines)."), details follow.
 - A failure throws `Error` with a message that says what went wrong and what to do next: `Folder not found. List "." to see the available project folders.` Never return a failure as a success string, and never include a stack trace or a full file the model did not ask for.
 - A visual result returns `{text, image}` (PNG/JPEG/WebP/GIF data URL under 4 MB). The text must still make sense to a model that cannot see images.
+- Vector may append a steering note (a message the person sent while the agent worked) to a tool result. Agents read it as the person's latest instruction; tools never parse their own results back.
 - Keep results small. A tool that can produce a lot (a log, a listing) truncates and says how to get more. Token cost is paid on every later step of the turn.
 
 ### 2.3 Panel commands (`PanelKind.commands`)

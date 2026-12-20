@@ -561,6 +561,9 @@ async function dispatch(op: string, d: any, remote = false) {
       if (!engine.active.has(t.id)) t.model = m.id
       break
     }
+    case 'steer':
+      engine.steer(p, engine.find(p, d.thread), String(d.text ?? ''))
+      return
     case 'send': {
       const imported = engine.find(p, d.thread).imported
       if (imported && !imported.continued && !d.confirmed)

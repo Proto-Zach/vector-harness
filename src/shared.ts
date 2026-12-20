@@ -41,6 +41,8 @@ export type Message = {
   privateTo?: string
   toolName?: string
   checkpoint?: boolean
+  // Sent while the thread was working and handed to the agent mid-turn.
+  steered?: boolean
 }
 export const modes = ['plan', 'auto', 'manual', 'full'] as const
 export type Mode = (typeof modes)[number]
@@ -66,6 +68,8 @@ export type Thread = {
   incident?: number
   // The feedback report this Lab thread investigates (feedback.ts).
   feedback?: number
+  // Steering messages waiting for the agent's next step (Engine.steer).
+  steering?: string[]
   id: string
   title: string
   model: string

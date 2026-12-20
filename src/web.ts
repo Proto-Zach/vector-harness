@@ -35,6 +35,7 @@ const allowed = new Set([
   'send',
   'approve',
   'stop',
+  'steer',
   'refresh',
   'list',
   'read',

@@ -41,6 +41,7 @@ const sources = new Set([
   'newThread',
   'model',
   'send',
+  'steer',
   'history',
   'version',
   'host',
