@@ -5,10 +5,14 @@ NSIS installer, `Vector-Setup-<version>.exe`.
 
 ## Getting a build
 
-- **GitHub:** the *Windows installer* workflow (`.github/workflows/release.yml`)
-  builds the installer on every push to `master` and every pull request, and
-  uploads it as an artifact. Pushing a tag such as `v0.2.0` also creates a
-  GitHub release with the installer attached and the version set from the tag.
+- **GitHub Releases (normal way):** every push to `master` (every merged PR)
+  publishes a release automatically through `.github/workflows/release.yml`.
+  The version is `package.json`'s version, or one patch above the newest `v*`
+  tag when that version is already out (0.1.0, 0.1.1, 0.1.2...). To start a
+  new minor or major line, set the version in `package.json` (say 0.2.0) in a
+  PR. Pushing a tag such as `v1.0.0` by hand releases exactly that version.
+- **Pull requests** only build the installer and attach it to the run as an
+  artifact (Actions > the run > Artifacts), for testing before merge.
 - **Locally on Windows:** `npm ci` then `npm run dist`. The installer lands in
   `release/`. `npm run dist:dir` builds the unpacked app only
   (`release/win-unpacked/Vector.exe`), which is quicker for testing.
@@ -22,6 +26,16 @@ NSIS installer, `Vector-Setup-<version>.exe`.
   `%APPDATA%\Vector`: projects, chats, settings and downloaded module engines.
 - User data is the same folder a development checkout uses, so switching from
   `Vector.cmd` to the installed app keeps everything.
+
+## Updates
+
+The installed app checks GitHub Releases 15 seconds after it starts and every
+4 hours (`src/updater.ts`, electron-updater). A newer version downloads in the
+background; Vector then offers **Restart now** or installs it the next time it
+quits. Settings > Modules shows the version, the update status and a **Check
+for updates** button. Each release carries `latest.yml` and the installer's
+`.blockmap`, which the updater reads; don't delete them from a release.
+Development checkouts and isolated test windows never check.
 
 ## How the app is laid out
 
@@ -41,8 +55,6 @@ NSIS installer, `Vector-Setup-<version>.exe`.
   protected your PC" on first run (More info > Run anyway). Signing needs a
   code-signing certificate; electron-builder picks it up from `CSC_LINK` and
   `CSC_KEY_PASSWORD` secrets.
-- **Auto-update.** electron-builder writes the metadata for `electron-updater`;
-  wiring it to GitHub releases is a small follow-up.
 - The installer is about 400 MB (the first CI build of 0.1.0 was 410 MB),
   mostly Electron and the Claude Code CLI binary. Making the Claude CLI a
   download too would roughly halve it.
