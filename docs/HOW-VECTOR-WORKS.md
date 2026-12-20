@@ -38,9 +38,11 @@ File tools are built to keep turns cheap. `read` pages long files (`offset`, `li
 
 `providers.ts` talks to three backends. None of them uses an API key: Vector drives the subscription CLIs you are already signed in to.
 
-- **Claude Code** runs through the Claude Agent SDK. Vector's tools are an in-process MCP server (`createSdkMcpServer`), and every built-in Claude tool is switched off. A `ClaudeSession` stays open per thread and closes after 10 idle minutes, on Stop, on an error or when Vector quits.
-- **Codex** runs `codex app-server`, which speaks JSON-RPC over stdin and stdout. Vector registers its tools as `dynamicTools` with `isolatedDynamicTools`, so Codex's own shell and file tools stay off. When Codex wants a tool, it sends `item/tool/call` and Vector answers with the result.
-- **Ollama** is a local HTTP API on port 11434, used through the JSON loop.
+- **Claude Code** runs through the Claude Agent SDK. Vector's tools are an in-process MCP server (`createSdkMcpServer`), and every built-in Claude tool is switched off. A `ClaudeSession` stays open per thread and closes after 55 idle minutes (a subscription keeps the prompt cache for an hour), on Stop, on an error or when Vector quits. At most 8 sessions stay open; past that the least recently used closes. Project memory and the permission mode are sent apart from the system prompt (`context`), so changing them reaches a live session as a short message instead of restarting it.
+- **Codex** runs `codex app-server`, which speaks JSON-RPC over stdin and stdout. Vector registers its tools as `dynamicTools` with `isolatedDynamicTools`, so Codex's own shell and file tools stay off. When Codex wants a tool, it sends `item/tool/call` and Vector answers with the result. A `CodexSession` keeps the App Server and its (ephemeral, in-memory) Codex thread alive between messages the same way, so a follow-up sends only the new message and Codex compacts its own history.
+- **Ollama** is a local HTTP API on port 11434, used through the JSON loop. Vector sets `num_ctx` from the model's own window (up to 16K tokens), because Ollama's default is small and drops overflow silently, and it shrinks the replayed history to fit.
+
+Replayed history (`historyFor`) is plain text, each entry wrapped in a tag named from the thread, rather than JSON, which escapes every newline and quote. Long tool output keeps its start and end and drops the middle, since errors usually come last. The Usage panel shows how much input came from the provider's prompt cache.
 
 The tests replace each provider with a script (`claudeRuntime`, `codexProcess`, or a fake `infer`), so the whole engine runs in CI without any accounts.
 

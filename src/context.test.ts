@@ -40,8 +40,7 @@ test('worker prompt keeps the originating handoff after large tool results and a
     null,
   )
   assert.equal(await app.run(p, w, 'short reply'), 'checked')
-  const items = JSON.parse(seen.substring(seen.indexOf('\n') + 1))
-  assert.equal(items.at(-1).content, 'short reply')
+  assert.match(seen, /role="user">\nshort reply\n<\/vector-\w+>$/)
   assert.ok(seen.includes(assignment), 'original handoff was dropped from the prompt')
-  assert.ok(seen.length < 83000)
+  assert.ok(seen.length < 84000)
 })

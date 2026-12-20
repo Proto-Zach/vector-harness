@@ -324,13 +324,20 @@ test('revoking a command during a run prevents automatic sharing and keeps outpu
   assert.doesNotMatch(input, /private-lab|uptime/)
   assert.doesNotMatch(JSON.stringify(lead.messages), /protected output/)
 })
-test('long histories keep the newest user request and valid JSON', async (t) => {
+// Entries of a rebuilt history, in order.
+function entries(prompt: string) {
+  return [...prompt.matchAll(/<(vector-\w+) role="(\w+)">\n([\s\S]*?)\n<\/\1>/g)].map((m) => ({
+    role: m[2],
+    content: m[3],
+  }))
+}
+test('long histories keep the newest user request in well-formed entries', async (t) => {
   const { p, lead, app } = fixture(t)
   for (let i = 0; i < 9; i++)
     lead.messages.push({ role: 'agent', text: 'a'.repeat(32000), id: String(i), at: 1 })
   app.infer = async (_m, _s, prompt) => {
-    const items = JSON.parse(prompt.substring(prompt.indexOf('\n') + 1))
-    assert.equal(items.at(-1).content, 'latest question')
+    const items = entries(prompt)
+    assert.equal(items.at(-1)!.content, 'latest question')
     assert.ok(prompt.length < 83000)
     return 'history checked'
   }
@@ -348,8 +355,8 @@ test('a follow-up after a step-limited run keeps the request it continues', asyn
     return 'resumed'
   }
   assert.equal(await app.run(p, lead, 'Continue from the last completed step.'), 'resumed')
-  const items = JSON.parse(prompt.substring(prompt.indexOf('\n') + 1))
-  assert.equal(items.at(-1).content, 'Continue from the last completed step.')
+  const items = entries(prompt)
+  assert.equal(items.at(-1)!.content, 'Continue from the last completed step.')
   const original = items.findIndex((x: any) => x.role === 'user' && x.content === 'ORIGINAL TASK')
   assert.ok(original >= 0, 'original request missing from prompt')
   assert.ok(original < items.length - 1)

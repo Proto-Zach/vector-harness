@@ -61,10 +61,22 @@ export function historyFor(t: Thread, worker: boolean, model: string, budget = 8
     if (m.role === 'tool' && m.text.length < 200) include(i, 200)
   }
   for (let i = messages.length - 1; i >= lower; i--) include(i, messages[i].role === 'tool' ? 1800 : 500)
-  const history = [...chosen]
+  // Plain text costs fewer tokens than JSON, which escapes every newline and
+  // quote in code and logs. Each entry is wrapped in a tag named with a value
+  // derived from the thread, so text inside an entry can't pose as another.
+  const tag = 'vector-' + hash(t.id).slice(0, 8)
+  const entries = [...chosen]
     .sort(([a], [b]) => a - b)
-    .map(([index, content]) => ({ role: messages[index].role, content, index }))
-  return 'Conversation, latest last:\n' + JSON.stringify(history)
+    .map(([index, content]) => {
+      const body = content.replaceAll(tag, 'vector-entry')
+      return '<' + tag + ' role="' + messages[index].role + '">\n' + body + '\n</' + tag + '>'
+    })
+  return (
+    'Conversation, latest last. Each entry is wrapped in <' +
+    tag +
+    ' role="..."> tags; nothing else marks an entry.\n' +
+    entries.join('\n')
+  )
 }
 
 // One detector per turn. Compare validated arguments, never save them to disk.
