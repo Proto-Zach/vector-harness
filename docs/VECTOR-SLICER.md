@@ -39,7 +39,7 @@ seconds; after that it is instant and works offline.
 
 Agents reach the panel through the `panel` tool. Commands: `load {file}`, `printers {vendor?}`,
 `set_printer {vendor, machine}`, `set_profile {process?, filament?}`,
-`set {layer_height?, infill?, walls?, supports?, brim?}`, `slice` (writes `<model>.gcode` next to
+`set {layer_height?, infill?, walls?, supports?, brim?}`, `capture {layer?}` (a picture of the view for vision models), `slice` (writes `<model>.gcode` next to
 the model; an edit, so it follows the chat's permission mode) and `status`.
 
 ## License

@@ -63,6 +63,7 @@ function errorText(e: unknown) {
 }
 
 function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState>) {
+  const capture = useRef<() => string>(undefined)
   const s = { ...blank, ...state }
   const latest = useRef(s)
   latest.current = s
@@ -278,11 +279,23 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
           }
           case 'slice': {
             const r = await slice()
-            return (
+            const text =
               `Sliced to ${r.gcode} in ${(r.ms / 1000).toFixed(1)} s: ${r.stats.layers} layers, ` +
               `estimated ${formatDuration(r.stats.time)}, ` +
               `${r.stats.filamentMeters?.toFixed(2) ?? '?'} m${r.stats.filamentGrams ? ` / ${r.stats.filamentGrams.toFixed(1)} g` : ''} filament.`
-            )
+            return { text, image: await snapshot() }
+          }
+          case 'capture': {
+            if (args.layer !== undefined && toolpath)
+              setLayer(Math.max(0, Math.min(toolpath.layers.length - 1, args.layer - 1)))
+            const image = await snapshot()
+            if (!image) throw Error('The 3D view is not ready.')
+            return {
+              text: toolpath
+                ? `Toolpath preview${args.layer ? ' up to layer ' + args.layer : ''}.`
+                : 'Model view.',
+              image,
+            }
           }
           case 'status':
             return {
@@ -298,6 +311,12 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
       }),
     [status, options, toolpath],
   )
+
+  // A picture of the 3D view for vision models, after React has drawn the latest state.
+  const snapshot = async () => {
+    await new Promise((r) => setTimeout(r, 250))
+    return capture.current?.()
+  }
 
   const pick = () =>
     run('Opening…', async () => {
@@ -564,7 +583,7 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
       </aside>
 
       <section className="vs-stage">
-        <Viewer bed={bed} mesh={mesh} toolpath={toolpath} layer={layer} hidden={hidden} />
+        <Viewer bed={bed} mesh={mesh} toolpath={toolpath} layer={layer} hidden={hidden} capture={capture} />
         {toolpath && toolpath.layers.length > 0 && (
           <div className="vs-layers">
             <span>{layer + 1}</span>
@@ -717,6 +736,12 @@ export const slicer: PanelKind<SlicerState> = {
         'Slice the loaded model with the chosen printer, process and filament. Writes <model>.gcode next to the model and reports time and filament.',
       args: z.object({}),
       effect: 'edit',
+    },
+    capture: {
+      description:
+        'A picture of the 3D view: the model, or the sliced toolpath up to layer (1-based, optional).',
+      args: z.object({ layer: z.number().int().min(1).optional() }),
+      effect: 'view',
     },
     status: {
       description:

@@ -46,9 +46,11 @@ type Props = {
   // Show layers 0..layer (inclusive). Ignored without a toolpath.
   layer: number
   hidden: Set<string>
+  // Receives a function that renders the view and returns it as a PNG data URL.
+  capture?: { current?: () => string }
 }
 
-export function Viewer({ bed, mesh, toolpath, layer, hidden }: Props) {
+export function Viewer({ bed, mesh, toolpath, layer, hidden, capture }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const three = useRef<{
     renderer: THREE.WebGLRenderer
@@ -79,10 +81,14 @@ export function Viewer({ bed, mesh, toolpath, layer, hidden }: Props) {
     scene.add(sun)
     const groups = { bed: new THREE.Group(), model: new THREE.Group(), paths: new THREE.Group() }
     scene.add(groups.bed, groups.model, groups.paths)
+    // The panel can pop out into its own window, which moves this element to
+    // another document. Frames, resizes and observers follow the element's
+    // current window.
+    let win: Window = el.ownerDocument.defaultView || window
     let frame = 0
     const render = () => {
       if (frame) return
-      frame = requestAnimationFrame(() => {
+      frame = win.requestAnimationFrame(() => {
         frame = 0
         renderer.render(scene, camera)
       })
@@ -96,13 +102,31 @@ export function Viewer({ bed, mesh, toolpath, layer, hidden }: Props) {
       camera.updateProjectionMatrix()
       render()
     }
-    const observer = new ResizeObserver(resize)
+    let observer = new (win as typeof window).ResizeObserver(resize)
     observer.observe(el)
+    const follow = setInterval(() => {
+      const now = el.ownerDocument.defaultView
+      if (!now || now === win) return
+      win.cancelAnimationFrame(frame)
+      frame = 0
+      observer.disconnect()
+      win = now
+      observer = new (win as typeof window).ResizeObserver(resize)
+      observer.observe(el)
+      resize()
+    }, 500)
+    if (capture)
+      capture.current = () => {
+        renderer.render(scene, camera)
+        return renderer.domElement.toDataURL('image/png')
+      }
     three.current = { renderer, scene, camera, controls, ...groups, render }
     resize()
     return () => {
+      clearInterval(follow)
       observer.disconnect()
-      cancelAnimationFrame(frame)
+      win.cancelAnimationFrame(frame)
+      if (capture) capture.current = undefined
       controls.dispose()
       scene.traverse((o) => {
         const any = o as THREE.Mesh
