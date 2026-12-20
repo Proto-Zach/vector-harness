@@ -20,6 +20,7 @@ import { Web, endpoint } from './web.js'
 import { execFile } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
 import { resumePoint, type Project } from './shared.js'
+import './services/cad.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 const page = path.join(home, 'dist', 'index.html')
