@@ -354,9 +354,17 @@ test('idle Claude sessions past the cap close, least recently used first', async
 // A stand-in for the Codex App Server: answers the JSON-RPC handshake, then
 // runs one turn that calls a Vector tool and finishes with the tool's output.
 function fakeCodex(options: { rejectTools?: boolean } = {}) {
-  const log = { thread: undefined as any, responses: [] as any[] }
+  const log = {
+    thread: undefined as any,
+    responses: [] as any[],
+    started: 0,
+    threads: 0,
+    inputs: [] as string[],
+  }
+  let total = 0
   codexProcess.path = async () => 'codex'
   codexProcess.stream = async function* (_exe, _args, _cwd, signal, init) {
+    log.started++
     const queue: any[] = []
     let wake: (() => void) | undefined
     const push = (data: any) => {
@@ -374,6 +382,17 @@ function fakeCodex(options: { rejectTools?: boolean } = {}) {
         push({ method: 'item/agentMessage/delta', params: { threadId: 'th', delta: 'Done' } })
         const text = 'Done: ' + msg.result.contentItems[0].text
         push({ method: 'item/completed', params: { threadId: 'th', item: { type: 'agentMessage', text } } })
+        // Usage is cumulative for the thread: 100 input (60 cached) per turn.
+        total++
+        push({
+          method: 'thread/tokenUsage/updated',
+          params: {
+            threadId: 'th',
+            tokenUsage: {
+              total: { inputTokens: 100 * total, cachedInputTokens: 60 * total, outputTokens: 10 * total },
+            },
+          },
+        })
         push({ method: 'turn/completed', params: { threadId: 'th', turn: { status: 'completed' } } })
         return
       }
@@ -416,7 +435,9 @@ function fakeCodex(options: { rejectTools?: boolean } = {}) {
         'turn/start': {},
       }
       if (msg.id === undefined) return
+      if (msg.method === 'turn/start') log.inputs.push(msg.params.input[0].text)
       if (msg.method === 'thread/start') {
+        log.threads++
         log.thread = msg.params
         if (options.rejectTools) return push({ id: msg.id, error: { message: 'unknown field dynamicTools' } })
       }
@@ -467,6 +488,43 @@ test('Codex calls Vector tools natively inside one App Server turn', async (t) =
   )
   assert.equal(log.responses[0].result.success, true)
   assert.equal(turns.length, 2)
+})
+
+test('a Codex thread lives across messages and receives only the new one', async (t) => {
+  const real = { ...codexProcess }
+  t.after(() => {
+    Object.assign(codexProcess, real)
+    closeClaudeSessions()
+  })
+  const log = fakeCodex()
+  const usage: any[] = []
+  const codexRequest = (over: Partial<AgentRequest>) =>
+    request({
+      model: { id: 'codex', provider: 'codex', label: 'Codex', model: '', tools: true, vision: true },
+      onUsage: (u) => usage.push(u),
+      context: 'Shared memory: a',
+      ...over,
+    })
+  assert.equal(await codexAgent(codexRequest({})), 'Done: ')
+  assert.equal(await codexAgent(codexRequest({ resume: true, followUp: 'next' })), 'Done: ')
+  assert.equal(log.started, 1)
+  assert.equal(log.threads, 1)
+  assert.deepEqual(log.inputs, ['full history', 'next'])
+  assert.match(log.thread.baseInstructions, /^system\nShared memory: a$/)
+  // Each turn reports its own share of the thread's cumulative usage.
+  assert.deepEqual(usage, [
+    { inputTokens: 100, outputTokens: 10, cacheReadTokens: 60 },
+    { inputTokens: 100, outputTokens: 10, cacheReadTokens: 60 },
+  ])
+  await codexAgent(codexRequest({ resume: true, followUp: 'memo', context: 'Shared memory: b' }))
+  assert.match(
+    log.inputs.at(-1)!,
+    /^Vector settings changed\. These replace the earlier ones:\nShared memory: b\n\nmemo$/,
+  )
+  // Without resume the engine saw other changes: a fresh thread.
+  await codexAgent(codexRequest({}))
+  assert.equal(log.started, 2)
+  assert.equal(log.threads, 2)
 })
 
 test('a Codex version without dynamic tools reports NativeUnsupported', async (t) => {
