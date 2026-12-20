@@ -43,5 +43,6 @@ NSIS installer, `Vector-Setup-<version>.exe`.
   `CSC_KEY_PASSWORD` secrets.
 - **Auto-update.** electron-builder writes the metadata for `electron-updater`;
   wiring it to GitHub releases is a small follow-up.
-- The installer is about 250 to 300 MB, mostly Electron and the Claude Code
-  CLI binary.
+- The installer is about 400 MB (the first CI build of 0.1.0 was 410 MB),
+  mostly Electron and the Claude Code CLI binary. Making the Claude CLI a
+  download too would roughly halve it.
