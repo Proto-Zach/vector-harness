@@ -4,6 +4,8 @@
 
 import type { Json, PanelKind } from './contract.js'
 import { builtins } from './builtins.js'
+import { printer } from './printer/index.js'
+import { slicer } from './slicer/index.js'
 import { cadPanel } from './cad/index.js'
 import { pcbPanel } from './pcb/index.js'
 import { latexPanel } from './latex/index.js'
@@ -11,6 +13,8 @@ import { latexPanel } from './latex/index.js'
 const kinds: PanelKind<any>[] = [
   ...builtins,
   // Tool panels go here, e.g. cad, pcb, slicer.
+  printer,
+  slicer,
   cadPanel,
   pcbPanel,
   latexPanel,

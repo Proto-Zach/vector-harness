@@ -25,6 +25,8 @@ import './services/cad.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
 import { setLatexDataDir } from './services/latex.js'
+import './services/printer.js'
+import './services/slicer.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 // The window loads the app from vector://app/ instead of file://. A real
