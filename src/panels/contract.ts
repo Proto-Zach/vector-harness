@@ -86,7 +86,9 @@ export type PanelHost = {
   // Opens another panel, returning its id. A singleton is focused instead.
   open: (kind: string, state?: Json) => string
   // Handles agent commands while the panel is mounted. Return a short text
-  // result (what the agent reads) or a value that JSON.stringify can encode.
+  // result (what the agent reads), a value that JSON.stringify can encode, or
+  // {text, image} with a PNG/JPEG/WebP/GIF data URL under 4 MB to show a
+  // vision model what the panel shows.
   // Throw to report a failure. Returns an unsubscribe function.
   onCommand: (handler: (name: string, args: any) => Promise<unknown> | unknown) => () => void
   // True in the desktop window, false in the paired web client.
