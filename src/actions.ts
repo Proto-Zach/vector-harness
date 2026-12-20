@@ -6,7 +6,21 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 const str = z.string().max(2000)
 export const specs = {
   list: { folder: str.optional() },
-  read: { file: str },
+  read: {
+    file: str,
+    offset: z.number().int().min(1).optional(),
+    limit: z.number().int().min(1).max(5000).optional(),
+  },
+  search: { pattern: z.string().min(1).max(500), folder: str.optional() },
+  edit: {
+    file: str,
+    old: z
+      .string()
+      .min(1)
+      .max(256 * 1024),
+    new: z.string().max(256 * 1024),
+    all: z.boolean().optional(),
+  },
   write: { file: str, text: z.string().max(1024 * 1024) },
   memory: { note: z.string().trim().min(1).max(4000) },
   command: { host: str.optional(), cmd: z.string().trim().min(1).max(8000) },
@@ -48,9 +62,12 @@ export type Action = keyof typeof specs
 // these with each tool's schema, so the system prompt no longer has to.
 export const descriptions: Record<Action, string> = {
   list: 'List files and folders in the project. folder is a relative path; omit it or use "." for the project root.',
-  read: 'Read a UTF-8 text file in the project, by relative path with forward slashes. Read a file before replacing it.',
+  read: 'Read a UTF-8 text file in the project, by relative path with forward slashes. Long files come back in pages: offset is the first line (from 1) and limit the number of lines. Read a file before editing it.',
+  search:
+    'Search project text files for a regular expression (JavaScript syntax). Returns path:line: text for each match, up to 100. folder limits the search to a relative folder. Use it to find code instead of reading whole files.',
+  edit: 'Change part of a project text file: replace the exact text old with new. old must match the file exactly once, including whitespace and indentation; add surrounding lines to make it unique, or set all to true to replace every match. Read the file first; the edit fails if it changed since that read. Prefer edit to write for existing files.',
   write:
-    'Replace or create a project text file. text is the full new UTF-8 content. Read an existing file first; the write fails if it changed since that read.',
+    'Create a project text file, or replace one entirely. text is the full new UTF-8 content. Read an existing file first; the write fails if it changed since that read. For changes to an existing file use edit instead.',
   memory:
     'Add a short note to the shared project memory that every thread sees. The user approves each note.',
   command:
@@ -72,8 +89,10 @@ export const descriptions: Record<Action, string> = {
 // The same tools for the JSON loop, as compact signatures in the prompt.
 export const signatures: Record<Action, string> = {
   list: '{folder?:relative path}',
-  read: '{file}',
-  write: '{file,text:full UTF-8 replacement, read first if existing}',
+  read: '{file,offset?:first line from 1,limit?:line count}',
+  search: '{pattern:JavaScript regex,folder?:relative path}',
+  edit: '{file,old:exact text matching once,new:replacement,all?:true to replace every match; read first}',
+  write: '{file,text:full UTF-8 content, for new files or full rewrites; read first if existing}',
   command: '{cmd,host?:exact enabled SSH alias, omit for local Windows PowerShell}',
   browse: '{action:open|snapshot|click|fill,value:URL or control number or "number text"}',
   memory: '{note}',
@@ -95,7 +114,7 @@ export function offered(o: {
   worker?: boolean
   panels?: boolean
 }): Action[] {
-  const names: Action[] = ['list', 'read', 'write', 'memory', 'command', 'browse']
+  const names: Action[] = ['list', 'read', 'search', 'edit', 'write', 'memory', 'command', 'browse']
   // Panels live in the desktop window, so they are offered only while it is open.
   if (o.panels) names.push('panel')
   if (o.desktop) names.push('desktop')
@@ -105,7 +124,8 @@ export function offered(o: {
 }
 // The short label shown for a tool call: the file or folder it touches.
 export function subject(name: Action, args: Record<string, unknown>) {
-  if (name === 'read' || name === 'write') return String(args.file)
+  if (name === 'read' || name === 'write' || name === 'edit') return String(args.file)
+  if (name === 'search') return String(args.pattern) + (args.folder ? ' in ' + args.folder : '')
   if (name === 'list') return String(args.folder || '.')
   if (name === 'panel') return [args.action, args.kind || args.panel, args.name].filter(Boolean).join(' ')
   return ''
@@ -134,7 +154,9 @@ export function parseAction(s: string) {
 // A private in-memory MCP connection per run. The renderer and the network
 // never receive a listening socket or a way to impersonate a running thread.
 const textOf = (o: string | { text: string; image?: string }) =>
-  typeof o === 'string' ? o : o.text + (o.image ? '\n[An image was returned; this model loop cannot show it.]' : '')
+  typeof o === 'string'
+    ? o
+    : o.text + (o.image ? '\n[An image was returned; this model loop cannot show it.]' : '')
 export async function connectTools(execute: (name: Action, args: any) => Promise<string | { text: string }>) {
   const server = new McpServer({ name: 'vector-tools', version: '1.0.0' })
   const client = new Client({ name: 'vector', version: '1.0.0' })

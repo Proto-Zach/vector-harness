@@ -7,7 +7,13 @@ export type SubscriptionUsage = Partial<
     {
       windows?: UsageWindow[]
       checkedAt?: number
-      models: { label: string; inputTokens: number; outputTokens: number }[]
+      models: {
+        label: string
+        inputTokens: number
+        outputTokens: number
+        cacheReadTokens?: number
+        cacheWriteTokens?: number
+      }[]
       startedAt?: number
     }
   >

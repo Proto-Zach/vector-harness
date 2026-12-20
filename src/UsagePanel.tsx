@@ -73,15 +73,19 @@ export function Usage({ provider }: { provider: Provider }) {
                 <th scope="col">Input</th>
                 <th scope="col">Output</th>
                 <th scope="col">Total</th>
+                <th scope="col" title="Share of input read from the provider's prompt cache">
+                  From cache
+                </th>
               </tr>
             </thead>
             <tbody>
-              {models.map(({ label, inputTokens, outputTokens }, index) => (
+              {models.map(({ label, inputTokens, outputTokens, cacheReadTokens = 0 }, index) => (
                 <tr key={label + index}>
                   <th scope="row">{label}</th>
                   <td>{number.format(inputTokens)}</td>
                   <td>{number.format(outputTokens)}</td>
                   <td>{number.format(inputTokens + outputTokens)}</td>
+                  <td>{inputTokens ? Math.round((100 * cacheReadTokens) / inputTokens) + '%' : '–'}</td>
                 </tr>
               ))}
             </tbody>
@@ -101,9 +105,7 @@ export function UsageSummary() {
     .flatMap((provider) => (v.usage?.[provider]?.windows ?? []).map((w) => ({ ...w, provider })))
     .filter(
       (w) =>
-        Number.isFinite(w.usedPercent) &&
-        w.usedPercent >= 0 &&
-        (!hasDate(w.resetsAt) || w.resetsAt > now),
+        Number.isFinite(w.usedPercent) && w.usedPercent >= 0 && (!hasDate(w.resetsAt) || w.resetsAt > now),
     )
     .sort((a, b) => b.usedPercent - a.usedPercent)[0]
   const detail =

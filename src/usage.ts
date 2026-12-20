@@ -1,7 +1,16 @@
 // Keep the UI boundary small. Account snapshots can contain profile metadata,
 // payment options, and session history that have no place in the usage meter.
 export type UsageWindow = { label: string; usedPercent: number; resetsAt?: number }
-export type UsageReport = { windows?: UsageWindow[]; inputTokens?: number; outputTokens?: number }
+// inputTokens counts every input token once. cacheReadTokens and
+// cacheWriteTokens are the parts of it read from and written to the provider's
+// prompt cache, so the meter can show whether caching works.
+export type UsageReport = {
+  windows?: UsageWindow[]
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+}
 export type ProviderUsage = Partial<Record<'codex' | 'claude', UsageWindow[]>>
 
 function object(value: unknown): Record<string, unknown> {
@@ -75,10 +84,14 @@ export function responseTokens(provider: 'claude' | 'codex', data: unknown): Usa
   // Codex's inputTokens already includes cache reads. Claude reports each
   // of these counts separately, including cache creation at every TTL.
   if (count(input)) {
-    const cached = provider === 'claude' ? (info.cache_read_input_tokens ?? 0) : 0
+    const cached = provider === 'claude' ? (info.cache_read_input_tokens ?? 0) : (info.cachedInputTokens ?? 0)
     const created = provider === 'claude' ? (info.cache_creation_input_tokens ?? 0) : 0
-    if (count(cached) && count(created) && count(input + cached + created))
-      report.inputTokens = input + cached + created
+    const total = provider === 'claude' ? input + Number(cached) + Number(created) : input
+    if (count(cached) && count(created) && count(total) && cached + created <= total) {
+      report.inputTokens = total
+      if (cached) report.cacheReadTokens = cached
+      if (created) report.cacheWriteTokens = created
+    }
   }
   if (count(output)) report.outputTokens = output
   if (report.inputTokens !== undefined || report.outputTokens !== undefined) return report

@@ -66,7 +66,7 @@ test('token counts include each cache component once and exclude billing fields'
       cache_creation: { ephemeral_5m_input_tokens: 30 },
       total_cost_usd: 0.5,
     }),
-    { inputTokens: 60, outputTokens: 40 },
+    { inputTokens: 60, outputTokens: 40, cacheReadTokens: 20, cacheWriteTokens: 30 },
   )
   assert.deepEqual(
     responseTokens('codex', {
@@ -76,6 +76,6 @@ test('token counts include each cache component once and exclude billing fields'
       outputTokens: 40,
       reasoningOutputTokens: 19,
     }),
-    { inputTokens: 60, outputTokens: 40 },
+    { inputTokens: 60, outputTokens: 40, cacheReadTokens: 20 },
   )
 })

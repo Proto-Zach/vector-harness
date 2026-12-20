@@ -24,9 +24,11 @@ test('delegate and desktop are offered only when they apply', () => {
   assert.deepEqual(offered({ delegate: false, desktop: false }).sort(), [
     'browse',
     'command',
+    'edit',
     'list',
     'memory',
     'read',
+    'search',
     'write',
   ])
   const all = offered({ delegate: true, desktop: true, worker: true, panels: true })

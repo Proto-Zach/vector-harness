@@ -81,8 +81,8 @@ export class Progress {
       )
   }
   observe(name: Action, path: string, output: string) {
-    if (name === 'write' || name === 'command' || name === 'delegate') this.reads.clear()
-    if (name !== 'read' && name !== 'list') return
+    if (name === 'write' || name === 'edit' || name === 'command' || name === 'delegate') this.reads.clear()
+    if (name !== 'read' && name !== 'list' && name !== 'search') return
     const key = name + ':' + path
     const digest = hash(output)
     const old = this.reads.get(key)
