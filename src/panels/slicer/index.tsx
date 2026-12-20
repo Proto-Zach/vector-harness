@@ -3,7 +3,7 @@
 // (src/services/slicer.ts), which drives OrcaSlicer's command line.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Layers3, Download, FolderOpen, RefreshCw, Square, Play } from 'lucide-react'
+import { Layers3, Download, FolderOpen, RefreshCw, Square, Play, Printer } from 'lucide-react'
 import { z } from 'zod'
 import type { PanelKind, PanelProps } from '../contract.js'
 import { decodeToolpath, floats, type WireMesh, type WireToolpath } from '../../slicer/wire.js'
@@ -62,7 +62,7 @@ function errorText(e: unknown) {
     : String(e)
 }
 
-function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState>) {
+function SlicerPanel({ project, state, setState, setTitle, host }: PanelProps<SlicerState>) {
   const capture = useRef<() => string>(undefined)
   const s = { ...blank, ...state }
   const latest = useRef(s)
@@ -81,6 +81,29 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [models, setModels] = useState<string[]>([])
+  // Printers set up in the Printer panel (if that panel exists in this build).
+  const [printerCount, setPrinterCount] = useState(0)
+  const [sent, setSent] = useState('')
+  useEffect(() => {
+    void host
+      .call('service', { project: project.id, kind: 'printer', op: 'list' })
+      .then((r: { printers?: unknown[] }) => setPrinterCount(r?.printers?.length || 0))
+      .catch(() => setPrinterCount(0))
+  }, [project.id, s.gcode])
+  // The Printer panel prints Bambu Lab G-code only.
+  const canSend = printerCount > 0 && s.vendor === 'BBL' && !!s.gcode && !!toolpath
+  const send = () =>
+    run('Sending to the printer…', async () => {
+      setSent('')
+      await host.call('service', {
+        project: project.id,
+        kind: 'printer',
+        op: 'send',
+        data: { file: latest.current.gcode, start: true },
+      })
+      setSent('Printing ' + latest.current.gcode.split('/').pop())
+      host.open('printer')
+    })
 
   const run = async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(label)
@@ -572,6 +595,13 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
             )}
           </div>
         )}
+
+        {canSend && (
+          <button className="secondary" disabled={!!busy} onClick={send}>
+            <Printer size={14} /> Send to printer
+          </button>
+        )}
+        {sent && <p className="vs-busy">{sent}</p>}
 
         <footer className="vs-credit">
           Slicing engine and profiles from{' '}

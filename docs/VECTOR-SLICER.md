@@ -42,6 +42,10 @@ Agents reach the panel through the `panel` tool. Commands: `load {file}`, `print
 `set {layer_height?, infill?, walls?, supports?, brim?}`, `capture {layer?}` (a picture of the view for vision models), `slice` (writes `<model>.gcode` next to
 the model; an edit, so it follows the chat's permission mode) and `status`.
 
+## Send to printer
+
+When the Printer panel (PR 18) has a printer set up and the slice used a Bambu Lab profile, a **Send to printer** button uploads the G-code and starts the print, then opens the Printer panel. Agents cannot start prints from the slicer.
+
 ## License
 
 OrcaSlicer and its profiles are AGPL-3.0. Vector runs Orca as a separate program and does not copy
