@@ -5,11 +5,17 @@
 import type { Json, PanelKind } from './contract.js'
 import { builtins } from './builtins.js'
 import { printer } from './printer/index.js'
+import { slicer } from './slicer/index.js'
+import { cadPanel } from './cad/index.js'
+import { pcbPanel } from './pcb/index.js'
 
 const kinds: PanelKind<any>[] = [
   ...builtins,
   // Tool panels go here, e.g. cad, pcb, slicer.
   printer,
+  slicer,
+  cadPanel,
+  pcbPanel,
 ]
 
 const byKind = new Map(kinds.map((k) => [k.kind, k]))
