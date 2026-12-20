@@ -49,7 +49,7 @@ Vector pauses direct chats after 40 model rounds and delegated workers after 24.
 
 ## Vector Lab
 
-The pinned maintenance project uses [the maintenance prompt](VECTOR-LAB.md) as its project instructions. To initialize it on another installation, quit Vector, build it and run `node scripts/setup-lab.mjs` once. The setup script preserves an existing Lab and its preferences.
+The pinned maintenance project uses [the maintenance prompt](VECTOR-LAB.md) as its project instructions. To initialize it, choose Set up Vector Lab… in the Feedback form or Your reports and pick your Vector source folder, or quit Vector, build it and run `node scripts/setup-lab.mjs` once. The setup script preserves an existing Lab and its preferences.
 
 The bug inbox groups failures by operation, area and error category. It stores counts and occurrence times. The report excludes raw errors, prompts, file contents and credentials. Vector checks the inbox every 15 seconds. Automatic investigations start at most once every five minutes, one thread per new issue. An open investigation waiting for approval blocks the next one. Dismiss a resolved issue so a recurrence can open a new investigation.
 
@@ -57,7 +57,7 @@ Auto-investigation starts enabled. Change it under **Vector Lab → Bug inbox**.
 
 ## A tour of the code
 
-For a guided walk through a message's path, read [docs/HOW-VECTOR-WORKS.md](docs/HOW-VECTOR-WORKS.md).
+For a guided walk through a message's path, read [docs/HOW-VECTOR-WORKS.md](docs/HOW-VECTOR-WORKS.md). Every addition follows [docs/DESIGN-STANDARD.md](docs/DESIGN-STANDARD.md): tool-call shapes, UI pieces, error handling, and the built-in Feedback system that sends reports to Vector Lab.
 
 - **UI** — React calls a small request and event interface in shared.ts. Electron exposes it from an isolated preload. The browser client uses same-origin requests and an event stream.
 - **Engine** — engine.ts owns threads, approvals, permission modes, teams and the run lifecycle. turn-runner.ts runs one model turn: tool handlers plus the native loop (provider tool calling) and the JSON fallback loop. Tools are defined once in actions.ts, and prompt.ts builds the system prompt from them.

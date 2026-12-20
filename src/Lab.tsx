@@ -5,7 +5,7 @@ import { call, errorText, useRoom, when } from './ui-base.js'
 import './lab.css'
 
 export function Lab() {
-  const { v, p, notice } = useRoom()
+  const { v, p, notice, dialog } = useRoom()
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<string>()
   const body = useId()
@@ -38,7 +38,7 @@ export function Lab() {
       >
         <Bug size={15} />
         Bug inbox
-        <span className="lab-count">{incidents.length}</span>
+        <span className="lab-count">{incidents.length + (v.feedback?.queued ?? 0)}</span>
         <span className="lab-status" data-active={!!p.watch}>
           {p.watch ? 'Auto on' : 'Auto paused'}
         </span>
@@ -60,6 +60,22 @@ export function Lab() {
           Uses your plan to open one thread per new issue. The report shares only the error category and
           excludes private chats. Normal project approvals apply.
         </p>
+        {!!v.feedback?.open && (
+          <article>
+            <div className="lab-label">
+              <strong>Reports from you</strong>
+              <span>×{v.feedback.open.toLocaleString()}</span>
+            </div>
+            <small>
+              {v.feedback.queued
+                ? v.feedback.queued + ' waiting · reports go before captured errors'
+                : 'All picked up'}
+            </small>
+            <div className="lab-actions">
+              <button onClick={() => dialog('feedback')}>Your reports</button>
+            </div>
+          </article>
+        )}
         {!incidents.length && <div className="lab-empty">Listening for errors</div>}
         {incidents.map((incident) => (
           <article key={incident.id}>

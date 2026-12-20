@@ -8,6 +8,15 @@
   --accent: #95baff;
   --blue: #78b5fc;
   --active: #383838;
+  --surface-2: #2a2a2a;
+  --danger: #f08c8c;
+  --danger-bg: #3a2424;
+  --warn: #eeb878;
+  --warn-bg: #3a3022;
+  --ok: #7bd7b2;
+  --ok-bg: #1f3a30;
+  --radius: 12px;
+  --radius-sm: 7px;
   --bar: 44px;
   font:
     14px/1.46 'Segoe UI Variable',
@@ -1509,4 +1518,73 @@ small,
   .web .deck .workpane .head .popover {
     top: 36px;
   }
+}
+
+/* Shared UI pieces (src/ui-kit.tsx). See docs/DESIGN-STANDARD.md section 3. */
+.error-note {
+  color: var(--danger);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 16px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 13.5px;
+}
+.panel-crash {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+}
+.panel-crash > svg {
+  color: var(--warn);
+}
+.panel-crash h3 {
+  color: var(--fg);
+}
+.panel-crash p {
+  max-width: 340px;
+  font-size: 13px;
+}
+
+/* Steering a working thread (ui-chat.tsx) */
+.steer-stamp {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.steer-queue {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 12.5px;
+}
+.steer-queue span {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+.steer-queue q {
+  min-width: 0;
+  color: var(--fg);
 }

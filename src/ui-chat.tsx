@@ -17,6 +17,7 @@ import {
   Play,
   Plus,
   Square,
+  Navigation,
   Users,
   X,
 } from 'lucide-react'
@@ -30,7 +31,7 @@ import {
   type Message,
 } from './shared.js'
 import { effectiveMode, permitted, authorizedFolder } from './permissions.js'
-import { call, FileCard, IconBtn, ModelIcon, useRoom, when } from './ui-base.js'
+import { call, errorText, FileCard, IconBtn, ModelIcon, useRoom, when } from './ui-base.js'
 
 // Allow or deny a request where it was raised: on the thread card in the
 // coordinator chat and at the bottom of the waiting thread.
@@ -179,6 +180,13 @@ function Entry({ m }: { m: Message }) {
         )
       ) : m.role === 'notice' && m.text === 'Restricted path' ? (
         'Restricted path · Vector rejected the path in this earlier run. The project root (.) is now supported.'
+      ) : m.steered ? (
+        <>
+          <small className="steer-stamp">
+            <Navigation size={11} /> Sent while working
+          </small>
+          {m.text}
+        </>
       ) : (
         m.text
       )}
@@ -239,7 +247,7 @@ function ChatMode({ t }: { t: Thread }) {
   )
 }
 export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
-  const { v, p, dialog, stream } = useRoom()
+  const { v, p, dialog, stream, notice } = useRoom()
   const [draft, set] = useState(drafts.get(t.id) || { text: '', image: undefined as string | undefined })
   const [submitting, busy] = useState(false)
   const change = (delta: Partial<typeof draft>) => {
@@ -267,8 +275,24 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
       el.style.height = el.scrollHeight + 'px'
     }
   }, [draft.text])
+  // While the thread works, a message steers it instead of waiting: the agent
+  // reads it after its current step.
+  const steer = async () => {
+    if (!draft.text.trim() || submitting) return
+    busy(true)
+    try {
+      await call('steer', { project: p.id, thread: t.id, text: draft.text.trim() })
+      change({ text: '', image: undefined })
+    } catch (err) {
+      notice(errorText(err))
+    } finally {
+      busy(false)
+      input.current?.focus()
+    }
+  }
   const send = async () => {
-    if (!draft.text.trim() || active || submitting) return
+    if (active) return steer()
+    if (!draft.text.trim() || submitting) return
     const imported = !!t.imported && !t.imported.continued
     if (
       imported &&
@@ -428,6 +452,15 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
             </IconBtn>
           </div>
         )}
+        {active && !!t.steering?.length && (
+          <div className="steer-queue" role="status">
+            <Navigation size={13} />
+            <span className="grow">
+              {t.steering.length === 1 ? 'Your message is' : t.steering.length + ' messages are'} waiting for
+              the agent's next step: <q className="cut">{t.steering.at(-1)}</q>
+            </span>
+          </div>
+        )}
         <div className="inputbox">
           <IconBtn
             title={model?.vision ? 'Attach an image' : 'Select a vision model to attach an image'}
@@ -443,10 +476,26 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
             value={draft.text}
             onKeyDown={key}
             disabled={submitting}
-            placeholder={lead ? 'Ask a question or start a task…' : 'Reply in thread'}
+            placeholder={
+              active
+                ? 'Steer: tell the agent something while it works…'
+                : lead
+                  ? 'Ask a question or start a task…'
+                  : 'Reply in thread'
+            }
             onChange={(e) => change({ text: e.target.value })}
           />
-          {active ? (
+          {active && draft.text.trim() ? (
+            <button
+              title="Steer (Enter)"
+              aria-label="Steer"
+              className="ico send"
+              onClick={steer}
+              disabled={submitting || !!draft.image}
+            >
+              <Navigation size={16} />
+            </button>
+          ) : active ? (
             <button
               title="Stop"
               aria-label="Stop"

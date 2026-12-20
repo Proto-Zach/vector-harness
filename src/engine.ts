@@ -3,6 +3,7 @@ import { Store, id, msg, thread } from './store.js'
 import { needsReply, visibleProject } from './conversation.js'
 import { Meter } from './meter.js'
 import { Incidents } from './incidents.js'
+import { Feedback } from './feedback.js'
 import {
   defaults,
   isMode,
@@ -41,6 +42,8 @@ type Run = {
   project: string
   parent?: string
   operation?: string
+  // Messages the person sent while this run was working (steer).
+  steer?: string[]
   // True when nothing was added to the thread since the last answer, so a
   // live provider session can continue with only the new message.
   resume?: boolean
@@ -51,6 +54,7 @@ const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[trunca
 export { canRemember }
 export class Engine {
   incidents: Incidents
+  feedback: Feedback
   meter: Meter
   desktop = new Desktop()
   models: Model[] = defaults
@@ -77,6 +81,7 @@ export class Engine {
   ) {
     this.meter = new Meter(store.db)
     this.incidents = new Incidents(store.db)
+    this.feedback = new Feedback(store.db)
     this.chosen = this.all()[0]?.id || ''
   }
   all() {
@@ -120,6 +125,11 @@ export class Engine {
     return {
       defaultMode: this.store.defaultMode,
       incidents: selected?.lab ? this.incidents.list() : undefined,
+      feedback: {
+        ...this.feedback.summary(),
+        lab: this.all().some((p) => p.lab),
+        queued: this.feedback.queue().length,
+      },
       usage: this.meter.usage,
       projects: this.all().map(({ id, name, pinned, root, updated, threads }) => ({
         id,
@@ -317,7 +327,8 @@ export class Engine {
   // Returns when a worker asks a question or every worker has finished.
   async teamWait(p: Project, t: Thread, signal: AbortSignal) {
     const c = this.crew(t.id)
-    while (!c.questions.size && c.running.size) {
+    // Steering from the person also ends the wait, so the coordinator can act on it.
+    while (!c.questions.size && c.running.size && !this.active.get(t.id)?.steer?.length) {
       await new Promise<void>((resolve, reject) => {
         const abort = () => reject(signal.reason)
         c.wake = () => {
@@ -513,9 +524,48 @@ export class Engine {
       return 'Interrupted: ' + error
     } finally {
       await this.settleCrew(p, t)
+      // Steering that arrived after the agent's last step starts the next turn,
+      // unless the person stopped the run.
+      const left = this.active.get(t.id)?.steer?.splice(0) ?? []
+      delete t.steering
       this.active.delete(t.id)
       this.notify({ thread: t.id, text: '', replace: true })
       this.changed(p)
+      if (left.length && !controller.signal.aborted)
+        setTimeout(() => void this.run(p, t, left.join('\n\n')).catch(() => {}), 0)
+      else if (left.length) {
+        for (const text of left) t.messages.push(msg('user', text, { steered: true }))
+        this.changed(p)
+      }
     }
+  }
+  // A message for a thread that is working. The agent reads it after its
+  // current step (a tool call finishing, or a team wait), without restarting.
+  steer(p: Project, t: Thread, text: string) {
+    const run = this.active.get(t.id)
+    if (!run) throw Error('This thread is not working any more. Send your message normally.')
+    const clean = text.trim()
+    if (!clean) throw Error('Enter a message.')
+    if (clean.length > 8000) throw Error('Keep steering messages under 8,000 characters.')
+    const queue = (run.steer ??= [])
+    if (queue.length >= 5) throw Error('Five messages are already waiting. Wait for the agent to read them.')
+    queue.push(clean)
+    t.steering = [...queue]
+    // A coordinator waiting on its team hears it now.
+    this.crews.get(t.id)?.wake?.()
+    this.changed(p)
+  }
+  // Hands waiting steering to the agent: shows it in the thread and returns
+  // the note to append to the tool result the agent reads next.
+  takeSteer(p: Project, t: Thread): string | undefined {
+    const items = this.active.get(t.id)?.steer?.splice(0)
+    if (!items?.length) return
+    delete t.steering
+    for (const text of items) t.messages.push(msg('user', text, { steered: true }))
+    this.changed(p)
+    return (
+      'The user sent a message while you were working. Read it and adjust before your next step:\n' +
+      items.map((text) => '"""\n' + text + '\n"""').join('\n')
+    )
   }
 }

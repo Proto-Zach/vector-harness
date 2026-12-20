@@ -18,6 +18,7 @@ import { AppWindow, PanelTopClose } from 'lucide-react'
 import { z } from 'zod'
 import type { Project, View } from '../shared.js'
 import { call } from '../ui-base.js'
+import { PanelBoundary } from '../ui-kit.js'
 import type { Json, PanelHost, PanelReply, PanelRequest } from './contract.js'
 import { kindEnabled, panelKind, panelKinds } from './registry.js'
 import { moduleForPanel } from '../modules/catalog.js'
@@ -147,25 +148,27 @@ function Frame(props: IDockviewPanelProps<Params>) {
     return <div className="panel-note">{k.title} panels open in the Vector desktop window.</div>
   const Component = k.component
   return (
-    <div className="panel-frame">
-      <Suspense fallback={<div className="panel-note">Loading…</div>}>
-        <Component
-          id={props.api.id}
-          project={project.p}
-          view={project.v}
-          state={state}
-          visible={visible}
-          setState={(next) => {
-            props.api.updateParameters({ kind, state: next })
-            save()
-          }}
-          setTitle={(title) => {
-            props.api.setTitle(title || k.title)
-            save()
-          }}
-          host={host}
-        />
-      </Suspense>
+    <div className="panel-frame" data-panel-kind={kind}>
+      <PanelBoundary kind={kind} title={k.title}>
+        <Suspense fallback={<div className="panel-note">Loading…</div>}>
+          <Component
+            id={props.api.id}
+            project={project.p}
+            view={project.v}
+            state={state}
+            visible={visible}
+            setState={(next) => {
+              props.api.updateParameters({ kind, state: next })
+              save()
+            }}
+            setTitle={(title) => {
+              props.api.setTitle(title || k.title)
+              save()
+            }}
+            host={host}
+          />
+        </Suspense>
+      </PanelBoundary>
     </div>
   )
 }

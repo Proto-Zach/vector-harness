@@ -34,6 +34,8 @@ import { Dialogs, browser, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
 import './style.css'
 import { UsageSummary } from './UsagePanel.js'
+import { FeedbackLauncher } from './FeedbackUI.js'
+import { recordView } from './feedback/capture.js'
 
 // The workspace panel each old tab name opens.
 const tabKinds: Record<Tab, string> = {
@@ -62,7 +64,8 @@ function App() {
     [expanded, expand] = useState(false)
   const [compact, setCompact] = useState(compactLayout.matches),
     [drawer, setDrawer] = useState(drawerLayout.matches),
-    [workspace, showWorkspace] = useState(false)
+    [workspace, showWorkspace] = useState(false),
+    [feedback, showFeedback] = useState(false)
   const [sw, sideWidth] = useState<number>(
     () => Number(localStorage.getItem('sidebar')) || Math.min(292, Math.max(222, window.innerWidth * 0.164)),
   )
@@ -210,8 +213,11 @@ function App() {
   // Browser panels are native views drawn above the page; hide them while a
   // dialog or menu would sit underneath.
   useEffect(() => {
-    suspendViews('dialog', !!mod.name)
-  }, [mod.name])
+    suspendViews('dialog', !!mod.name || feedback)
+  }, [mod.name, feedback])
+  useEffect(() => {
+    recordView({ tab, dialog: mod.name || undefined })
+  }, [tab, mod.name])
   useEffect(() => {
     suspendViews('menu', menu)
   }, [menu])
@@ -286,7 +292,7 @@ function App() {
     <Ctx.Provider value={{ v, p: p!, dialog, go, select, notice, stream }}>
       <div
         className={'board' + (browser ? ' web' : '') + (workspace ? ' workspace-active' : '')}
-        inert={!!mod.name}
+        inert={!!mod.name || feedback}
       >
         {drawer && side && (
           <button className="drawer-shade" aria-label="Close navigation" onClick={() => sidebar(false)} />
@@ -564,6 +570,7 @@ function App() {
         </main>
       </div>
       <Dialogs key={mod.name + mod.id} modal={mod.name} id={mod.id} />
+      {p && !mod.name && <FeedbackLauncher onModal={showFeedback} />}
       {toast && (
         <div className="toast flex" role="alert">
           <span>{toast}</span>
