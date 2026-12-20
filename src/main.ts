@@ -21,6 +21,7 @@ import { Web, endpoint } from './web.js'
 import { execFile } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
 import { resumePoint, type Project } from './shared.js'
+import './services/cad.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
 
