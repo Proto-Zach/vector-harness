@@ -19,6 +19,14 @@ export const specs = {
   },
   ask_lead: { question: z.string().trim().min(1).max(4000) },
   progress: { note: z.string().trim().min(1).max(500) },
+  panel: {
+    action: z.enum(['list', 'open', 'command']),
+    kind: str.optional(),
+    state: z.record(z.string(), z.unknown()).optional(),
+    panel: str.optional(),
+    name: str.optional(),
+    args: z.record(z.string(), z.unknown()).optional(),
+  },
   delegate: {
     jobs: z
       .array(
@@ -56,6 +64,8 @@ export const descriptions: Record<Action, string> = {
     'Ask the coordinator a question and wait for the answer. Use it when the assignment is ambiguous or you need a decision; prefer it over guessing.',
   progress:
     'Post a short status note to the task board, such as what you are doing or have found. Does not wait.',
+  panel:
+    "Use the user's workspace panels (plots, chats, browsers, CAD, PCB, slicer and other tools). list shows the open panels, the kinds you can open and each kind's commands with their arguments. open takes kind and optional state, for example a plot with state {spec: a Vega-Lite spec with inline data values} or {file: relative path}. command takes panel (an id from list), name and args.",
   delegate:
     "Hand independent work to teammates. jobs holds 1 to 3 standalone assignments that run in parallel, each with a short title and an exact teammate model ID. Set review to true for a read-only review of another worker's changes.",
 }
@@ -71,6 +81,7 @@ export const signatures: Record<Action, string> = {
   team: '{action:"wait"|"reply"|"status",worker?:worker id,text?:answer}',
   ask_lead: '{question}',
   progress: '{note}',
+  panel: '{action:"list"|"open"|"command",kind?,state?:object,panel?:panel id,name?:command,args?:object}',
   delegate:
     '{"jobs":[{"title":"short title","task":"standalone assignment","model":"exact ID","review?":true for read-only review}]}',
 }
@@ -78,8 +89,15 @@ export const signatures: Record<Action, string> = {
 // desktop only while a window is shared with this project.
 // Workers (threads started by the coordinator) can report progress and ask
 // the coordinator questions.
-export function offered(o: { delegate: boolean; desktop: boolean; worker?: boolean }): Action[] {
+export function offered(o: {
+  delegate: boolean
+  desktop: boolean
+  worker?: boolean
+  panels?: boolean
+}): Action[] {
   const names: Action[] = ['list', 'read', 'write', 'memory', 'command', 'browse']
+  // Panels live in the desktop window, so they are offered only while it is open.
+  if (o.panels) names.push('panel')
   if (o.desktop) names.push('desktop')
   if (o.delegate) names.push('delegate', 'team')
   if (o.worker) names.push('progress', 'ask_lead')
@@ -89,6 +107,7 @@ export function offered(o: { delegate: boolean; desktop: boolean; worker?: boole
 export function subject(name: Action, args: Record<string, unknown>) {
   if (name === 'read' || name === 'write') return String(args.file)
   if (name === 'list') return String(args.folder || '.')
+  if (name === 'panel') return [args.action, args.kind || args.panel, args.name].filter(Boolean).join(' ')
   return ''
 }
 export function parseAction(s: string) {
@@ -114,12 +133,15 @@ export function parseAction(s: string) {
 }
 // A private in-memory MCP connection per run. The renderer and the network
 // never receive a listening socket or a way to impersonate a running thread.
-export async function connectTools(execute: (name: Action, args: any) => Promise<string>) {
+const textOf = (o: string | { text: string; image?: string }) =>
+  typeof o === 'string' ? o : o.text + (o.image ? '\n[An image was returned; this model loop cannot show it.]' : '')
+export async function connectTools(execute: (name: Action, args: any) => Promise<string | { text: string }>) {
   const server = new McpServer({ name: 'vector-tools', version: '1.0.0' })
   const client = new Client({ name: 'vector', version: '1.0.0' })
   for (const name of Object.keys(specs) as Action[]) {
     server.registerTool(name, { inputSchema: z.object(specs[name]).strict() }, async (args) => ({
-      content: [{ type: 'text' as const, text: await execute(name, args) }],
+      // The JSON loop sends text only; an image result keeps its description.
+      content: [{ type: 'text' as const, text: textOf(await execute(name, args)) }],
     }))
   }
   const [a, b] = InMemoryTransport.createLinkedPair()

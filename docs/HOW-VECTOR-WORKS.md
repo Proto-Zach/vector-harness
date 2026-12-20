@@ -69,7 +69,18 @@ The code for all of this is in `Engine.delegate`, `teamWait`, `askLead` and `set
 
 File writes check the content hash from the last read, so Vector never overwrites a file that changed underneath it.
 
-## 8. Where to start reading
+## 8. The workspace and panels
+
+The right side of the window is a dockable workspace (`panels/workspace.tsx`, built on dockview). Every tab in it is a panel: threads, a single chat, context, a plot, a live browser, the tool tabs, and tools added later such as CAD, PCB and the slicer. Drag a tab to split the area or to group tabs; the layout is saved per project in the window's local storage.
+
+- `panels/contract.ts` is the contract every panel follows. A `PanelKind` names the panel, its React component, its starting state and the **commands** agents may run on it. Each command declares its effect: `view` (screen only, always allowed), `edit` (follows the write rules) or `share` (sends what the panel shows to the model, asks below Full Access).
+- `panels/registry.ts` lists the kinds. Adding a tool is one import and one entry.
+- `services.ts` is the main-process half. A panel that needs Node or a native program registers a service and calls it with `host.service`. Paths go through `ctx.resolve`, which refuses anything outside the project.
+- `panel-host.ts` owns the live browser panels (Electron views placed over the panel) and the bridge agents use.
+- **Windows.** Drag a tab outside Vector, or press the window button on a group, and the panel opens in its own window; close that window to bring it back. The desktop app loads from `vector://app/` rather than `file://` so these windows are same-origin with the app (dockview requires it). A window runs no code of its own: the panel's DOM moves into it and keeps running in the main renderer, and a browser panel's native view moves with it.
+- Agents get one tool, `panel`: `list` (open panels, kinds and their commands), `open` and `command`. The engine asks the window, the window answers through `panelReply`. The tool is offered only while the desktop window is open, and only for the project shown in it. A command may answer `{text, image}` with an image data URL; vision models receive the picture (Claude as an MCP image block, Codex as an input image), other models get the text.
+
+## 9. Where to start reading
 
 1. `engine.ts`, the `run` method.
 2. `turn-runner.ts`: `perform`, then `nativeTurn`.

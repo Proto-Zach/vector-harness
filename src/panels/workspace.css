@@ -1,0 +1,158 @@
+/* The dockable workspace, themed to match Vector. */
+.vector-dock {
+  flex: 1;
+  min-height: 0;
+}
+.vector-dock.dockview-theme-dark {
+  --dv-group-view-background-color: var(--bg);
+  --dv-tabs-and-actions-container-background-color: var(--panel);
+  --dv-tabs-and-actions-container-height: 36px;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--panel);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--panel);
+  --dv-tab-divider-color: var(--line);
+  --dv-activegroup-visiblepanel-tab-color: var(--fg);
+  --dv-activegroup-hiddenpanel-tab-color: var(--muted);
+  --dv-inactivegroup-visiblepanel-tab-color: #c8c7c5;
+  --dv-inactivegroup-hiddenpanel-tab-color: #7d7c7a;
+  --dv-separator-border: var(--line);
+  --dv-drag-over-background-color: rgba(149, 186, 255, 0.16);
+  --dv-edge-dock-indicator-color: var(--accent);
+  --dv-active-sash-color: var(--accent);
+  --dv-icon-hover-background-color: var(--active);
+}
+.vector-dock .dv-tab {
+  font-size: 13px;
+}
+.panel-frame {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.panel-frame > .y-scroll,
+.panel-frame > section {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.panel-note {
+  color: var(--muted);
+  font-size: 13.5px;
+  padding: 24px;
+  text-align: center;
+}
+.panel-error {
+  color: #f08c8c;
+  font-size: 13px;
+  margin: 8px 12px;
+  white-space: pre-wrap;
+}
+.panel-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px;
+  overflow-y: auto;
+}
+.panel-pick p {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin: 0 0 8px;
+}
+.panel-pick button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 7px;
+}
+.panel-pick button:hover {
+  background: var(--active);
+}
+.plot-panel,
+.browser-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.plot-canvas {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+}
+.plot-canvas > .vega-embed {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding-right: 30px;
+}
+.browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.browser-bar form {
+  flex: 1;
+  display: flex;
+}
+.browser-bar input {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 10px;
+  color: var(--fg);
+  font-size: 13px;
+}
+.browser-slot {
+  flex: 1;
+  min-height: 0;
+  background: #fff1;
+}
+.workpane .panel-menu {
+  left: 0;
+  right: auto;
+  z-index: 1000;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+}
+.workpane .identity-sub {
+  font-size: 13px;
+  color: var(--muted);
+  margin-left: 2px;
+}
+.workpane .panel-menu hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+}
+.plot-canvas .vega-fullscreen-close {
+  display: none;
+}
+.vector-dock .dock-actions {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 6px;
+}
+.vector-dock .dock-actions button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.vector-dock .dock-actions button:hover {
+  background: var(--active);
+  color: var(--fg);
+}

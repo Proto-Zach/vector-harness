@@ -120,6 +120,8 @@ export type Live = { thread: string; text: string; replace?: boolean }
 export type Bridge = {
   call: (op: string, data?: Record<string, unknown>) => Promise<any>
   subscribe: (callback: (event: Live | null) => void) => () => void
+  // Desktop window only: agent requests for workspace panels.
+  onPanel?: (callback: (request: import('./panels/contract.js').PanelRequest) => void) => () => void
 }
 declare global {
   interface Window {

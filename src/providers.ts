@@ -234,7 +234,17 @@ async function codex(
       if (++calls > (req.maxTurns ?? 16)) throw new StepLimit(req.maxTurns ?? 16)
       const output = await found.run(params.arguments ?? {})
       signal.throwIfAborted()
-      send({ id, result: { success: true, contentItems: [{ type: 'inputText', text: output }] } })
+      const picture = typeof output === 'string' ? undefined : imageParts(output.image) && output.image
+      send({
+        id,
+        result: {
+          success: true,
+          contentItems: [
+            { type: 'inputText', text: outputText(output) },
+            ...(picture ? [{ type: 'inputImage', imageUrl: picture }] : []),
+          ],
+        },
+      })
       continue
     }
     if (method && id !== undefined) {
@@ -621,7 +631,15 @@ export async function complete(
 // conversation, and the provider's prompt cache stays warm.
 // ---------------------------------------------------------------------------
 
-export type AgentTool = { name: Action; run: (args: any) => Promise<string> }
+// A tool result: text, or text with one image (a data URL) for vision models,
+// such as a CAD panel's view of the model.
+export type ToolOutput = string | { text: string; image?: string }
+export const outputText = (o: ToolOutput) => (typeof o === 'string' ? o : o.text)
+export type AgentTool = { name: Action; run: (args: any) => Promise<ToolOutput> }
+function imageParts(image?: string) {
+  const m = image && /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(image)
+  return m ? { mimeType: m[1], data: m[2] } : undefined
+}
 export type AgentRequest = {
   model: Model
   system: string
@@ -653,7 +671,7 @@ export function claudeAgentOptions(
   cwd: string,
   req: Pick<AgentRequest, 'model' | 'system' | 'tools' | 'maxTurns'>,
   abortController: AbortController,
-  run: (name: Action, args: any) => Promise<string> = (name, args) =>
+  run: (name: Action, args: any) => Promise<ToolOutput> = (name, args) =>
     req.tools.find((t) => t.name === name)!.run(args),
 ): Options {
   const server = createSdkMcpServer({
@@ -661,9 +679,16 @@ export function claudeAgentOptions(
     version: '1.0.0',
     alwaysLoad: true,
     tools: req.tools.map((t) =>
-      tool(t.name, descriptions[t.name], specs[t.name], async (args) => ({
-        content: [{ type: 'text' as const, text: await run(t.name, args) }],
-      })),
+      tool(t.name, descriptions[t.name], specs[t.name], async (args) => {
+        const out = await run(t.name, args)
+        const picture = typeof out === 'string' ? undefined : imageParts(out.image)
+        return {
+          content: [
+            { type: 'text' as const, text: outputText(out) },
+            ...(picture ? [{ type: 'image' as const, ...picture }] : []),
+          ],
+        }
+      }),
     ),
   })
   const allowed = req.tools.map((t) => toolName(t.name))
