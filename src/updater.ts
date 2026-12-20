@@ -107,4 +107,3 @@ export class Updater {
     clearInterval(this.timer)
   }
 }
-
