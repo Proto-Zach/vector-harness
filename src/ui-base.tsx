@@ -73,6 +73,7 @@ export type Modal =
   | 'editor'
   | 'notes'
   | 'addFile'
+  | 'modules'
   | ''
 export const Ctx = createContext<{
   v: View
@@ -200,5 +201,14 @@ export function Group({ title, children }: { title: string; children: ReactNode 
       </button>
       {open && children}
     </>
+  )
+}
+
+export function Logo({ size = 19 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <path fill="currentColor" d="M2 8.5 30 2 18 30l-4-12L2 8.5Z" />
+      <path stroke="#202020" strokeWidth="2" d="m13 19 16-16" />
+    </svg>
   )
 }

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { defaults, type Model } from './shared.js'
 import { APP_NAME } from './brand.js'
+import { unpacked } from './app-paths.js'
 import { claudeWindows, codexWindows, responseTokens, type ProviderUsage, type UsageReport } from './usage.js'
 import {
   createSdkMcpServer,
@@ -43,8 +44,9 @@ export class StepLimit extends Error {
     super('Reached the ' + steps + '-step limit. Send another message to continue.')
   }
 }
-const claude = fileURLToPath(
-  new URL('../node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe', import.meta.url),
+// Unpacked from app.asar in the installed app (package.json build.asarUnpack).
+export const claude = unpacked(
+  fileURLToPath(new URL('../node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe', import.meta.url)),
 )
 const claudeIsolation = [
   '--restricted',

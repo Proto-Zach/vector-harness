@@ -31,6 +31,7 @@ import {
   useRoom,
 } from './ui-base.js'
 import { modeLabels, modes, type Project } from './shared.js'
+import { ModulesManager } from './ModulesUI.js'
 
 export const browser = !desktop
 export function showGuide() {
@@ -220,6 +221,12 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
   if (!modal) return null
   if (modal === 'import' && !browser) return <ImportProjects />
   if (modal === 'editor') return <Editor file={id} />
+  if (modal === 'modules')
+    return (
+      <ModalBox title="Modules" wide>
+        <ModulesManager readOnly={browser} />
+      </ModalBox>
+    )
   if (modal === 'create' && browser)
     return (
       <ModalBox title="New project">

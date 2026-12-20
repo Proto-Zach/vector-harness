@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fs from 'node:fs'
 import { Engine, canRemember } from './engine.js'
-import { closeClaudeSessions } from './providers.js'
+import { claude, closeClaudeSessions } from './providers.js'
 import { resumeText } from './turn.js'
 import { ProjectImporter } from './importer.js'
 import { claudeProjects } from './import-claude.js'
@@ -24,6 +24,8 @@ import { resumePoint, type Project } from './shared.js'
 import './services/cad.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
+import { Modules } from './modules.js'
+import { appPaths, packaged, unpacked } from './app-paths.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 // The window loads the app from vector://app/ instead of file://. A real
@@ -46,6 +48,10 @@ function serveApp() {
 app.setName(APP_NAME)
 app.setAppUserModelId('local.vector.workbench')
 const dataDir = app.getPath('userData')
+appPaths.data = dataDir
+appPaths.resources = process.resourcesPath
+appPaths.exe = process.execPath
+let modules: Modules
 const manual = new Map<string, AbortController>()
 const isolated = app.commandLine.hasSwitch('user-data-dir')
 const background = process.argv.includes('--background')
@@ -209,6 +215,28 @@ function runInvestigation(p: Project, id: number) {
   if (!model.tools) throw Error('Select a coordinator with tools to investigate issues.')
   investigate(p, item, (t, prompt) => start(p, t.id, prompt))
 }
+// Opens a console that signs the bundled Claude Code CLI in with a Claude
+// subscription. API keys in the environment are cleared so they are not used.
+async function loginClaude() {
+  const script = path.join(dataDir, 'Claude Sign In.cmd')
+  fs.writeFileSync(
+    script,
+    [
+      '@echo off',
+      'setlocal',
+      'set ANTHROPIC_API_KEY=',
+      'set ANTHROPIC_AUTH_TOKEN=',
+      'set ANTHROPIC_BASE_URL=',
+      'set CLAUDE_CODE_OAUTH_TOKEN=',
+      `"${claude}" auth login`,
+      'echo Return to Vector and click Refresh in Connections.',
+      'pause',
+      '',
+    ].join('\r\n'),
+  )
+  const err = await shell.openPath(script)
+  if (err) throw Error(err)
+}
 function rendererFault(source: string) {
   if (!closing && engine.all().some((p) => p.lab) && !engine.store.projects.get(engine.chosen)?.lab) {
     engine.incidents.record('renderer', source, '')
@@ -273,6 +301,8 @@ async function dispatch(op: string, d: any, remote = false) {
     }
     case 'view':
       return engine.view()
+    case 'modules':
+      return modules.handle(d || {}, remote)
     case 'defaultMode':
       engine.store.setDefaultMode(d.mode)
       engine.notify(null)
@@ -280,12 +310,9 @@ async function dispatch(op: string, d: any, remote = false) {
     case 'refresh':
       return engine.refresh()
     case 'guide':
-      return shell.openPath(path.join(home, 'GUIDE.html'))
-    case 'loginClaude': {
-      const err = await shell.openPath(path.join(home, 'Claude Sign In.cmd'))
-      if (err) throw Error(err)
-      return
-    }
+      return shell.openPath(unpacked(path.join(home, 'GUIDE.html')))
+    case 'loginClaude':
+      return loginClaude()
     case 'attach': {
       const file = (
         await dialog.showOpenDialog(win, {
@@ -502,6 +529,12 @@ async function open() {
   serveApp()
   session.defaultSession.setPermissionRequestHandler((_w, _p, done) => done(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
+  modules = new Modules(
+    path.join(dataDir, 'modules.json'),
+    app.getVersion(),
+    packaged,
+    fs.existsSync(path.join(dataDir, 'workspace.sqlite')),
+  )
   const db = new Store(path.join(dataDir, 'workspace.sqlite'))
   importer = new ProjectImporter(
     db,

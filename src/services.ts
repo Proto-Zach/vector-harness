@@ -17,6 +17,7 @@
 
 import path from 'node:path'
 import type { Project } from './shared.js'
+import type { EngineState } from './modules/catalog.js'
 
 export type ServiceContext = {
   project: Project
@@ -26,9 +27,29 @@ export type ServiceContext = {
 export type Service = {
   handle: (op: string, data: Record<string, unknown>, ctx: ServiceContext) => Promise<unknown> | unknown
   dispose?: () => void | Promise<void>
+  // A large download the service needs (a toolchain, a slicing engine). The
+  // module manager (src/modules.ts) installs and removes it through these
+  // hooks, from the setup wizard and Settings > Modules. See modules/catalog.ts.
+  engine?: EngineHooks
+}
+export type EngineHooks = {
+  // Cheap: called every second while the module list is open.
+  status: () => EngineState | Promise<EngineState>
+  // Downloads and installs. May take many minutes; report progress in status.
+  install: () => Promise<unknown>
+  // Deletes what install downloaded. Never touches the user's own installs.
+  remove: () => Promise<unknown>
 }
 
 const services = new Map<string, Service>()
+// Refuses services of modules the user turned off. Set by src/modules.ts.
+let gate: (kind: string) => void = () => {}
+export function setServiceGate(check: (kind: string) => void) {
+  gate = check
+}
+export function serviceFor(kind: string): Service | undefined {
+  return services.get(kind)
+}
 
 export function registerService(kind: string, service: Service) {
   if (!/^[a-z][a-z0-9-]*$/.test(kind)) throw Error('Service names are lower-case words: ' + kind)
@@ -53,6 +74,7 @@ export async function callService(
   const service = services.get(kind)
   if (!service) throw Error('No service for panel kind ' + kind)
   if (!project) throw Error('Select a project first.')
+  gate(kind)
   return service.handle(op, data, { project, remote, resolve: (rel) => inside(project.root, rel) })
 }
 

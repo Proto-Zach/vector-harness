@@ -15,6 +15,7 @@ const allowed = new Set([
   'resolveIncident',
   'rendererFault',
   'view',
+  'modules',
   'select',
   'newThread',
   'chatMode',
