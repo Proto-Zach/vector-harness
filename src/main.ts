@@ -24,6 +24,7 @@ import { resumePoint, type Project } from './shared.js'
 import './services/cad.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
+import { setLatexDataDir } from './services/latex.js'
 import './services/printer.js'
 import './services/slicer.js'
 
@@ -48,6 +49,7 @@ function serveApp() {
 app.setName(APP_NAME)
 app.setAppUserModelId('local.vector.workbench')
 const dataDir = app.getPath('userData')
+setLatexDataDir(dataDir)
 const manual = new Map<string, AbortController>()
 const isolated = app.commandLine.hasSwitch('user-data-dir')
 const background = process.argv.includes('--background')

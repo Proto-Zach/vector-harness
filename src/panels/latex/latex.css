@@ -1,0 +1,394 @@
+.latex {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 13px;
+}
+.latex button,
+.latex select,
+.latex input[type='text'],
+.latex form input {
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.latex button {
+  cursor: pointer;
+}
+.latex button:disabled,
+.latex select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.latex button.on {
+  background: var(--active);
+}
+.latex-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.latex-bar select {
+  max-width: 240px;
+}
+.latex-bar label,
+.latex-settings label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+.latex .latex-compile {
+  background: #2f6b3f;
+  border-color: #3d8a52;
+  font-weight: 600;
+}
+.latex .latex-compile:hover:not(:disabled) {
+  background: #367a48;
+}
+.latex-status.bad {
+  color: #ff8a8a;
+  border-color: #7a3434;
+}
+.latex-status.warn {
+  color: #f5c46b;
+}
+.latex-gap {
+  flex: 1;
+}
+.latex-muted {
+  color: var(--muted);
+}
+.latex-settings {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.latex-install,
+.latex-banner {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  background: #2a2618;
+  line-height: 1.4;
+}
+.latex-banner {
+  background: #3a2a14;
+}
+.latex-error-bar,
+.latex-note {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: pre-wrap;
+  cursor: pointer;
+}
+.latex-error-bar {
+  background: #3a1d1d;
+  color: #ffb4b4;
+}
+.latex-note {
+  background: #1d2d3a;
+}
+.latex-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.latex-tree {
+  width: 190px;
+  flex: none;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  padding-bottom: 8px;
+}
+.latex-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.latex .latex-tree-head button {
+  padding: 2px 5px;
+  border: 0;
+  background: none;
+}
+.latex-tree form {
+  padding: 0 8px 4px;
+}
+.latex-tree form input {
+  width: 100%;
+  box-sizing: border-box;
+}
+.latex .latex-tree > button {
+  display: flex;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 3px 8px;
+  text-align: left;
+}
+.latex .latex-tree > button:hover:not(:disabled) {
+  background: #ffffff0d;
+}
+.latex .latex-tree > button.on {
+  background: var(--active);
+}
+.latex .latex-tree > button:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+.latex .latex-tree > button.dir {
+  color: var(--fg);
+  opacity: 0.85;
+}
+.latex-main-tag {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--accent);
+}
+.latex-source {
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  min-height: 0;
+}
+.latex-file-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.latex-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+.latex-editor {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.latex-split {
+  width: 5px;
+  flex: none;
+  cursor: col-resize;
+  background: var(--line);
+}
+.latex-split:hover {
+  background: var(--accent);
+}
+.latex-output {
+  min-width: 160px;
+  position: relative;
+}
+.latex-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.latex-layer.hidden {
+  visibility: hidden;
+}
+.latex-pdf {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+}
+.latex-pdf-bar {
+  white-space: nowrap;
+  overflow: hidden;
+  height: 32px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.latex .latex-pdf-bar button {
+  padding: 3px 6px;
+}
+.latex-pdf-scroll {
+  position: absolute;
+  top: 33px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  overflow: auto;
+  background: #2b2b2b;
+}
+.latex-pdf-scroll .pdfViewer .page {
+  margin: 10px auto;
+  border: 0;
+  box-shadow: 0 1px 6px #0008;
+}
+.latex-sync {
+  position: absolute;
+  background: #ffd54a55;
+  outline: 1px solid #ffb300aa;
+  pointer-events: none;
+  z-index: 10;
+  animation: latex-fade 2.5s ease-out forwards;
+}
+@keyframes latex-fade {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.latex-pdf-empty,
+.latex-empty {
+  position: absolute;
+  inset: 40px 0 auto;
+  text-align: center;
+  color: var(--muted);
+  padding: 20px;
+}
+.latex-empty {
+  position: static;
+}
+.latex-problems {
+  background: var(--bg);
+}
+.latex-problems-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.latex-issues {
+  flex: 1;
+  overflow: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.latex-issue {
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  background: var(--panel);
+}
+.latex-issue.error {
+  border-left-color: #e5534b;
+}
+.latex-issue.warning {
+  border-left-color: #d4a72c;
+}
+.latex-issue.box {
+  border-left-color: #6e7681;
+}
+.latex-issue-head {
+  display: flex;
+  gap: 8px;
+}
+.latex-level {
+  text-transform: uppercase;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  padding-top: 2px;
+  flex: none;
+}
+.latex-where {
+  font-size: 11px;
+  color: var(--accent);
+  margin-top: 2px;
+}
+.latex-issue code {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #d0cfcc;
+  white-space: pre-wrap;
+}
+.latex .latex-boxes {
+  align-self: flex-start;
+}
+.latex-raw {
+  flex: 1;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: #cfcfcf;
+}
+.latex-error {
+  white-space: pre-wrap;
+  color: #ffb4b4;
+}
+.latex-start {
+  padding: 16px;
+  overflow: auto;
+  gap: 10px;
+}
+.latex-start h3 {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+.latex-mains {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+.latex-new {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.latex-new h3 {
+  width: 100%;
+}
+.latex .spin {
+  animation: latex-spin 1s linear infinite;
+}
+@keyframes latex-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
