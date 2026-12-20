@@ -1,3 +1,4 @@
+import { desktop } from './panels/context.js'
 import { useEffect, useState } from 'react'
 import {
   Globe,
@@ -45,7 +46,7 @@ function Windows({ project }: { project: Project }) {
     setErr('')
     try {
       set(await call('sharedWindow', { project: project.id }))
-      if (location.protocol === 'file:') update(await call('windows', { project: project.id }))
+      if (desktop) update(await call('windows', { project: project.id }))
     } catch (e) {
       setErr(errorText(e))
     }
@@ -71,14 +72,14 @@ function Windows({ project }: { project: Project }) {
       {chosen && (
         <div className="boxed">
           <h3>{chosen.title}</h3>
-          {location.protocol === 'file:' && (
+          {desktop && (
             <button className="secondary" onClick={() => share('')}>
               Stop sharing
             </button>
           )}
         </div>
       )}
-      {location.protocol !== 'file:' ? (
+      {!desktop ? (
         <p>Choose a window or stop sharing on the desktop PC.</p>
       ) : (
         <>

@@ -138,3 +138,21 @@
 .plot-canvas .vega-fullscreen-close {
   display: none;
 }
+.vector-dock .dock-actions {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 6px;
+}
+.vector-dock .dock-actions button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.vector-dock .dock-actions button:hover {
+  background: var(--active);
+  color: var(--fg);
+}
