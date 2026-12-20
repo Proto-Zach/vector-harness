@@ -2,54 +2,48 @@ import { createRoot } from 'react-dom/client'
 import { connectBrowser } from './web-client.js'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
-  BookOpen,
   Boxes,
-  ChevronLeft,
   CircleHelp,
   Clock3,
   Ellipsis,
   FolderOpen,
-  Globe,
+  LayoutGrid,
   Library,
-  List,
-  ListFilter,
   Maximize2,
   MessageSquare,
   Minimize2,
-  Monitor,
   PanelLeft,
   PanelRight,
   Plug,
   Plus,
   Search,
-  Server,
   Settings,
-  SquareStack,
-  Terminal,
   Users,
   X,
 } from 'lucide-react'
 import { APP_NAME } from './brand.js'
-import { ToolsPanel } from './ToolsPanel.js'
+import { Workspace, WorkspaceCtx, suspendViews, type WorkspaceHandle } from './panels/workspace.js'
+import { panelKinds } from './panels/registry.js'
 import type { View } from './shared.js'
 import { Ctx, call, errorText, Group, IconBtn, ProjectIcon, type Tab, type Modal } from './ui-base.js'
-import { Chat, Threads } from './ui-chat.js'
-import { ContextView, Dialogs, browser, showGuide } from './ui-dialogs.js'
+import { Chat } from './ui-chat.js'
+import { Dialogs, browser, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
-import { CustomView } from './ui-views.js'
-import { createElement } from 'react'
 import './style.css'
 import { UsageSummary } from './UsagePanel.js'
 
-const extra = [
-  ['Browser', Globe],
-  ['Terminal', Terminal],
-  ['Servers', Server],
-  ['Desktop', Monitor],
-  ['Environments', SquareStack],
-  ['Scheduled', Clock3],
-  ['Custom view', ListFilter],
-] as const
+// The workspace panel each old tab name opens.
+const tabKinds: Record<Tab, string> = {
+  Threads: 'threads',
+  Context: 'context',
+  Browser: 'agent-browser',
+  Terminal: 'terminal',
+  Servers: 'servers',
+  Desktop: 'desktop',
+  Environments: 'environments',
+  Scheduled: 'scheduled',
+  'Custom view': 'custom-view',
+}
 const compactLayout = matchMedia('(max-width: 839px)')
 const drawerLayout = matchMedia('(max-width: 959px)')
 function Logo({ size = 19 }: { size?: number }) {
@@ -68,8 +62,7 @@ function App() {
   const [tab, setTab] = useState<Tab>('Threads'),
     [tid, setThread] = useState(''),
     [menu, setMenu] = useState(false)
-  const [tool, setTool] = useState<Tab>(),
-    [side, sidebar] = useState(!drawerLayout.matches),
+  const [side, sidebar] = useState(!drawerLayout.matches),
     [right, panel] = useState(true),
     [expanded, expand] = useState(false)
   const [compact, setCompact] = useState(compactLayout.matches),
@@ -80,7 +73,9 @@ function App() {
   )
   const [ratio, fraction] = useState<number>(() => Number(localStorage.getItem('split')) || 0.37)
   const deck = useRef<HTMLDivElement>(null),
-    plus = useRef<HTMLDivElement>(null)
+    plus = useRef<HTMLDivElement>(null),
+    dock = useRef<WorkspaceHandle | null>(null),
+    queued = useRef<string>('')
   const p = v?.project,
     t = p?.threads.find((x) => x.id === tid && x !== p.threads[0])
   const dialog = (name: Modal, id = '') => {
@@ -94,7 +89,11 @@ function App() {
     if (next === 'Threads') {
       setThread(id || '')
       if (id === p?.threads[0]?.id) expand(false)
-    } else if (next !== 'Context') setTool(next)
+    }
+    // The workspace may not be mounted yet (pane hidden or just switching
+    // projects); it opens the queued panel when it is ready.
+    if (dock.current) dock.current.open(tabKinds[next])
+    else queued.current = tabKinds[next]
     panel(true)
     setTab(next)
     setMenu(false)
@@ -105,7 +104,11 @@ function App() {
     expand(false)
     go('Threads')
     showWorkspace(false)
-    setTool(undefined)
+  }
+  const attach = (h: WorkspaceHandle | null) => {
+    dock.current = h
+    if (h && queued.current) h.open(queued.current)
+    queued.current = ''
   }
   useEffect(() => {
     const resizeDrawer = () => {
@@ -154,7 +157,7 @@ function App() {
         void refresh()
         return
       }
-      if (!evt.thread.startsWith('tool:'))
+      if (!evt.thread.startsWith('tool:') && !evt.thread.startsWith('browser:'))
         setStream((prev) => ({
           ...prev,
           [evt.thread]: (evt.replace ? '' : prev[evt.thread] || '') + evt.text,
@@ -199,6 +202,14 @@ function App() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [mod, drawer])
+  // Browser panels are native views drawn above the page; hide them while a
+  // dialog or menu would sit underneath.
+  useEffect(() => {
+    suspendViews('dialog', !!mod.name)
+  }, [mod.name])
+  useEffect(() => {
+    suspendViews('menu', menu)
+  }, [menu])
   useEffect(() => {
     if (toast) {
       const timer = setTimeout(() => notice(''), 6500)
@@ -265,7 +276,6 @@ function App() {
       <PanelRight size={17} />
     </IconBtn>
   )
-  const current = extra.find((a) => a[0] === tool)
   return (
     <Ctx.Provider value={{ v, p: p!, dialog, go, select, notice, stream }}>
       <div
@@ -478,57 +488,46 @@ function App() {
                   {!expanded && !compact && <div className="sash" onPointerDown={resize(false)} />}
                   <section className="pane grow workpane">
                     <div className="head">
-                      <div className="flex tabs">
-                        <button
-                          className={'tab' + (tab === 'Threads' ? ' chosen' : '')}
-                          aria-label="Threads"
-                          title="Threads"
-                          onClick={() => go('Threads')}
-                        >
-                          <List size={17} />
-                          <span>Threads</span>
-                          {p.threads.some((a) => a.state === 'Working') && (
-                            <span className="badge">
-                              {p.threads.filter((a) => a.state === 'Working').length}
-                            </span>
-                          )}
-                        </button>
-                        <button
-                          className={'tab' + (tab === 'Context' ? ' chosen' : '')}
-                          aria-label="Context"
-                          title="Context"
-                          onClick={() => go('Context')}
-                        >
-                          <BookOpen size={17} />
-                          <span>Context</span>
-                        </button>
-                        {current && (
-                          <button
-                            className={'tab' + (tab === tool ? ' chosen' : '')}
-                            aria-label={current[0]}
-                            title={current[0]}
-                            onClick={() => go(current[0])}
-                          >
-                            {createElement(current[1], { size: 17 })}
-                            <span>{current[0]}</span>
-                          </button>
-                        )}
-                      </div>
                       <div ref={plus} className="popwrap">
-                        <IconBtn title="New tab" selected={menu} onClick={() => setMenu(!menu)}>
+                        <IconBtn title="New panel" selected={menu} onClick={() => setMenu(!menu)}>
                           <Plus size={19} />
                         </IconBtn>
                         {menu && (
-                          <div className="popover">
-                            {extra.map(([n, Icon]) => (
-                              <button key={n} onClick={() => go(n)}>
-                                <Icon size={16} />
-                                {n === 'Scheduled' ? 'Scheduled tasks' : n}
-                              </button>
-                            ))}
+                          <div className="popover panel-menu">
+                            {panelKinds()
+                              .filter((k) => !k.desktopOnly || !browser)
+                              .map((k) => (
+                                <button
+                                  key={k.kind}
+                                  title={k.description}
+                                  onClick={() => {
+                                    setMenu(false)
+                                    dock.current?.open(k.kind)
+                                  }}
+                                >
+                                  <k.icon size={16} />
+                                  {k.title}
+                                </button>
+                              ))}
+                            <hr />
+                            <button
+                              onClick={() => {
+                                setMenu(false)
+                                dock.current?.reset()
+                              }}
+                            >
+                              <LayoutGrid size={16} />
+                              Reset layout
+                            </button>
                           </div>
                         )}
                       </div>
+                      <span className="identity-sub">Workspace</span>
+                      {p.threads.some((a) => a.state === 'Working') && (
+                        <span className="badge" title="Threads working">
+                          {p.threads.filter((a) => a.state === 'Working').length}
+                        </span>
+                      )}
                       <span className="grow" />
                       {!compact && (
                         <>
@@ -539,30 +538,11 @@ function App() {
                         </>
                       )}
                     </div>
-                    {tab === 'Threads' ? (
-                      t ? (
-                        <>
-                          <div className="subhead">
-                            <IconBtn title="Back to threads" onClick={() => go('Threads')}>
-                              <ChevronLeft size={18} />
-                            </IconBtn>
-                            <span className="cut grow">{t.title}</span>
-                            <IconBtn title="New thread" onClick={() => dialog('newThread')}>
-                              <Plus size={16} />
-                            </IconBtn>
-                          </div>
-                          <Chat key={t.id} t={t} />
-                        </>
-                      ) : (
-                        <Threads />
-                      )
-                    ) : tab === 'Context' ? (
-                      <ContextView />
-                    ) : tab === 'Custom view' ? (
-                      <CustomView key={p.id} />
-                    ) : (
-                      <ToolsPanel tab={tab} project={p} view={v} />
-                    )}
+                    <WorkspaceCtx.Provider
+                      value={{ thread: t, back: () => go('Threads'), newThread: () => dialog('newThread') }}
+                    >
+                      <Workspace project={p} view={v} handle={attach} />
+                    </WorkspaceCtx.Provider>
                   </section>
                 </>
               )}

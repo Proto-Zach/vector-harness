@@ -16,11 +16,12 @@ export function systemPrompt(o: {
   lead: boolean
   native: boolean
   desktop: boolean
+  panels?: boolean
 }) {
   const { p, t, m, lead, native, desktop } = o
   const team = lead && m.tools && p.team.length > 0
   const worker = !!t.parentId
-  const basic = offered({ delegate: false, desktop: false, worker })
+  const basic = offered({ delegate: false, desktop: false, worker, panels: o.panels })
   return [
     'You are ' +
       (lead ? 'the project coordinator' : 'an independent project assistant') +

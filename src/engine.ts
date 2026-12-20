@@ -21,6 +21,7 @@ import { runTurn } from './turn-runner.js'
 
 import { effectiveMode, permitted, policy } from './permissions.js'
 import { Pause } from './turn.js'
+import type { PanelBridge } from './panels/contract.js'
 
 type Decision = 'deny' | 'allow' | 'save'
 // Files a worker saved, so the coordinator can have them reviewed.
@@ -62,6 +63,9 @@ export class Engine {
   private settled = new Map<string, number>()
   // Providers whose installed version refused native tools this run of Vector.
   legacy = new Set<string>()
+  // Reaches the workspace panels in the desktop window. main.ts sets it while
+  // the window is open; null means no panels (tests, web-only).
+  panels: PanelBridge | null = null
   constructor(
     public store: Store,
     public tools: Tools,

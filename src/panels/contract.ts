@@ -13,7 +13,6 @@
 //   panel list                               open panels, kinds and their commands
 //   panel open {kind, state?}                open a panel (or focus a singleton)
 //   panel command {panel, name, args?}       run a command a kind declares
-//   panel capture {panel}                    screenshot a panel (for vision models)
 // Commands are how agents drive a tool: a CAD kind might declare `load`,
 // `set_parameter` and `export`; a slicer `slice`. The view handles them with
 // host.onCommand while it is mounted.
@@ -25,6 +24,7 @@ import type { Project, View } from '../shared.js'
 
 // A JSON-serializable value. Panel state is saved with the layout, so it must
 // survive JSON.stringify. Keep it small: store a file path, not file contents.
+export type Effect = 'view' | 'edit' | 'share'
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
 export type PanelCommand = {
@@ -36,7 +36,9 @@ export type PanelCommand = {
   // 'view' changes only what is on screen (allowed in every permission mode).
   // 'edit' changes project files or runs a process, and follows the same rules
   // as the write tool: denied in Plan mode, asks when edits are not authorized.
-  effect: 'view' | 'edit'
+  // 'share' sends what the panel shows (a signed-in web page, say) to the
+  // model provider: denied in Plan mode, asks each time below Full Access.
+  effect: Effect
 }
 
 export type PanelKind<S extends Json = Json> = {
@@ -71,6 +73,8 @@ export type PanelProps<S extends Json = Json> = {
   // Replaces the saved state. The layout is saved shortly after.
   setState: (next: S) => void
   setTitle: (title: string) => void
+  // False while the panel's tab is hidden behind another. Pause render loops.
+  visible: boolean
   host: PanelHost
 }
 
@@ -90,9 +94,13 @@ export type PanelHost = {
 }
 
 // Requests between the main process and the window. Internal to the workspace.
-export type PanelRequest =
-  | { id: string; op: 'list' }
-  | { id: string; op: 'open'; kind: string; state?: Json }
-  | { id: string; op: 'command'; panel: string; name: string; args?: unknown }
-  | { id: string; op: 'rect'; panel: string }
+export type PanelAsk =
+  | { op: 'list' }
+  | { op: 'open'; kind: string; state?: Json | Record<string, unknown> }
+  // check: true validates the command and returns a CommandCheck without running it.
+  | { op: 'command'; panel: string; name: string; args?: unknown; check?: boolean }
+export type PanelRequest = PanelAsk & { id: string; project: string }
 export type PanelReply = { id: string; ok: boolean; value?: unknown; error?: string }
+export type PanelBridge = (project: string, request: PanelAsk) => Promise<unknown>
+// The reply to a command check: what the command will do.
+export type CommandCheck = { effect: Effect; title: string }

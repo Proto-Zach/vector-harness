@@ -7,5 +7,10 @@ const room: Bridge = {
     ipcRenderer.on('activity', receive)
     return () => ipcRenderer.off('activity', receive)
   },
+  onPanel: (callback) => {
+    const receive = (_: unknown, request: Parameters<typeof callback>[0]) => callback(request)
+    ipcRenderer.on('panel', receive)
+    return () => ipcRenderer.off('panel', receive)
+  },
 }
 contextBridge.exposeInMainWorld('room', room)
