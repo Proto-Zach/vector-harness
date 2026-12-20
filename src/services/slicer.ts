@@ -1,9 +1,9 @@
 // Main-process service for the Vector Slicer panel. The panel calls
 // host.service(op, data); see src/services.ts.
 //
-//   status                      engine found?, its version, vendors to pick from
-//   locate                      choose orca-slicer.exe by hand (desktop only)
-//   install                     install OrcaSlicer with winget (Windows desktop only)
+//   status                      engine ready?, its version, download progress, vendors
+//   locate                      use a different orca-slicer executable (desktop only)
+//   download                    fetch Vector's own copy of the engine (also done by the first slice)
 //   printers {vendor}           printer presets of a vendor
 //   options {vendor, machine}   compatible processes and filaments, bed size
 //   models                      .stl/.3mf files in the project
@@ -14,12 +14,12 @@
 //   preview {file}              toolpath of an existing .gcode file
 
 import { app, dialog } from 'electron'
-import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { registerService, type ServiceContext } from '../services.js'
 import { findEngine, runEngine, sliceArgs, type Engine } from '../slicer/engine.js'
+import { BUILDS, ENGINE_VERSION, installEngine, managedEngine, type Progress } from '../slicer/install.js'
 import { parseGcode } from '../slicer/gcode.js'
 import { readMesh } from '../slicer/mesh.js'
 import { Profiles, type Overrides } from '../slicer/profiles.js'
@@ -46,7 +46,7 @@ const COMMON_VENDORS = [
   'Custom',
 ]
 // Profiles to use when the engine's version is unknown.
-const FALLBACK_TAG = 'v2.5.4'
+const FALLBACK_TAG = 'v' + ENGINE_VERSION
 
 const root = () => path.join(app.getPath('userData'), 'slicer')
 let engine: Promise<Engine | null> | undefined
@@ -64,28 +64,56 @@ async function saveConfig(c: { engine?: string }) {
   await fs.mkdir(root(), { recursive: true })
   await fs.writeFile(path.join(root(), 'config.json'), JSON.stringify(c, null, 2))
 }
+const engines = () => path.join(root(), 'engines')
+// Vector's own engine first; a different one only when chosen by hand (or
+// VECTOR_ORCA, for development). An installed OrcaSlicer is never required.
 function getEngine(refresh = false) {
-  if (!engine || refresh) engine = config().then((c) => findEngine(c.engine))
+  if (!engine || refresh)
+    engine = config().then(async (c) =>
+      findEngine([c.engine, await managedEngine(engines()), process.env.VECTOR_ORCA]),
+    )
   return engine
+}
+
+// One download at a time, shared by the panel and agents.
+let pending: { progress?: Progress; error?: string; done: Promise<Engine | null> } | undefined
+function startDownload() {
+  if (pending && !pending.error) return pending
+  const build = BUILDS[process.platform]
+  if (!build)
+    throw Error(
+      'Vector cannot download the slicing engine for this platform yet. Choose an OrcaSlicer executable instead.',
+    )
+  const state: NonNullable<typeof pending> = {
+    done: installEngine(engines(), build, (p) => (state.progress = p)).then(
+      () => getEngine(true),
+      (e) => {
+        state.error = e instanceof Error ? e.message : String(e)
+        throw e
+      },
+    ),
+  }
+  state.done.catch(() => {})
+  pending = state
+  return state
 }
 async function requireEngine() {
   const e = await getEngine()
-  if (!e)
-    throw Error(
-      'OrcaSlicer is not installed. Install it from the Vector Slicer panel, or choose orca-slicer.exe.',
-    )
-  return e
+  if (e) return e
+  const got = await startDownload().done
+  if (!got) throw Error('The slicing engine could not be started.')
+  return got
 }
 function library(e: Engine | null) {
   const tag = e?.version ? 'v' + e.version.replace(/^v/, '') : FALLBACK_TAG
   let lib = libraries.get(tag)
   if (!lib) {
-    lib = new Profiles(path.join(root(), 'profiles'), tag, download, e?.profiles)
+    lib = new Profiles(path.join(root(), 'profiles'), tag, fetchProfile, e?.profiles)
     libraries.set(tag, lib)
   }
   return lib
 }
-async function download(url: string) {
+async function fetchProfile(url: string) {
   const res = await fetch(url, { signal: AbortSignal.timeout(30000) })
   if (!res.ok) throw Error(`Could not download an OrcaSlicer profile (${res.status}): ${url}`)
   return res.text()
@@ -155,6 +183,10 @@ async function handle(op: string, d: Record<string, unknown>, ctx: ServiceContex
         vendors: await vendors(e),
         tag: library(e).tag,
         platform: process.platform,
+        downloadable: !!BUILDS[process.platform],
+        size: BUILDS[process.platform]?.bytes,
+        download:
+          pending && !(e && !pending.error) ? { progress: pending.progress, error: pending.error } : null,
       }
     }
     case 'locate': {
@@ -170,36 +202,9 @@ async function handle(op: string, d: Record<string, unknown>, ctx: ServiceContex
       if (!e) throw Error('That file could not be used as OrcaSlicer.')
       return { path: e.path, version: e.version }
     }
-    case 'install': {
-      if (ctx.remote) throw Error('Install the engine from the desktop app.')
-      if (process.platform !== 'win32')
-        throw Error('Install OrcaSlicer from https://github.com/OrcaSlicer/OrcaSlicer/releases')
-      await new Promise<void>((resolve, reject) =>
-        execFile(
-          'winget',
-          [
-            'install',
-            '--id',
-            'SoftFever.OrcaSlicer',
-            '-e',
-            '--accept-source-agreements',
-            '--accept-package-agreements',
-          ],
-          { windowsHide: true, timeout: 15 * 60_000 },
-          (err, out, errOut) =>
-            err
-              ? reject(
-                  Error(
-                    'winget could not install OrcaSlicer: ' +
-                      (errOut || out || err.message).toString().trim().slice(-400),
-                  ),
-                )
-              : resolve(),
-        ),
-      )
-      const e = await getEngine(true)
-      return e && { path: e.path, version: e.version }
-    }
+    case 'download':
+      startDownload()
+      return null
     case 'models':
       return findModels(ctx.project.root)
     case 'pick': {

@@ -1,4 +1,5 @@
-// Finds and runs the OrcaSlicer engine for Vector Slicer.
+// Runs the slicing engine (OrcaSlicer's command line) for Vector Slicer.
+// install.ts provides Vector's own copy, so no OrcaSlicer install is needed.
 //
 // Vector does not link OrcaSlicer's code: it runs Orca's own executable in
 // command-line mode as a separate process (OrcaSlicer is AGPL-3.0; source at
@@ -20,36 +21,12 @@ export type Engine = {
   profiles?: string
 }
 
-// Where OrcaSlicer usually lives, most specific first.
-export function candidates(env: NodeJS.ProcessEnv = process.env, platform = process.platform): string[] {
-  const out: string[] = []
-  if (env.VECTOR_ORCA) out.push(env.VECTOR_ORCA)
-  if (platform === 'win32') {
-    for (const base of [
-      env.ProgramFiles,
-      env['ProgramFiles(x86)'],
-      env.LOCALAPPDATA && path.win32.join(env.LOCALAPPDATA, 'Programs'),
-    ]) {
-      if (!base) continue
-      for (const dir of ['OrcaSlicer', 'Orca Slicer', 'SoftFever\\OrcaSlicer'])
-        out.push(path.win32.join(base, dir, 'orca-slicer.exe'))
-    }
-  } else if (platform === 'darwin') {
-    out.push('/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer')
-    if (env.HOME) out.push(path.join(env.HOME, 'Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer'))
-  } else {
-    out.push('/usr/bin/orca-slicer', '/usr/local/bin/orca-slicer', '/opt/OrcaSlicer/AppRun')
-    if (env.HOME) out.push(path.join(env.HOME, 'Applications/OrcaSlicer/AppRun'))
-  }
-  return out
-}
-
+// The first of these files that exists becomes the engine.
 export async function findEngine(
-  preferred?: string,
-  env = process.env,
+  files: (string | undefined)[],
   platform = process.platform,
 ): Promise<Engine | null> {
-  for (const file of [preferred, ...candidates(env, platform)]) {
+  for (const file of files) {
     if (!file) continue
     const stat = await fs.stat(file).catch(() => undefined)
     if (!stat?.isFile()) continue

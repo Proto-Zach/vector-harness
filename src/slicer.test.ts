@@ -7,7 +7,9 @@ import zlib from 'node:zlib'
 import { parseGcode, duration } from './slicer/gcode.js'
 import { parseStl, parse3mf, readMesh } from './slicer/mesh.js'
 import { Profiles, applyOverrides, bed, compatible } from './slicer/profiles.js'
-import { candidates, findEngine, parseVersion, sliceArgs, failure, runEngine } from './slicer/engine.js'
+import { findEngine, parseVersion, sliceArgs, failure, runEngine } from './slicer/engine.js'
+import { installEngine, managedEngine, unzip, type Build } from './slicer/install.js'
+import { createHash } from 'node:crypto'
 import { decodeToolpath, encodeToolpath } from './slicer/wire.js'
 
 test('G-code: layers, feature types, relative E and stats', () => {
@@ -347,14 +349,7 @@ test('Profiles: compatibility conditions and bed', () => {
   )
 })
 
-test('Engine: candidates, version, arguments and failures', async () => {
-  const win = candidates(
-    { ProgramFiles: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\z\\AppData\\Local' },
-    'win32',
-  )
-  assert.ok(win.includes('C:\\Program Files\\OrcaSlicer\\orca-slicer.exe'))
-  assert.ok(win.includes('C:\\Users\\z\\AppData\\Local\\Programs\\OrcaSlicer\\orca-slicer.exe'))
-  assert.equal(candidates({ VECTOR_ORCA: '/x/orca' }, 'linux')[0], '/x/orca')
+test('Engine: version, arguments and failures', async () => {
   assert.equal(parseVersion('OrcaSlicer-2.5.4:\nUsage: orca-slicer'), '2.5.4')
   assert.equal(parseVersion('nothing'), undefined)
   const args = sliceArgs({
@@ -371,7 +366,7 @@ test('Engine: candidates, version, arguments and failures', async () => {
     /exit 251\): Preset was not found/,
   )
   assert.match(failure(1, 'loading\nError: model is empty\n', ''), /model is empty/)
-  assert.equal(await findEngine('/definitely/missing', { HOME: '/nowhere' }, 'linux'), null)
+  assert.equal(await findEngine(['/definitely/missing', undefined], 'linux'), null)
 })
 
 test('Engine: a run without output reports a failure', { skip: process.platform === 'win32' }, async () => {
@@ -391,7 +386,7 @@ test(
   'Engine: real OrcaSlicer slice',
   { skip: !process.env.VECTOR_ORCA || !process.env.VECTOR_ORCA_PROFILES },
   async () => {
-    const engine = (await findEngine(process.env.VECTOR_ORCA))!
+    const engine = (await findEngine([process.env.VECTOR_ORCA]))!
     assert.ok(engine.version, 'version found')
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vector-slicer-real-'))
     const lib = new Profiles(
@@ -451,3 +446,46 @@ test(
     assert.ok(t.stats.time! > 0)
   },
 )
+
+test('Install: downloads, verifies the checksum and unpacks the engine', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vector-engine-'))
+  const pkg = zip({ 'orca-slicer.exe': 'engine', 'resources/profiles/Acme/a.txt': 'x' })
+  const build: Build = {
+    url: 'https://example.invalid/engine.zip',
+    sha256: createHash('sha256').update(pkg).digest('hex'),
+    bytes: pkg.length,
+    kind: 'zip',
+    exe: 'orca-slicer.exe',
+  }
+  const fake = (async () =>
+    new Response(pkg, { headers: { 'content-length': String(pkg.length) } })) as unknown as typeof fetch
+  const phases = new Set<string>()
+  assert.equal(await managedEngine(root, build, '1.0.0'), undefined)
+  const exe = await installEngine(root, build, (p) => phases.add(p.phase), { fetch: fake, version: '1.0.0' })
+  assert.equal(exe, path.join(root, 'orca-1.0.0', 'orca-slicer.exe'))
+  assert.equal(await fs.readFile(exe, 'utf8'), 'engine')
+  assert.equal(await managedEngine(root, build, '1.0.0'), exe)
+  assert.deepEqual([...phases], ['download', 'verify', 'unpack'])
+  assert.deepEqual((await fs.readdir(root)).sort(), ['orca-1.0.0'], 'no leftovers')
+
+  await assert.rejects(
+    installEngine(root, { ...build, sha256: '0'.repeat(64) }, undefined, { fetch: fake, version: '2.0.0' }),
+    /checksum/,
+  )
+  assert.equal(await managedEngine(root, build, '2.0.0'), undefined)
+  const missing = (async () => new Response('nope', { status: 404 })) as unknown as typeof fetch
+  await assert.rejects(
+    installEngine(root, build, undefined, { fetch: missing, version: '3.0.0' }),
+    /HTTP 404/,
+  )
+})
+
+test('Install: refuses zip entries outside the folder', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vector-zipslip-'))
+  const file = path.join(dir, 'evil.zip')
+  await fs.writeFile(file, zip({ '../evil.txt': 'x' }))
+  await fs.mkdir(path.join(dir, 'out'))
+  // yauzl or Vector's own check rejects it.
+  await assert.rejects(unzip(file, path.join(dir, 'out')))
+  await assert.rejects(fs.stat(path.join(dir, 'evil.txt')))
+})

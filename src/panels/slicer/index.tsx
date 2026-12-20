@@ -42,6 +42,9 @@ type Status = {
   vendors: string[]
   tag: string
   platform: string
+  downloadable: boolean
+  size?: number
+  download: { progress?: { phase: string; received: number; total: number }; error?: string } | null
 }
 type Options = {
   processes: string[]
@@ -66,6 +69,8 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
   const update = (patch: Partial<SlicerState>) => setState({ ...latest.current, ...patch })
 
   const [status, setStatus] = useState<Status>()
+  const latestStatus = useRef(status)
+  latestStatus.current = status
   const [printers, setPrinters] = useState<string[]>([])
   const [options, setOptions] = useState<Options>()
   const [mesh, setMesh] = useState<ModelMesh>()
@@ -98,6 +103,21 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
       .then(setModels)
       .catch(() => {})
   }, [])
+  // While the engine downloads (from the button or a first slice), show progress.
+  const downloading =
+    !!status &&
+    !status.engine &&
+    ((!!status.download && !status.download.error) || busy.startsWith('Slicing'))
+  useEffect(() => {
+    if (!downloading) return
+    const timer = setInterval(() => {
+      void host
+        .service('status')
+        .then(setStatus)
+        .catch(() => {})
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [downloading])
   useEffect(() => setTitle(s.file ? 'Slicer · ' + s.file.split('/').pop() : 'Vector Slicer'), [s.file])
 
   // Printers for the chosen vendor.
@@ -181,7 +201,7 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
     if (!c.file) throw Error('Load a model first.')
     if (!c.vendor || !c.machine || !c.process || !c.filament)
       throw Error('Choose a printer, process and filament first.')
-    setBusy('Slicing with OrcaSlicer…')
+    setBusy(status?.engine ? 'Slicing…' : 'Slicing (downloading the engine first)…')
     setError('')
     try {
       const r: { gcode: string; ms: number; toolpath: WireToolpath } = await host.service('slice', {
@@ -194,6 +214,7 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
       })
       const t = decodeToolpath(r.toolpath)
       showToolpath(t)
+      if (!latestStatus.current?.engine) void refreshStatus()
       update({ gcode: r.gcode })
       return { gcode: r.gcode, ms: r.ms, stats: t.stats }
     } catch (e) {
@@ -287,7 +308,7 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
       }
     })
 
-  const ready = !!(status?.engine && s.file && s.machine && s.process && s.filament)
+  const ready = !!((status?.engine || status?.downloadable) && s.file && s.machine && s.process && s.filament)
   const typeCounts = useMemo(() => {
     const counts = new Map<string, number>()
     if (toolpath)
@@ -308,46 +329,70 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
           <strong>Vector Slicer</strong>
           <span className="grow" />
           <span className={'vs-chip' + (status?.engine ? ' ok' : '')} title={status?.engine?.path}>
-            {status ? (status.engine ? `OrcaSlicer ${status.engine.version || ''}` : 'No engine') : '…'}
+            {status
+              ? status.engine
+                ? `Engine ${status.engine.version || ''}`
+                : 'Engine not downloaded'
+              : '…'}
           </span>
         </header>
 
         {status && !status.engine && (
           <div className="vs-card">
-            <p>
-              Vector Slicer uses OrcaSlicer's slicing engine. Install OrcaSlicer, or point Vector at an
-              existing orca-slicer executable.
-            </p>
-            <div className="vs-row">
-              {host.desktop && status.platform === 'win32' && (
-                <button
-                  onClick={() =>
-                    run('Installing OrcaSlicer (winget)…', async () => {
-                      await host.service('install')
-                      await refreshStatus(true)
-                    })
+            {status.download && !status.download.error ? (
+              <>
+                <p>{engineProgress(status.download.progress)}</p>
+                <progress
+                  className="vs-progress"
+                  max={1}
+                  value={
+                    status.download.progress
+                      ? status.download.progress.received / status.download.progress.total
+                      : undefined
                   }
-                >
-                  <Download size={14} /> Install OrcaSlicer
-                </button>
-              )}
-              {host.desktop && (
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    run('Choosing…', async () => {
-                      await host.service('locate')
-                      await refreshStatus(true)
-                    })
-                  }
-                >
-                  <FolderOpen size={14} /> Choose…
-                </button>
-              )}
-              <button className="secondary" title="Look again" onClick={() => refreshStatus(true)}>
-                <RefreshCw size={14} />
-              </button>
-            </div>
+                />
+              </>
+            ) : (
+              <>
+                <p>
+                  {status.downloadable
+                    ? `Vector Slicer downloads its slicing engine once (${Math.round((status.size || 0) / 1e6)} MB) the first time you slice. Nothing else to install.`
+                    : 'Vector cannot download the slicing engine for this platform yet. Choose an OrcaSlicer executable.'}
+                </p>
+                {status.download?.error && <p className="vs-error">{status.download.error}</p>}
+                <div className="vs-row">
+                  {status.downloadable && (
+                    <button
+                      onClick={() =>
+                        run('Starting download…', async () => {
+                          await host.service('download')
+                          await refreshStatus()
+                        })
+                      }
+                    >
+                      <Download size={14} /> Download now
+                    </button>
+                  )}
+                  {host.desktop && (
+                    <button
+                      className="secondary"
+                      title="Use an OrcaSlicer executable you already have"
+                      onClick={() =>
+                        run('Choosing…', async () => {
+                          await host.service('locate')
+                          await refreshStatus(true)
+                        })
+                      }
+                    >
+                      <FolderOpen size={14} /> Use another…
+                    </button>
+                  )}
+                  <button className="secondary" title="Look again" onClick={() => refreshStatus(true)}>
+                    <RefreshCw size={14} />
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -510,7 +555,7 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
         )}
 
         <footer className="vs-credit">
-          Slicing engine and profiles:{' '}
+          Slicing engine and profiles from{' '}
           <a href={LICENSE_URL} target="_blank" rel="noreferrer">
             OrcaSlicer
           </a>{' '}
@@ -566,6 +611,15 @@ function SlicerPanel({ state, setState, setTitle, host }: PanelProps<SlicerState
   )
 }
 
+function engineProgress(p?: { phase: string; received: number; total: number }) {
+  if (!p) return 'Downloading the slicing engine…'
+  const pct = Math.floor((p.received / Math.max(1, p.total)) * 100)
+  if (p.phase === 'download')
+    return `Downloading the slicing engine… ${pct}% of ${Math.round(p.total / 1e6)} MB`
+  if (p.phase === 'verify') return 'Checking the download…'
+  return `Unpacking the slicing engine… ${pct}%`
+}
+
 function NumberField(props: {
   label: string
   unit?: string
@@ -618,7 +672,7 @@ export const slicer: PanelKind<SlicerState> = {
   title: 'Vector Slicer',
   icon: Layers3,
   description:
-    'Slice STL/3MF models into G-code for a 3D printer with the OrcaSlicer engine, with a layer-by-layer toolpath preview.',
+    'Slice STL/3MF models into 3D printer G-code (OrcaSlicer engine and profiles, built in), with a layer-by-layer toolpath preview.',
   component: SlicerPanel,
   initial: () => ({ ...blank }),
   files: ['.stl', '.3mf', '.gcode'],

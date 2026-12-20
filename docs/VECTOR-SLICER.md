@@ -17,9 +17,15 @@ preview and agent control.
 
 ## The engine
 
-Vector looks for OrcaSlicer in `%ProgramFiles%\OrcaSlicer`, `%LOCALAPPDATA%\Programs\OrcaSlicer`,
-`/Applications/OrcaSlicer.app` and common Linux paths, or at `VECTOR_ORCA`. If none is found the panel
-offers **Install OrcaSlicer** (`winget install SoftFever.OrcaSlicer`) or **Choose…** to pick the exe.
+Nothing needs to be installed. The first time you slice (or press **Download now**), Vector downloads
+OrcaSlicer's portable build for your platform from the official GitHub release (about 200 MB), checks it
+against a pinned SHA-256 and unpacks it into `%APPDATA%\Vector\slicer\engines\orca-<version>`
+(`src/slicer/install.ts`). Vector only runs it in command-line mode; Orca's own window never opens.
+Windows and Linux are supported; elsewhere, or to use a different build, **Use another…** picks an
+`orca-slicer` executable. `VECTOR_ORCA` overrides the engine for development.
+
+To move to a newer Orca release, update `ENGINE_VERSION`, the URLs, sizes and SHA-256 values in
+`src/slicer/install.ts`; profiles follow the engine version automatically.
 
 ## Profiles
 
