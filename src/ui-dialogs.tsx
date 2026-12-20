@@ -35,8 +35,15 @@ import { modeLabels, modes, type Project } from './shared.js'
 import { ModulesManager } from './ModulesUI.js'
 
 export const browser = !desktop
+// The desktop app opens the guide in a browser panel when a project is open
+// (the workspace registers the opener); otherwise in the default browser.
+let guidePanel: (() => void) | undefined
+export function onGuide(open: (() => void) | undefined) {
+  guidePanel = open
+}
 export function showGuide() {
   if (browser) window.open('/guide', '_blank', 'noopener,noreferrer')
+  else if (guidePanel) guidePanel()
   else void call('guide')
 }
 

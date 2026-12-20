@@ -30,7 +30,7 @@ import { SetupWizard } from './ModulesUI.js'
 import type { View } from './shared.js'
 import { Ctx, call, errorText, Group, IconBtn, Logo, ProjectIcon, type Tab, type Modal } from './ui-base.js'
 import { Chat } from './ui-chat.js'
-import { Dialogs, browser, showGuide } from './ui-dialogs.js'
+import { Dialogs, browser, onGuide, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
 import './style.css'
 import { UsageSummary } from './UsagePanel.js'
@@ -73,7 +73,7 @@ function App() {
   const deck = useRef<HTMLDivElement>(null),
     plus = useRef<HTMLDivElement>(null),
     dock = useRef<WorkspaceHandle | null>(null),
-    queued = useRef<string>('')
+    queued = useRef<{ kind: string; state?: { url: string } } | null>(null)
   const mods = useModules(),
     [wizard, setWizard] = useState<boolean>()
   useEffect(() => {
@@ -101,11 +101,26 @@ function App() {
     // The workspace may not be mounted yet (pane hidden or just switching
     // projects); it opens the queued panel when it is ready.
     if (dock.current) dock.current.open(tabKinds[next])
-    else queued.current = tabKinds[next]
+    else queued.current = { kind: tabKinds[next] }
     panel(true)
     setTab(next)
     setMenu(false)
   }
+  // The guide in a browser panel of the open project's workspace.
+  const openGuide = () => {
+    if (drawer) sidebar(false)
+    setMenu(false)
+    setModal({ name: '', id: '' })
+    showWorkspace(true)
+    const state = { url: 'vector:guide' }
+    if (dock.current) dock.current.open('browser', state)
+    else queued.current = { kind: 'browser', state }
+    panel(true)
+  }
+  useEffect(() => {
+    onGuide(!browser && p ? openGuide : undefined)
+    return () => onGuide(undefined)
+  })
   const select = async (id: string) => {
     await call('select', { project: id })
     setThread('')
@@ -115,8 +130,8 @@ function App() {
   }
   const attach = (h: WorkspaceHandle | null) => {
     dock.current = h
-    if (h && queued.current) h.open(queued.current)
-    queued.current = ''
+    if (h && queued.current) h.open(queued.current.kind, queued.current.state)
+    queued.current = null
   }
   useEffect(() => {
     const resizeDrawer = () => {

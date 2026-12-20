@@ -16,12 +16,15 @@ export default function BrowserPanel({ id, project, state, setState, setTitle, h
   const [error, setError] = useState('')
   const act = (action: string, data: Record<string, unknown> = {}) =>
     host.call('browserView', { project: project.id, id, action, ...data })
-  const load = async (url: string) => {
+  // typed: the user entered it in the address bar, which may open local files.
+  // Saved state may have come from an agent, so it loads as an agent request.
+  const load = async (url: string, typed = false) => {
     setError('')
     try {
-      await act('load', { url })
+      await act('load', { url, ...(typed && { source: 'user' }) })
     } catch (e) {
-      setError(errorText(e))
+      const local = !typed && /^file:/i.test(url.trim())
+      setError(local ? 'Local files open only from the address bar.' : errorText(e))
     }
   }
   // Create the view and load the saved page; destroy it when the panel closes.
@@ -106,13 +109,13 @@ export default function BrowserPanel({ id, project, state, setState, setTitle, h
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            if (address.trim()) void load(address.trim())
+            if (address.trim()) void load(address.trim(), true)
           }}
         >
           <input
             aria-label="Address"
             value={address}
-            placeholder="Enter an address"
+            placeholder="Enter an address or a file path"
             spellCheck={false}
             onChange={(e) => setAddress(e.target.value)}
             onFocus={(e) => e.target.select()}
@@ -121,7 +124,9 @@ export default function BrowserPanel({ id, project, state, setState, setTitle, h
       </div>
       {error && <p className="panel-error">{error}</p>}
       <div ref={slot} className="browser-slot">
-        {!state.url && !status && <div className="panel-note">Enter an address to start browsing.</div>}
+        {!state.url && !status && (
+          <div className="panel-note">Enter a web address or a file path, such as C:\Docs\notes.pdf.</div>
+        )}
       </div>
     </div>
   )
