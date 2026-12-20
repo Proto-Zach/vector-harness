@@ -24,6 +24,7 @@ import { resumePoint, type Project } from './shared.js'
 import './services/cad.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
+import './services/printer.js'
 import './services/slicer.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
