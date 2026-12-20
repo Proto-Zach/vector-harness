@@ -671,8 +671,8 @@ async function open() {
   win.on('close', (event) => {
     if (closing) return
     event.preventDefault()
-    if (process.platform === 'win32' && (!isolated || background)) win.hide()
-    else quit()
+    // Closing the window quits Vector. quit() asks first when work is running.
+    quit()
   })
   await win.loadURL(appPage)
   if (!background) show()
