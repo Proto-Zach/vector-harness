@@ -17,7 +17,7 @@ import { app, dialog } from 'electron'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { registerService, type ServiceContext } from '../services.js'
+import { registerService, type EngineHooks, type ServiceContext } from '../services.js'
 import { findEngine, runEngine, sliceArgs, type Engine } from '../slicer/engine.js'
 import { BUILDS, ENGINE_VERSION, installEngine, managedEngine, type Progress } from '../slicer/install.js'
 import { parseGcode } from '../slicer/gcode.js'
@@ -301,8 +301,49 @@ async function handle(op: string, d: Record<string, unknown>, ctx: ServiceContex
   }
 }
 
+// Settings > Modules and the setup wizard (src/modules.ts). Only Vector's own
+// copy of the engine counts and is removed; an OrcaSlicer chosen by hand is
+// left alone.
+const engineHooks: EngineHooks = {
+  async status() {
+    const own = await managedEngine(engines())
+    const busy = !!pending && !pending.error && !own
+    const p = pending?.progress
+    return {
+      installed: !!own,
+      busy,
+      ...(busy && p ? { progress: p.total ? p.received / p.total : undefined } : {}),
+      ...(busy && p
+        ? {
+            detail:
+              p.phase === 'download'
+                ? 'Downloading'
+                : p.phase === 'verify'
+                  ? 'Checking the download'
+                  : 'Unpacking',
+          }
+        : own
+          ? { detail: 'OrcaSlicer ' + ENGINE_VERSION }
+          : {}),
+      ...(pending?.error && !own ? { error: pending.error } : {}),
+    }
+  },
+  async install() {
+    if (await managedEngine(engines())) return
+    await startDownload().done
+  },
+  async remove() {
+    if (pending && !pending.error && !(await managedEngine(engines())))
+      throw Error('The slicing engine is still downloading.')
+    pending = undefined
+    await fs.rm(engines(), { recursive: true, force: true, maxRetries: 3 })
+    engine = undefined
+  },
+}
+
 registerService('slicer', {
   handle,
+  engine: engineHooks,
   dispose() {
     for (const c of running.values()) c.abort()
   },

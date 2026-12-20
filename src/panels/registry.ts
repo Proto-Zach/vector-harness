@@ -1,6 +1,11 @@
 // Every panel kind the workspace offers. To add a tool, create
 // src/panels/<kind>/index.tsx exporting a PanelKind and add it to the list
 // below (one import, one entry). Order is the order in the "New panel" menu.
+// An optional tool also gets an entry in src/modules/catalog.ts, so users can
+// pick it in the setup wizard and turn it on or off in Settings > Modules.
+// Panel code that only the renderer uses (three, pdfjs, CodeMirror...) is
+// bundled by Vite; list such packages in package.json build.files with a "!"
+// so the installer does not ship them twice.
 
 import type { Json, PanelKind } from './contract.js'
 import { builtins } from './builtins.js'

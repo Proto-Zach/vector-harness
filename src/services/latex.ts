@@ -774,4 +774,23 @@ export const latexService: Service = {
     }
   },
 }
+// Settings > Modules and the setup wizard (src/modules.ts). Removing deletes
+// only Vector's own Tectonic; TeX Live or MiKTeX are never touched.
+latexService.engine = {
+  async status() {
+    const own = fs.existsSync(path.join(tectonicDir(), exe('tectonic')))
+    if (installing) return { installed: false, busy: true, detail: 'Downloading Tectonic' }
+    if (own) return { installed: true, busy: false, detail: 'Tectonic, downloaded by Vector' }
+    const s = await status()
+    if (s.texlive.pdflatex || s.texlive.xelatex || s.texlive.lualatex)
+      return { installed: true, busy: false, external: true, detail: 'Using TeX Live or MiKTeX on this PC' }
+    if (s.tectonic) return { installed: true, busy: false, external: true, detail: 'Using Tectonic on this PC' }
+    return { installed: false, busy: false }
+  },
+  install: () => installTectonic(),
+  async remove() {
+    if (installing) throw Error('Tectonic is still downloading.')
+    await fs.promises.rm(tectonicDir(), { recursive: true, force: true, maxRetries: 3 })
+  },
+}
 registerService('latex', latexService)

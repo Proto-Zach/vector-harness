@@ -72,7 +72,12 @@ export const MODULES: ModuleInfo[] = [
     title: 'Vector Slicer',
     description: 'Slice 3D models for printing with OrcaSlicer profiles.',
     panels: ['slicer'],
-    engine: { service: 'slicer', label: 'Slicing engine (OrcaSlicer, portable)', megabytes: 540 },
+    engine: {
+      service: 'slicer',
+      label: 'Slicing engine (OrcaSlicer, portable)',
+      megabytes: 540,
+      note: 'A 200 MB download, checked against a pinned SHA-256. An installed OrcaSlicer is not needed.',
+    },
   },
   {
     id: 'printer',
@@ -119,6 +124,8 @@ export type EngineState = {
   // A short line: version, where it was found, what it is doing.
   detail?: string
   error?: string
+  // Installed outside Vector (TeX Live, say): nothing to download or remove.
+  external?: boolean
 }
 export type ModuleState = {
   id: ModuleId

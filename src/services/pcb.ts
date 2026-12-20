@@ -64,7 +64,9 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 // The engine's package.json, lock and worker as shipped with this version.
 // out/services/pcb.js -> <checkout>/engines/pcb, or resources/engines/pcb.
 function templateDir() {
-  return packaged ? path.join(appPaths.resources, 'engines', 'pcb') : path.resolve(here, '..', '..', 'engines', 'pcb')
+  return packaged
+    ? path.join(appPaths.resources, 'engines', 'pcb')
+    : path.resolve(here, '..', '..', 'engines', 'pcb')
 }
 export function engineDir() {
   return process.env.VECTOR_PCB_ENGINE || (packaged ? engineHome('pcb') : templateDir())
@@ -83,7 +85,10 @@ function current() {
   const from = templateDir()
   const to = engineDir()
   if (from === to || process.env.VECTOR_PCB_ENGINE) return true
-  if (fs.existsSync(path.join(to, 'worker.mjs')) && !same(path.join(from, 'worker.mjs'), path.join(to, 'worker.mjs')))
+  if (
+    fs.existsSync(path.join(to, 'worker.mjs')) &&
+    !same(path.join(from, 'worker.mjs'), path.join(to, 'worker.mjs'))
+  )
     fs.copyFileSync(path.join(from, 'worker.mjs'), path.join(to, 'worker.mjs'))
   return same(path.join(from, 'package-lock.json'), path.join(to, 'package-lock.json'))
 }
@@ -372,7 +377,9 @@ function install() {
     // package in the lock file.
     let total = 0
     try {
-      total = Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8')).packages ?? {}).length
+      total = Object.keys(
+        JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8')).packages ?? {},
+      ).length
     } catch {}
     let fetched = 0
     installProgress = total ? 0 : undefined
@@ -382,12 +389,15 @@ function install() {
         fetched++
         installLine = 'Downloading ' + decodeURIComponent(got[1])
         if (total) installProgress = Math.min(0.99, fetched / total)
-      } else if (/^npm (warn|error)/i.test(line) || /added \d+ packages/.test(line)) installLine = line.slice(0, 160)
+      } else if (/^npm (warn|error)/i.test(line) || /added \d+ packages/.test(line))
+        installLine = line.slice(0, 160)
     }
     try {
       await npm(dir, ['ci', '--no-audit', '--no-fund', '--loglevel=http'], onLine)
     } catch (e) {
-      throw Error('Installing the PCB engine failed:\n' + (e instanceof Error ? e.message : String(e)).slice(-3000))
+      throw Error(
+        'Installing the PCB engine failed:\n' + (e instanceof Error ? e.message : String(e)).slice(-3000),
+      )
     }
     if (!engineInstalled()) throw Error('Installing the PCB engine failed: tscircuit is missing afterwards.')
   })()

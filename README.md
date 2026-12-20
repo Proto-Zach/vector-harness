@@ -4,6 +4,10 @@ Virtual Engineering Companion for Task Optimization and Research
 
 A personal Windows desktop app for folder-based projects, agent teams and remote access. Open [the guide](GUIDE.html) for the walkthrough.
 
+## Install
+
+Download **Vector-Setup-<version>.exe** from the repository's Releases page (or from the latest *Windows installer* run under Actions) and run it. It installs for your account only, adds Start menu and desktop shortcuts, and opens Vector when it finishes. On first start a setup wizard asks which modules you want (plots, web browser, 3D CAD, PCB design, slicer, printer control, LaTeX). Add or remove them later in **Settings > Modules** (the puzzle icon at the bottom of the sidebar, or **New panel > Modules…**). See [docs/MODULES.md](docs/MODULES.md) and [docs/INSTALLER.md](docs/INSTALLER.md).
+
 ## Development
 
 Use Node 24 on 64-bit Windows with the .NET Framework 4 compiler, Edge or Chrome, Git and OpenSSH. From PowerShell run the following.

@@ -37,6 +37,11 @@ function EngineLine({ m, s, onError }: { m: ModuleInfo; s?: ModuleState; onError
             <LoaderCircle size={14} className="spin" />
             {e.progress !== undefined ? Math.round(e.progress * 100) + '%' : 'Installing'}
           </span>
+        ) : e.installed && e.external ? (
+          <span className="module-status ok">
+            <Check size={14} />
+            Found on this PC
+          </span>
         ) : e.installed ? (
           <>
             <span className="module-status ok">
@@ -47,7 +52,8 @@ function EngineLine({ m, s, onError }: { m: ModuleInfo; s?: ModuleState; onError
               className="secondary small"
               title="Delete the downloaded engine"
               onClick={() => {
-                if (window.confirm(`Delete the ${m.engine!.label}? You can download it again later.`)) void act('uninstall')
+                if (window.confirm(`Delete the ${m.engine!.label}? You can download it again later.`))
+                  void act('uninstall')
               }}
             >
               <Trash2 size={14} />
@@ -87,8 +93,8 @@ export function ModulesManager({ readOnly = false }: { readOnly?: boolean }) {
   return (
     <div className="modules">
       <p className="desc">
-        Turn tools on or off. Large engines download only when you ask and can be removed to free space. Turning a
-        module off keeps its engine and your files.
+        Turn tools on or off. Large engines download only when you ask and can be removed to free space.
+        Turning a module off keeps its engine and your files.
       </p>
       {availableModules().map((m) => {
         const s = state.get(m.id)
@@ -141,7 +147,8 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
   const chosen = picked ?? new Set(view.modules.filter((m) => m.enabled).map((m) => m.id))
   const state = new Map(view.modules.map((m) => [m.id, m]))
   // Engines that this build can install and that are not there yet.
-  const needs = (m: ModuleInfo) => !!m.engine && !!state.get(m.id)?.engine && !state.get(m.id)!.engine!.installed
+  const needs = (m: ModuleInfo) =>
+    !!m.engine && !!state.get(m.id)?.engine && !state.get(m.id)!.engine!.installed
   const wanted = modules.filter((m) => chosen.has(m.id) && needs(m) && download.has(m.id))
   const total = wanted.reduce((n, m) => n + m.engine!.megabytes, 0)
   const toggle = (id: ModuleId) => {
@@ -173,9 +180,9 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
             </span>
             <h1>Welcome to {APP_NAME}</h1>
             <p className="desc">
-              {APP_NAME} runs your Claude and Codex agents side by side, with the tools they work in: plots, a web
-              browser, 3D CAD, PCB design, a slicer, printer control and more. Pick the tools you want. You can add or
-              remove them any time in Settings &gt; Modules.
+              {APP_NAME} runs your Claude and Codex agents side by side, with the tools they work in: plots, a
+              web browser, 3D CAD, PCB design, a slicer, printer control and more. Pick the tools you want.
+              You can add or remove them any time in Settings &gt; Modules.
             </p>
             <button className="primary" onClick={() => setStep('pick')}>
               Choose modules
@@ -220,7 +227,9 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
                     {on && m.engine && state.get(m.id)?.engine?.installed && (
                       <div className="wizard-download module-status ok">
                         <Check size={14} />
-                        {m.engine.label} already installed
+                        {state.get(m.id)?.engine?.external
+                          ? state.get(m.id)?.engine?.detail
+                          : m.engine.label + ' already installed'}
                       </div>
                     )}
                   </div>
@@ -229,7 +238,9 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
             </div>
             {error && <p className="panel-error">{error}</p>}
             <div className="flex wizard-actions">
-              <span className="grow desc">{total ? `About ${megabytes(total)} to download.` : 'Nothing to download.'}</span>
+              <span className="grow desc">
+                {total ? `About ${megabytes(total)} to download.` : 'Nothing to download.'}
+              </span>
               <button className="secondary" onClick={() => setStep('welcome')}>
                 Back
               </button>
@@ -243,8 +254,8 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
           <>
             <h2>Downloading engines</h2>
             <p className="desc">
-              You can start using {APP_NAME} now. Downloads continue in the background, and Settings &gt; Modules shows
-              their progress.
+              You can start using {APP_NAME} now. Downloads continue in the background, and Settings &gt;
+              Modules shows their progress.
             </p>
             <div className="modules">
               {wantedOrStarted(modules, state, download, chosen).map((m) => (
@@ -277,5 +288,7 @@ function wantedOrStarted(
   download: Set<ModuleId>,
   chosen: Set<ModuleId>,
 ) {
-  return modules.filter((m) => m.engine && chosen.has(m.id) && (download.has(m.id) || state.get(m.id)?.engine?.busy))
+  return modules.filter(
+    (m) => m.engine && chosen.has(m.id) && (download.has(m.id) || state.get(m.id)?.engine?.busy),
+  )
 }

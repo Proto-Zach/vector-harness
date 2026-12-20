@@ -12,7 +12,14 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { MODULES, moduleForService, moduleInfo, type EngineState, type ModuleId, type ModulesView } from './modules/catalog.js'
+import {
+  MODULES,
+  moduleForService,
+  moduleInfo,
+  type EngineState,
+  type ModuleId,
+  type ModulesView,
+} from './modules/catalog.js'
 import { serviceFor, setServiceGate } from './services.js'
 
 type Saved = { setupDone: boolean; enabled: ModuleId[] }
@@ -31,7 +38,9 @@ export class Modules {
   ) {
     this.saved = this.load() ?? {
       setupDone: false,
-      enabled: existingUser ? MODULES.map((m) => m.id) : MODULES.filter((m) => m.recommended).map((m) => m.id),
+      enabled: existingUser
+        ? MODULES.map((m) => m.id)
+        : MODULES.filter((m) => m.recommended).map((m) => m.id),
     }
     setServiceGate((kind) => {
       const m = moduleForService(kind)
@@ -128,7 +137,9 @@ export class Modules {
       case 'enable': {
         const id = this.known(d.module)
         const rest = this.saved.enabled.filter((x) => x !== id)
-        this.saved.enabled = d.on ? MODULES.map((m) => m.id).filter((x) => x === id || rest.includes(x)) : rest
+        this.saved.enabled = d.on
+          ? MODULES.map((m) => m.id).filter((x) => x === id || rest.includes(x))
+          : rest
         this.save()
         return this.view()
       }

@@ -49,11 +49,20 @@ export function npm(
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const cli = npmCli()
-    const env: NodeJS.ProcessEnv = { ...process.env, ELECTRON_RUN_AS_NODE: '1', npm_config_update_notifier: 'false' }
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      npm_config_update_notifier: 'false',
+    }
     const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
     env[pathKey] = nodeShim() + path.delimiter + (env[pathKey] ?? '')
     const child = cli
-      ? spawn(appPaths.exe, [cli, ...args], { cwd: dir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      ? spawn(appPaths.exe, [cli, ...args], {
+          cwd: dir,
+          env,
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
       : // No bundled npm (an unusual checkout): use the one on PATH.
         spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, {
           cwd: dir,
