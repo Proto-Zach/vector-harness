@@ -1,0 +1,225 @@
+.vs {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  font-size: 13px;
+}
+.vs-side {
+  width: 290px;
+  flex: none;
+  overflow: auto;
+  padding: 12px 14px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.vs-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.vs .grow {
+  flex: 1;
+}
+.vs-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.vs-chip.ok {
+  color: #7ad69a;
+  border-color: #2f6b45;
+}
+.vs-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  background: var(--panel);
+}
+.vs-card p {
+  margin: 0 0 8px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.vs-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.vs-row select {
+  flex: 1;
+  min-width: 0;
+}
+.vs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.vs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.vs-field > span,
+.vs-num > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.vs select,
+.vs input[type='number'] {
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 7px;
+  font: inherit;
+}
+.vs-quick {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px 8px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vs-quick legend {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 4px;
+}
+.vs-num {
+  display: grid;
+  grid-template-columns: 1fr 96px 22px;
+  align-items: center;
+  gap: 6px;
+}
+.vs-num select {
+  grid-column: 2 / 4;
+}
+.vs-num em {
+  color: var(--muted);
+  font-style: normal;
+  font-size: 12px;
+}
+.vs-hint,
+.vs-busy,
+.vs-credit {
+  color: var(--muted);
+  font-size: 11.5px;
+  margin: 0;
+}
+.vs-error {
+  color: #ff8a80;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.vs-stats {
+  display: grid;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.vs-stats div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.vs-stats span {
+  color: var(--muted);
+}
+.vs-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+}
+.vs-credit {
+  margin-top: auto;
+  padding-top: 8px;
+}
+.vs-credit a {
+  color: inherit;
+  text-decoration: underline;
+}
+.vs-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.vs-viewer {
+  position: absolute;
+  inset: 0;
+}
+.vs-viewer canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.vs-layers {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #cfd5dd;
+  background: rgba(20, 22, 26, 0.7);
+  border-radius: 8px;
+  padding: 8px 6px;
+}
+.vs-layers input {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  flex: 1;
+  width: 18px;
+}
+.vs-legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px;
+  background: rgba(20, 22, 26, 0.75);
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: #cfd5dd;
+  max-height: 60%;
+  overflow: auto;
+}
+.vs-legend label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.vs-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.vs-empty {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: #9aa4b2;
+  pointer-events: none;
+}

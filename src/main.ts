@@ -22,6 +22,7 @@ import { X509Certificate } from 'node:crypto'
 import { resumePoint, type Project } from './shared.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
+import './services/slicer.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 const page = path.join(home, 'dist', 'index.html')
