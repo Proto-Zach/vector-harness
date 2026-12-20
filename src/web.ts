@@ -50,7 +50,7 @@ const allowed = new Set([
   'sharedWindow',
 ])
 const policy =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 type Endpoint = { ip: string; host: string; port: number; tls?: { key: Buffer; cert: Buffer } }
 const day = 86_400_000
 const lifetime = 365 * day

@@ -35,6 +35,9 @@ export function policy(p: Project, t: Thread, action: Action, saved = false): 'a
   // Talking within the team changes nothing outside Vector.
   if (action === 'team' || action === 'ask_lead' || action === 'progress') return 'allow'
   if (action === 'list' || action === 'read') return authorizedFolder(p, t) ? 'allow' : 'ask'
+  // Opening and arranging panels changes only the screen. Panel commands that
+  // edit files or run processes are checked against write in perform.
+  if (action === 'panel') return 'allow'
   if (mode === 'plan') return 'deny'
   if (action === 'write') return mode !== 'manual' && authorizedFolder(p, t) ? 'allow' : 'ask'
   if (action === 'command' && saved && mode !== 'manual') return 'allow'
