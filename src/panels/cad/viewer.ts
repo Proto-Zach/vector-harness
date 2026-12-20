@@ -42,7 +42,10 @@ export class Viewer {
   private grid?: THREE.GridHelper
   private axes = new THREE.AxesHelper(10)
   private bodies: { id: string; mesh: THREE.Mesh; faces: WireMesh['faces'] }[] = []
-  private observer: ResizeObserver
+  private observer?: ResizeObserver
+  // The window the panel is in now. A popped-out panel moves its DOM into
+  // another window, which has its own frames, pixel ratio and observers.
+  private win: Window = window
   private frame = 0
   private bounds = new THREE.Box3(new THREE.Vector3(-50, -50, 0), new THREE.Vector3(50, 50, 20))
   private shaded = new THREE.MeshStandardMaterial({
@@ -70,7 +73,6 @@ export class Viewer {
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
-    this.renderer.setPixelRatio(window.devicePixelRatio)
     this.renderer.setClearColor(0x1c1d1f)
     host.appendChild(this.renderer.domElement)
     this.camera.up.set(0, 0, 1)
@@ -91,13 +93,23 @@ export class Viewer {
         return
       this.pick(e)
     })
-    this.observer = new ResizeObserver(() => this.resize())
-    this.observer.observe(host)
-    this.resize()
+    this.adopt()
     this.setGrid()
     this.view('iso')
   }
 
+  // Follows the panel into whichever window holds it.
+  private adopt() {
+    const win = this.host.ownerDocument.defaultView ?? window
+    if (this.observer && win === this.win) return
+    this.observer?.disconnect()
+    this.win.cancelAnimationFrame(this.frame)
+    this.win = win
+    this.renderer.setPixelRatio(win.devicePixelRatio)
+    this.observer = new win.ResizeObserver(() => this.resize())
+    this.observer.observe(this.host)
+    this.resize()
+  }
   private resize() {
     const w = Math.max(1, this.host.clientWidth)
     const h = Math.max(1, this.host.clientHeight)
@@ -107,8 +119,9 @@ export class Viewer {
     this.render()
   }
   render() {
-    cancelAnimationFrame(this.frame)
-    this.frame = requestAnimationFrame(() => this.renderer.render(this.scene, this.camera))
+    this.adopt()
+    this.win.cancelAnimationFrame(this.frame)
+    this.frame = this.win.requestAnimationFrame(() => this.renderer.render(this.scene, this.camera))
   }
 
   private setGrid() {
@@ -208,8 +221,8 @@ export class Viewer {
   }
 
   dispose() {
-    cancelAnimationFrame(this.frame)
-    this.observer.disconnect()
+    this.win.cancelAnimationFrame(this.frame)
+    this.observer?.disconnect()
     this.controls.dispose()
     this.setMeshes([])
     this.renderer.dispose()
