@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, session, powerMonitor } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, session, powerMonitor, protocol, net } from 'electron'
 import { createTray } from './tray.js'
 import { investigate, nextIncident } from './maintenance.js'
 import path from 'node:path'
@@ -25,7 +25,23 @@ import { callService, disposeServices } from './services.js'
 import { setLatexDataDir } from './services/latex.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
-const page = path.join(home, 'dist', 'index.html')
+// The window loads the app from vector://app/ instead of file://. A real
+// origin lets workspace windows (popout.html) be same-origin with the app,
+// which dockview requires, and keeps the page away from the rest of the disk.
+const appOrigin = 'vector://app'
+const appPage = appOrigin + '/index.html'
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'vector', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+])
+function serveApp() {
+  const dist = path.join(home, 'dist')
+  protocol.handle('vector', (req) => {
+    const url = new URL(req.url)
+    const file = path.normalize(path.join(dist, decodeURIComponent(url.pathname)))
+    if (url.host !== 'app' || !file.startsWith(dist + path.sep)) return new Response('Not found', { status: 404 })
+    return net.fetch(pathToFileURL(file).href)
+  })
+}
 app.setName(APP_NAME)
 app.setAppUserModelId('local.vector.workbench')
 const dataDir = app.getPath('userData')
@@ -306,6 +322,9 @@ async function dispatch(op: string, d: any, remote = false) {
     case 'approve':
       engine.approve(d.id, d.decision)
       return
+    case 'browserView':
+      if (remote || !panels) throw Error('Browser panels run in the Vector desktop window.')
+      return panels.browser(d, d.action === 'suspend' ? '' : engine.get(d.project).id)
     case 'panelReply':
       if (remote) throw Error('Panels answer from the desktop window.')
       panels?.reply(d)
@@ -319,9 +338,6 @@ async function dispatch(op: string, d: any, remote = false) {
     return answer
   }
   switch (op) {
-    case 'browserView':
-      if (remote || !panels) throw Error('Browser panels run in the Vector desktop window.')
-      return panels.browser(d, p.id)
     case 'service':
       return callService(p, String(d.kind), String(d.op), d.data || {}, remote)
     case 'chatMode':
@@ -483,6 +499,7 @@ async function dispatch(op: string, d: any, remote = false) {
 }
 
 async function open() {
+  serveApp()
   session.defaultSession.setPermissionRequestHandler((_w, _p, done) => done(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   const db = new Store(path.join(dataDir, 'workspace.sqlite'))
@@ -539,13 +556,40 @@ async function open() {
     if (details.reason !== 'clean-exit') rendererFault('render-process-gone')
   })
   win.webContents.on('unresponsive', () => rendererFault('unresponsive'))
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // Workspace windows: dockview opens popout.html and moves a panel group into
+  // it. The page runs no code of its own; everything stays in this renderer.
+  const popout = appOrigin + '/popout.html'
+  win.webContents.setWindowOpenHandler(({ url }) =>
+    url === popout
+      ? {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            backgroundColor: '#191919',
+            autoHideMenuBar: true,
+            minWidth: 320,
+            minHeight: 240,
+            title: APP_NAME,
+          },
+        }
+      : { action: 'deny' },
+  )
+  win.webContents.on('did-create-window', (child, { frameName }) => {
+    child.setMenu(null)
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    child.webContents.on('will-navigate', (e, url) => {
+      if (url !== popout) e.preventDefault()
+    })
+    panels?.addWindow(frameName, child)
+  })
+  // Workspace windows follow the main window to the tray and back.
+  win.on('hide', () => panels?.windows().forEach((w) => w.hide()))
+  win.on('show', () => panels?.windows().forEach((w) => w.showInactive()))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   ipcMain.handle('room', (e, op, data) => {
     if (
       e.sender !== win.webContents ||
       e.senderFrame !== win.webContents.mainFrame ||
-      e.senderFrame.url !== pathToFileURL(page).href
+      e.senderFrame.url !== appPage
     )
       throw Error('Untrusted sender')
     return route(op, data)
@@ -577,7 +621,7 @@ async function open() {
     if (process.platform === 'win32' && (!isolated || background)) win.hide()
     else quit()
   })
-  await win.loadFile(page)
+  await win.loadURL(appPage)
   if (!background) show()
   if (!isolated) {
     void checkWeb()

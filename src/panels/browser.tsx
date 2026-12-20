@@ -9,13 +9,13 @@ import { errorText, IconBtn } from '../ui-base.js'
 type BrowserState = { url: string }
 type Status = { url: string; title: string; loading: boolean; back: boolean; forward: boolean }
 
-export default function BrowserPanel({ id, state, setState, setTitle, host, visible }: PanelProps<BrowserState>) {
+export default function BrowserPanel({ id, project, state, setState, setTitle, host, visible }: PanelProps<BrowserState>) {
   const slot = useRef<HTMLDivElement>(null)
   const [address, setAddress] = useState(state.url)
   const [status, setStatus] = useState<Status>()
   const [error, setError] = useState('')
   const act = (action: string, data: Record<string, unknown> = {}) =>
-    host.call('browserView', { id, action, ...data })
+    host.call('browserView', { project: project.id, id, action, ...data })
   const load = async (url: string) => {
     setError('')
     try {
@@ -51,13 +51,18 @@ export default function BrowserPanel({ id, state, setState, setTitle, host, visi
     const sync = () => {
       const el = slot.current
       if (!el) return
+      // A panel moved to a workspace window lives in that window's document,
+      // so measure there and name the window.
+      const doc = el.ownerDocument
+      const owner = doc.defaultView
       const r = el.getBoundingClientRect()
       const rect = { x: r.x, y: r.y, width: r.width, height: r.height }
-      const shown = visible && r.width > 0 && document.visibilityState === 'visible'
-      const sig = JSON.stringify(rect) + shown
+      const shown = visible && r.width > 0 && doc.visibilityState === 'visible'
+      const name = owner && owner !== window ? owner.name : ''
+      const sig = JSON.stringify(rect) + shown + name
       if (sig === last) return
       last = sig
-      void act('bounds', { rect, visible: shown }).catch(() => {})
+      void act('bounds', { rect, visible: shown, window: name }).catch(() => {})
     }
     sync()
     const observer = new ResizeObserver(sync)
