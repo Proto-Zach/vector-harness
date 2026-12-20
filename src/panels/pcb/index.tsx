@@ -7,7 +7,7 @@ import { CircuitBoard, Download, ExternalLink, FilePlus, RefreshCw, ShieldCheck 
 import { z } from 'zod'
 import type { PanelKind, PanelProps } from '../contract.js'
 import type { BuildResult } from '../../services/pcb.js'
-import { GUIDE, importantIssues, summarize } from './summary.js'
+import { GUIDE, importantIssues, layoutText, summarize } from './summary.js'
 import './pcb.css'
 
 type Tab = 'pcb' | 'schematic' | 'bom' | 'issues'
@@ -27,7 +27,7 @@ const message = (e: unknown) =>
     '',
   )
 
-function PcbPanel({ state, setState, setTitle, host }: PanelProps<PcbState>) {
+function PcbPanel({ state, setState, setTitle, host, visible }: PanelProps<PcbState>) {
   const [status, setStatus] = useState<Status>()
   const [files, setFiles] = useState<string[]>([])
   const [result, setResult] = useState<BuildResult | null>(null)
@@ -114,7 +114,7 @@ function PcbPanel({ state, setState, setTitle, host }: PanelProps<PcbState>) {
   // Show the last build at once, then keep rebuilding while the file changes.
   useEffect(() => {
     const file = state.file
-    if (!file || !status?.installed) return
+    if (!file || !status?.installed || !visible) return
     let stop = false
     host.service('last', { file }).then(
       (r) => !stop && r && setResult(r),
@@ -138,7 +138,7 @@ function PcbPanel({ state, setState, setTitle, host }: PanelProps<PcbState>) {
       stop = true
       clearInterval(timer)
     }
-  }, [state.file, state.live, status?.installed, host, build])
+  }, [state.file, state.live, status?.installed, visible, host, build])
 
   // Agent commands. Results are short text the model reads.
   useEffect(
@@ -178,6 +178,12 @@ function PcbPanel({ state, setState, setTitle, host }: PanelProps<PcbState>) {
                 ? ['', 'All issues:', ...all.map((i) => `- ${i.level} ${i.type}: ${i.message}`)]
                 : []),
             ].join('\n')
+          }
+          case 'layout': {
+            const file = latest.current.file
+            const r: BuildResult | null =
+              result?.file === file ? result : file ? await host.service('last', { file }) : null
+            return r ? layoutText(r) : 'Nothing built yet. Call build first.'
           }
           case 'export': {
             const r = await exportAs(args.format)
@@ -490,7 +496,7 @@ export const pcbPanel: PanelKind<PcbState> = {
     },
     show: {
       description:
-        'Switch tab: pcb (board layout), schematic, bom or issues. Use panel capture afterwards to look at it.',
+        'Switch tab: pcb (board layout), schematic, bom or issues. The user sees it; call layout to reason about positions yourself.',
       args: z.object({ tab }),
       effect: 'view',
     },
@@ -510,6 +516,12 @@ export const pcbPanel: PanelKind<PcbState> = {
       description:
         'The last build: summary, BOM, and with all=true every issue including routine notices. Does not rebuild.',
       args: z.object({ all: z.boolean().optional() }),
+      effect: 'view',
+    },
+    layout: {
+      description:
+        'Where each part sits after the last build: centre, size, rotation and layer, plus parts that overlap or sit off the board. Use it to fix placement.',
+      args: z.object({}),
       effect: 'view',
     },
     export: {

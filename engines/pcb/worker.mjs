@@ -54,6 +54,26 @@ function stats(cj) {
   }
 }
 
+// Where each part sits on the board, so a model can reason about layout
+// without seeing the picture.
+function placements(cj) {
+  const names = new Map(
+    cj.filter((e) => e.type === 'source_component').map((e) => [e.source_component_id, e.name]),
+  )
+  const r = (n) => Math.round(n * 100) / 100
+  return cj
+    .filter((e) => e.type === 'pcb_component')
+    .map((e) => ({
+      name: names.get(e.source_component_id) ?? e.pcb_component_id,
+      x: r(e.center?.x ?? 0),
+      y: r(e.center?.y ?? 0),
+      rotation: r(e.rotation ?? 0),
+      width: r(e.width ?? 0),
+      height: r(e.height ?? 0),
+      layer: e.layer ?? 'top',
+    }))
+}
+
 async function bomRows(cj) {
   try {
     return await convertCircuitJsonToBomRows({ circuitJson: cj })
@@ -112,6 +132,7 @@ async function job({ op, entry, fsMap, format }) {
       schematicSvg: convertCircuitJsonToSchematicSvg(circuitJson),
       bom: await bomRows(circuitJson),
       stats: stats(circuitJson),
+      placements: placements(circuitJson),
       issues: issues(circuitJson),
     }
   }

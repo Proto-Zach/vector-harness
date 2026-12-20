@@ -42,7 +42,17 @@ export type BuildResult = {
     board: { width: number; height: number } | null
   }
   issues: Issue[]
+  placements: Placement[]
   ms: number
+}
+export type Placement = {
+  name: string
+  x: number
+  y: number
+  rotation: number
+  width: number
+  height: number
+  layer: string
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url))

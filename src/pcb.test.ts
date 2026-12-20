@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pcbService, engineInstalled, STARTER } from './services/pcb.js'
 import { inside, type ServiceContext } from './services.js'
-import { summarize, GUIDE } from './panels/pcb/summary.js'
+import { summarize, GUIDE, layoutText } from './panels/pcb/summary.js'
 
 function context() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vector-pcb-'))
@@ -62,6 +62,8 @@ test(
       [],
     )
     assert.deepEqual(await pcbService.handle('last', { file: 'board.circuit.tsx' }, ctx), built)
+    assert.deepEqual(built.placements.map((p: any) => p.name).sort(), ['D1', 'J1', 'R1'])
+    assert.match(layoutText(built), /No overlapping parts and nothing off the board/)
 
     const gerber = (await pcbService.handle(
       'export',
@@ -116,6 +118,7 @@ test('pcb: build summary leads with numbers, folds repeats and hides routine not
     schematicSvg: '',
     bom: [],
     ms: 1500,
+    placements: [],
     stats: {
       components: 3,
       nets: 1,
@@ -173,3 +176,22 @@ require('fs').writeFileSync(out, JSON.stringify({ violations: [{ severity: 'erro
     }
   },
 )
+
+test('pcb: layout calls out overlaps and parts off the board', () => {
+  const part = (name: string, x: number, y: number, rotation = 0) => ({
+    name,
+    x,
+    y,
+    rotation,
+    width: 4,
+    height: 2,
+    layer: 'top',
+  })
+  const text = layoutText({
+    stats: { board: { width: 20, height: 10 } },
+    placements: [part('R1', 0, 0), part('R2', 1, 0.5), part('J1', 9.5, 0, 90), part('U1', -5, 0)],
+  } as any)
+  assert.match(text, /- R1: \(0, 0\), 4 x 2, 0 deg, top/)
+  assert.match(text, /overlapping: R1 and R2\./)
+  assert.match(text, /Off the board edge: J1\./)
+})

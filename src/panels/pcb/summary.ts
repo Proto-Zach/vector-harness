@@ -1,7 +1,7 @@
 // Text the PCB panel gives agents: a build summary and a design guide. Kept
 // apart from the view so the tests can check it without React.
 
-import type { BuildResult, Issue } from '../../services/pcb.js'
+import type { BuildResult, Issue, Placement } from '../../services/pcb.js'
 
 // Warnings tscircuit raises on nearly every design that say nothing about
 // whether the board works. They stay visible in the panel's Issues tab.
@@ -54,6 +54,41 @@ export function summarize(r: BuildResult, limit = 25) {
   return lines.join('\n')
 }
 
+// Part positions as text, with overlapping bounding boxes called out.
+export function layoutText(r: BuildResult) {
+  const p = r.placements ?? []
+  const b = r.stats.board
+  const lines = [
+    b ? `Board ${b.width} x ${b.height} mm, origin at the centre, +x right, +y up.` : 'No board.',
+    'Part: centre (x, y) mm, size w x h mm, rotation, layer',
+  ]
+  for (const c of p)
+    lines.push(`- ${c.name}: (${c.x}, ${c.y}), ${c.width} x ${c.height}, ${c.rotation} deg, ${c.layer}`)
+  const box = (c: Placement) => {
+    const turned = Math.abs(c.rotation % 180) === 90
+    const w = turned ? c.height : c.width
+    const h = turned ? c.width : c.height
+    return { l: c.x - w / 2, r: c.x + w / 2, b: c.y - h / 2, t: c.y + h / 2 }
+  }
+  const overlaps: string[] = []
+  const outside: string[] = []
+  for (let i = 0; i < p.length; i++) {
+    const a = box(p[i])
+    if (b && (a.l < -b.width / 2 || a.r > b.width / 2 || a.b < -b.height / 2 || a.t > b.height / 2))
+      outside.push(p[i].name)
+    for (let j = i + 1; j < p.length; j++) {
+      const c = box(p[j])
+      if (p[i].layer === p[j].layer && a.l < c.r && c.l < a.r && a.b < c.t && c.b < a.t)
+        overlaps.push(`${p[i].name} and ${p[j].name}`)
+    }
+  }
+  if (overlaps.length) lines.push('Pad areas overlapping: ' + overlaps.join('; ') + '.')
+  if (outside.length) lines.push('Off the board edge: ' + outside.join(', ') + '.')
+  if (!overlaps.length && !outside.length && p.length)
+    lines.push('No overlapping parts and nothing off the board.')
+  return lines.join('\n')
+}
+
 export const GUIDE = `PCB design in Vector
 
 Designs are tscircuit files (name.circuit.tsx): TypeScript that returns JSX. Write them with the write tool, then use the pcb panel's build command to compile, place, autoroute and check them. Local imports from sibling files work.
@@ -78,7 +113,7 @@ Reference: https://docs.tscircuit.com
 Workflow:
 1. Pin out every IC from its datasheet before writing traces. Name pins with pinLabels so traces read like the schematic.
 2. Build. Fix errors first: placement overlaps stop the autorouter, and unconnected ports mean a trace is missing.
-3. Capture the panel (panel capture) to look at placement and routing when layout matters.
+3. Call layout to see where every part sits (centre, size, rotation, layer) and which parts overlap, then adjust pcbX, pcbY and pcbRotation.
 4. Export gerber (fab house), pnp and bom (assembly), or kicad (to finish in KiCad). drc runs KiCad's rule check when KiCad is installed.
 
 Electrical review before calling a board done:
