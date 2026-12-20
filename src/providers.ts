@@ -485,18 +485,31 @@ async function local(path: string, signal: AbortSignal, body?: object) {
     throw Error('Ollama · ' + String((await response.json()).error || response.status).slice(0, 450))
   return response
 }
-async function capabilities(name: string, signal: AbortSignal): Promise<string[]> {
+async function details(name: string, signal: AbortSignal) {
   const info = await (await local('show', signal, { model: name })).json()
   if (!info.details?.family || info.remote_host || info.remote_model || /(:|-)cloud($|:)/i.test(name))
     throw Error('Choose a locally installed Ollama model.')
-  return info.capabilities || []
+  return { caps: (info.capabilities || []) as string[], context: localContext(info.model_info) }
+}
+const capabilities = async (name: string, signal: AbortSignal) => (await details(name, signal)).caps
+// Ollama's default context window is small (4,096 tokens on current builds)
+// and it drops anything past it without an error. Vector asks for the model's
+// own window, up to this cap: larger windows take more memory on the GPU.
+export const ollamaContext = 16384
+function localContext(info: unknown) {
+  const entries = Object.entries(info && typeof info === 'object' ? info : {})
+  const found = entries.find(([k, v]) => k.endsWith('.context_length') && Number.isSafeInteger(v) && v > 0)
+  return Math.min(found ? Number(found[1]) : ollamaContext, ollamaContext)
 }
 async function localModels(signal: AbortSignal): Promise<Model[]> {
   const tags = await (await local('tags', signal)).json()
   const models: Model[] = []
   await Promise.all(
     tags.models.map(async ({ name }: { name: string }) => {
-      const caps: string[] = await capabilities(name, signal).catch(() => [])
+      const { caps, context } = await details(name, signal).catch(() => ({
+        caps: [] as string[],
+        context: 0,
+      }))
       if (caps.includes('completion'))
         models.push({
           provider: 'ollama',
@@ -505,18 +518,20 @@ async function localModels(signal: AbortSignal): Promise<Model[]> {
           label: 'Local · ' + name,
           vision: caps.includes('vision'),
           tools: caps.includes('tools'),
+          context,
         })
     }),
   )
   return models.sort((a, b) => a.id.localeCompare(b.id))
 }
 async function localTurn(req: Request, signal: AbortSignal) {
-  const caps = await capabilities(req.model.model, signal)
+  const { caps, context } = await details(req.model.model, signal)
   if (!caps.includes('completion') || (req.image && !caps.includes('vision')))
     throw Error('Local model capabilities changed. Refresh models.')
   const response = await local('chat', signal, {
     model: req.model.model,
     stream: true,
+    options: { num_ctx: context },
     messages: [
       { role: 'system', content: req.system },
       { role: 'user', content: req.prompt, images: req.image ? [req.image.split(',')[1]] : undefined },
@@ -645,6 +660,10 @@ function imageParts(image?: string) {
 export type AgentRequest = {
   model: Model
   system: string
+  // Instructions that change during a conversation (project memory, the
+  // permission mode). A live session receives a change as a message, so its
+  // prompt cache survives; a new session gets them after the system prompt.
+  context?: string
   // The whole conversation, used when a session starts.
   prompt: string
   image?: string
@@ -663,6 +682,8 @@ export type AgentRequest = {
   followUp?: string
 }
 export type AgentRunner = (req: AgentRequest) => Promise<string>
+const withContext = (req: Pick<AgentRequest, 'system' | 'context'>) =>
+  req.context ? req.system + '\n' + req.context : req.system
 
 export const SERVER = 'vector'
 export const toolName = (name: Action) => 'mcp__' + SERVER + '__' + name
@@ -671,7 +692,7 @@ export const toolName = (name: Action) => 'mcp__' + SERVER + '__' + name
 // it. `run` receives each tool call; a session points it at the current turn.
 export function claudeAgentOptions(
   cwd: string,
-  req: Pick<AgentRequest, 'model' | 'system' | 'tools' | 'maxTurns'>,
+  req: Pick<AgentRequest, 'model' | 'system' | 'context' | 'tools' | 'maxTurns'>,
   abortController: AbortController,
   run: (name: Action, args: any) => Promise<ToolOutput> = (name, args) =>
     req.tools.find((t) => t.name === name)!.run(args),
@@ -699,7 +720,7 @@ export function claudeAgentOptions(
     cwd,
     env: environment(),
     abortController,
-    systemPrompt: req.system,
+    systemPrompt: withContext(req),
     model: req.model.model || undefined,
     // No built-in tools (shell, file edit, web). Vector's tools are the only ones.
     tools: [],
@@ -729,7 +750,8 @@ function userMessage(text: string, image?: string): SDKUserMessage {
 }
 
 // A session is reused only for the same model, instructions and tool set.
-// Changing project instructions or memory, or switching model, starts fresh.
+// Changing project instructions or switching model starts fresh. Memory and
+// mode changes (req.context) don't: they reach a live session as a message.
 const sessionKey = (req: AgentRequest) =>
   createHash('sha256')
     .update(JSON.stringify([req.model.id, req.system, req.tools.map((t) => t.name), req.maxTurns]))
@@ -744,7 +766,10 @@ export const claudeRuntime = {
     close(): void
   },
   account: (cwd: string, signal: AbortSignal) => claudeAccount(cwd, signal),
-  idleMs: 10 * 60_000,
+  // A Claude subscription caches the conversation for an hour, so a session
+  // kept a little under that resumes with its cache still warm.
+  idleMs: 55 * 60_000,
+  maxSessions: 8,
 }
 
 export class ClaudeSession {
@@ -759,11 +784,18 @@ export class ClaudeSession {
   private checked = false
   closed = false
   turns = 0
+  // The context the model last saw, and when the session was last used.
+  context?: string
+  used = Date.now()
+  get busy() {
+    return !!this.current
+  }
   constructor(
     readonly key: string,
     req: AgentRequest,
     private onClose: () => void = () => {},
   ) {
+    this.context = req.context
     const self = this
     // The CLI reads user messages from this generator for as long as the
     // session lives. It waits here between messages.
@@ -789,6 +821,7 @@ export class ClaudeSession {
     if (this.current) throw Error('Claude session is busy.')
     clearTimeout(this.idle)
     this.current = req
+    this.used = Date.now()
     this.turns++
     const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
     const stop = () => this.close()
@@ -881,9 +914,20 @@ export async function claudeAgent(req: AgentRequest): Promise<string> {
   }
   const thread = req.thread
   const live = claudeSessions.get(thread)
-  if (live && req.resume && live.key === key && !live.closed)
-    return live.send(req, req.followUp ?? req.prompt)
+  if (live && req.resume && live.key === key && !live.closed) {
+    let text = req.followUp ?? req.prompt
+    if ((req.context ?? '') !== (live.context ?? '')) {
+      text =
+        'Vector settings changed. These replace the earlier ones:\n' + (req.context ?? '') + '\n\n' + text
+      live.context = req.context
+    }
+    return live.send(req, text)
+  }
   live?.close()
+  // Each idle session holds a CLI process. Past the cap, close the one
+  // unused longest.
+  const idle = [...claudeSessions.values()].filter((s) => !s.busy).sort((a, b) => a.used - b.used)
+  while (claudeSessions.size >= claudeRuntime.maxSessions && idle.length) idle.shift()!.close()
   const session = new ClaudeSession(key, req, () => {
     if (claudeSessions.get(thread) === session) claudeSessions.delete(thread)
   })
@@ -901,7 +945,7 @@ export async function codexAgent(req: AgentRequest): Promise<string> {
   const result = await isolated((cwd) =>
     codex(cwd, deadline, {
       model: req.model,
-      system: req.system,
+      system: withContext(req),
       prompt: req.prompt,
       image: req.image,
       delta: req.delta,

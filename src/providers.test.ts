@@ -19,8 +19,14 @@ test('local vision streams with arbitrary split UTF-8 packets and no trailing ne
     calls.push(url)
     assert.equal(options.redirect, 'error')
     if (url.endsWith('/show'))
-      return Response.json({ details: { family: 'test' }, capabilities: ['completion', 'vision'] })
+      return Response.json({
+        details: { family: 'test' },
+        capabilities: ['completion', 'vision'],
+        model_info: { 'test.context_length': 131072 },
+      })
     const payload = JSON.parse(String(options.body))
+    // Ollama's small default window would drop most of the history silently.
+    assert.deepEqual(payload.options, { num_ctx: 16384 })
     assert.deepEqual(payload.messages, [
       { role: 'system', content: 'rules' },
       { role: 'user', content: 'question', images: ['AQI='] },

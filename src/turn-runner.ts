@@ -23,6 +23,21 @@ import type { CommandCheck } from './panels/contract.js'
 
 const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[truncated]' : s)
 
+// About three characters per token, leaving room for the system prompt and
+// the reply. Models without a known window keep the full budget.
+export function historyBudget(m: Model) {
+  return m.context ? Math.max(8000, Math.min(82000, (m.context - 4096) * 3)) : 82000
+}
+
+// Tool output keeps its start and its end. Build and test logs put the error
+// last, so cutting only the end loses the part that matters.
+export function clip(s: string, n: number) {
+  if (s.length <= n) return s
+  const marker = '\n[… ' + (s.length - n) + ' characters omitted …]\n'
+  const head = Math.floor((n - marker.length) * 0.4)
+  return s.slice(0, head) + marker + s.slice(s.length - (n - marker.length - head))
+}
+
 // A read returns at most this much at once. Longer files come in pages, so a
 // large file no longer fails and a small change doesn't cost the whole file.
 const pageChars = 32000
@@ -238,8 +253,17 @@ export async function runTurn(
       }
     }
   }
-  const prompt = (native: boolean) =>
-    systemPrompt({ p, t, m, lead, native, desktop: engine.desktop.owner === p.id, panels: !!engine.panels })
+  const prompt = (native: boolean, memory = true) =>
+    systemPrompt({
+      p,
+      t,
+      m,
+      lead,
+      native,
+      memory,
+      desktop: engine.desktop.owner === p.id,
+      panels: !!engine.panels,
+    })
   if (engine.agent && m.tools && nativeProviders.has(m.provider) && !engine.legacy.has(m.provider)) {
     try {
       return await nativeTurn(
@@ -247,7 +271,10 @@ export async function runTurn(
         p,
         t,
         m,
-        prompt(true) + '\n' + capability(p, t, true),
+        // Memory and the permission mode change mid-conversation. They travel
+        // apart from the system prompt so a change doesn't restart a session.
+        prompt(true, false),
+        'Shared memory: ' + p.memory + '\n' + capability(p, t, true),
         image,
         signal,
         perform,
@@ -296,7 +323,7 @@ export async function runTurn(
       const text = await engine.infer(
         m,
         system,
-        historyFor(t, t !== p.threads[0], m.id),
+        historyFor(t, t !== p.threads[0], m.id, historyBudget(m)),
         image,
         signal,
         streamProse((s) => engine.notify({ thread: t.id, text: s })),
@@ -334,7 +361,7 @@ export async function runTurn(
       })
       active.operation = undefined
       signal.throwIfAborted()
-      t.messages.push(msg('tool', cap(result, 33000), { privateTo: m.id, toolName: label }))
+      t.messages.push(msg('tool', clip(result, 33000), { privateTo: m.id, toolName: label }))
       progress.observe(request.name, about, result)
       engine.changed(p)
     }
@@ -352,6 +379,7 @@ async function nativeTurn(
   t: Thread,
   m: Model,
   system: string,
+  context: string,
   image: string | undefined,
   signal: AbortSignal,
   perform: (name: Action, args: any) => Promise<ToolOutput>,
@@ -385,7 +413,7 @@ async function nativeTurn(
       active.operation = name
       try {
         const out = await perform(name, args)
-        const result = cap(outputText(out), 33000)
+        const result = clip(outputText(out), 33000)
         t.messages.push(msg('tool', result, { privateTo: m.id, toolName: label }))
         progress.observe(name, about, result)
         return typeof out === 'string' ? result : { text: result, image: out.image }
@@ -414,6 +442,7 @@ async function nativeTurn(
     return await engine.agent!({
       model: m,
       system,
+      context,
       prompt: historyFor(t, t !== p.threads[0], m.id),
       image,
       tools,

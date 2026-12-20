@@ -89,13 +89,15 @@ test('command output is bounded and multiline private keys stay out of the live 
   let stream = ''
   const command =
     process.platform === 'win32'
-      ? "Write-Output '-----BEGIN PRIVATE KEY-----','sensitive','-----END PRIVATE KEY-----'; Write-Output ('x' * 80000)"
-      : "printf '%s\\n' '-----BEGIN PRIVATE KEY-----' 'sensitive' '-----END PRIVATE KEY-----'; printf '%80000s' x"
+      ? "Write-Output '-----BEGIN PRIVATE KEY-----','sensitive','-----END PRIVATE KEY-----'; Write-Output ('x' * 80000); Write-Output ('y' * 70000); Write-Output 'last line'"
+      : "printf '%s\\n' '-----BEGIN PRIVATE KEY-----' 'sensitive' '-----END PRIVATE KEY-----'; printf '%80000s\\n' x; printf '%70000s\\n' y; printf 'last line\\n'"
   const result = await tools.run(project, '', command, signal, (text) => (stream += text))
   assert.equal(stream, result)
   assert.doesNotMatch(result, /sensitive/)
-  assert.match(result, /output truncated/)
-  assert.ok(result.length < 66_000)
+  assert.match(result, /the middle is omitted/)
+  // The end of the output survives: errors and summaries come last.
+  assert.match(result, /KiB omitted\]\n[\s\S]*last line\n\n\[exit 0\]$/)
+  assert.ok(result.length < 84_000)
 })
 
 test('browser rejects file URLs and embedded credentials before launching', async (t) => {
