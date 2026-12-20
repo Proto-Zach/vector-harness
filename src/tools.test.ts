@@ -96,7 +96,7 @@ test('command output is bounded and multiline private keys stay out of the live 
   assert.doesNotMatch(result, /sensitive/)
   assert.match(result, /the middle is omitted/)
   // The end of the output survives: errors and summaries come last.
-  assert.match(result, /KiB omitted\]\n[\s\S]*last line\n\n\[exit 0\]$/)
+  assert.match(result, /KiB omitted\]\n[\s\S]*last line\r?\n\n\[exit 0\]$/)
   assert.ok(result.length < 84_000)
 })
 
