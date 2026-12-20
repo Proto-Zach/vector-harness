@@ -17,8 +17,23 @@ function apply(next: ModulesView) {
   return next
 }
 
+// When the module state can't be read (an older desktop app serving the web
+// client, say), show every tool and skip the wizard rather than not opening.
+const fallback = (): ModulesView => ({
+  setupDone: true,
+  version: '',
+  packaged: false,
+  modules: MODULES.map((m) => ({ id: m.id, enabled: true })),
+})
 export async function loadModules(): Promise<ModulesView> {
-  return apply(await window.room.call('modules', { op: 'state' }))
+  let next: ModulesView
+  try {
+    next = await window.room.call('modules', { op: 'state' })
+  } catch (e) {
+    if (current) throw e
+    next = fallback()
+  }
+  return apply(next)
 }
 export async function changeModules(op: string, data: Record<string, unknown> = {}): Promise<ModulesView> {
   return apply(await window.room.call('modules', { op, ...data }))
