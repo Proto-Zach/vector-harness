@@ -51,7 +51,11 @@ export function createTray(callbacks: TrayCallbacks) {
   const tray = new Tray(plane())
   // Electron 45 quotes each argument. Pass the directory as one argument,
   // without a trailing slash or literal quotation marks.
-  const launch = { path: process.execPath, args: [path.resolve(callbacks.home), '--background'] }
+  // The installed Vector.exe needs no app folder argument.
+  const launch = {
+    path: process.execPath,
+    args: app.isPackaged ? ['--background'] : [path.resolve(callbacks.home), '--background'],
+  }
   function loginItem() {
     // openAtLogin checks the AppUserModelID, but our entry is named Vector.
     // launchItems also reports whether Windows disabled it in Startup Apps.

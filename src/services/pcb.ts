@@ -8,8 +8,11 @@
 //
 // The circuit code runs in a child process (engines/pcb/worker.mjs), one job
 // per process, with a time limit. The engine's packages live in their own
-// folder and are installed from the panel, because they are large and pin
-// TypeScript 5 and zod 3, which conflict with Vector's own dependencies.
+// folder and are installed on demand (setup wizard, Settings > Modules or the
+// panel), because they are large and pin TypeScript 5 and zod 3, which
+// conflict with Vector's own dependencies. In a checkout the folder is
+// engines/pcb; the installed app copies engines/pcb from its resources into
+// %APPDATA%\Vector\engines\pcb, because Program Files is read-only.
 //
 // KiCad is optional. When kicad-cli is installed, `drc` exports the design to
 // KiCad and runs KiCad's design rule check, and `openKicad` opens the export
@@ -20,6 +23,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { appPaths, engineHome, packaged } from '../app-paths.js'
+import { npm } from '../modules/npm.js'
 import { registerService, type Service, type ServiceContext } from '../services.js'
 
 export const FORMATS = ['gerber', 'kicad', 'bom', 'pnp', 'svg', 'json'] as const
@@ -56,9 +61,36 @@ export type Placement = {
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-// out/services/pcb.js -> <app>/engines/pcb
+// The engine's package.json, lock and worker as shipped with this version.
+// out/services/pcb.js -> <checkout>/engines/pcb, or resources/engines/pcb.
+function templateDir() {
+  return packaged
+    ? path.join(appPaths.resources, 'engines', 'pcb')
+    : path.resolve(here, '..', '..', 'engines', 'pcb')
+}
 export function engineDir() {
-  return process.env.VECTOR_PCB_ENGINE || path.resolve(here, '..', '..', 'engines', 'pcb')
+  return process.env.VECTOR_PCB_ENGINE || (packaged ? engineHome('pcb') : templateDir())
+}
+const TEMPLATE = ['package.json', 'package-lock.json', 'worker.mjs']
+const same = (a: string, b: string) => {
+  try {
+    return fs.readFileSync(a).equals(fs.readFileSync(b))
+  } catch {
+    return false
+  }
+}
+// In the installed app, keeps the worker current after a Vector update and
+// says whether the installed packages still match this version's lock file.
+function current() {
+  const from = templateDir()
+  const to = engineDir()
+  if (from === to || process.env.VECTOR_PCB_ENGINE) return true
+  if (
+    fs.existsSync(path.join(to, 'worker.mjs')) &&
+    !same(path.join(from, 'worker.mjs'), path.join(to, 'worker.mjs'))
+  )
+    fs.copyFileSync(path.join(from, 'worker.mjs'), path.join(to, 'worker.mjs'))
+  return same(path.join(from, 'package-lock.json'), path.join(to, 'package-lock.json'))
 }
 export function engineInstalled() {
   return fs.existsSync(path.join(engineDir(), 'node_modules', 'tscircuit', 'package.json'))
@@ -148,8 +180,9 @@ function circuitPath(ctx: ServiceContext, file: unknown) {
 export function runJob(job: Record<string, unknown>, limit = BUILD_LIMIT): Promise<any> {
   if (!engineInstalled())
     return Promise.reject(
-      Error('The PCB engine is not installed. Open the PCB panel and choose Install engine.'),
+      Error('The PCB engine is not installed. Install it in Settings > Modules, or from the PCB panel.'),
     )
+  current()
   return new Promise((resolve, reject) => {
     const child = fork(path.join(engineDir(), 'worker.mjs'), [], {
       cwd: engineDir(),
@@ -329,28 +362,63 @@ export function openInKicad(ctx: ServiceContext, pcbFile: string) {
 }
 
 let installing: Promise<unknown> | undefined
+let installLine = ''
+let installError = ''
+let installProgress: number | undefined
 function install() {
-  installing ??= new Promise<void>((resolve, reject) => {
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
-    const child = spawn(npm, ['ci', '--no-audit', '--no-fund'], {
-      cwd: engineDir(),
-      windowsHide: true,
-      shell: process.platform === 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
+  installing ??= (async () => {
+    installError = ''
+    installLine = 'Preparing'
+    const dir = engineDir()
+    fs.mkdirSync(dir, { recursive: true })
+    if (dir !== templateDir() && !process.env.VECTOR_PCB_ENGINE)
+      for (const f of TEMPLATE) fs.copyFileSync(path.join(templateDir(), f), path.join(dir, f))
+    // Progress: one `http fetch GET 200 .../<name>/-/<file>.tgz` line per
+    // package in the lock file.
+    let total = 0
+    try {
+      total = Object.keys(
+        JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8')).packages ?? {},
+      ).length
+    } catch {}
+    let fetched = 0
+    installProgress = total ? 0 : undefined
+    const onLine = (line: string) => {
+      const got = /http fetch GET 200 \S*?registry\.npmjs\.org\/(\S+?)\/-\//.exec(line)
+      if (got) {
+        fetched++
+        installLine = 'Downloading ' + decodeURIComponent(got[1])
+        if (total) installProgress = Math.min(0.99, fetched / total)
+      } else if (/^npm (warn|error)/i.test(line) || /added \d+ packages/.test(line))
+        installLine = line.slice(0, 160)
+    }
+    try {
+      await npm(dir, ['ci', '--no-audit', '--no-fund', '--loglevel=http'], onLine)
+    } catch (e) {
+      throw Error(
+        'Installing the PCB engine failed:\n' + (e instanceof Error ? e.message : String(e)).slice(-3000),
+      )
+    }
+    if (!engineInstalled()) throw Error('Installing the PCB engine failed: tscircuit is missing afterwards.')
+  })()
+    .catch((e) => {
+      installError = e instanceof Error ? e.message : String(e)
+      throw e
     })
-    let log = ''
-    child.stdout.on('data', (d) => (log = (log + d).slice(-3000)))
-    child.stderr.on('data', (d) => (log = (log + d).slice(-3000)))
-    const timer = setTimeout(() => child.kill(), 20 * 60_000)
-    child.on('error', reject)
-    child.on('exit', (code) => {
-      clearTimeout(timer)
-      code === 0 && engineInstalled()
-        ? resolve()
-        : reject(Error('Installing the PCB engine failed:\n' + log.trim()))
+    .finally(() => {
+      installing = undefined
+      installLine = ''
+      installProgress = undefined
     })
-  }).finally(() => (installing = undefined))
   return installing
+}
+
+async function remove() {
+  if (installing) throw Error('The PCB engine is still installing.')
+  const dir = engineDir()
+  // A checkout keeps the template files and drops only the packages.
+  const target = dir === templateDir() ? path.join(dir, 'node_modules') : dir
+  await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 3 })
 }
 
 export const pcbService: Service = {
@@ -408,4 +476,25 @@ export const pcbService: Service = {
   },
 }
 
+pcbService.engine = {
+  status() {
+    const installed = engineInstalled()
+    const fresh = installed && current()
+    return {
+      installed,
+      busy: !!installing,
+      ...(installing && installProgress !== undefined ? { progress: installProgress } : {}),
+      ...(installing
+        ? { detail: installLine || 'Installing' }
+        : installed && !fresh
+          ? { detail: 'An update for the engine is available. Install again to get it.' }
+          : findKicadCli()
+            ? { detail: 'KiCad found for design rule checks.' }
+            : {}),
+      ...(installError && !installing ? { error: installError } : {}),
+    }
+  },
+  install,
+  remove,
+}
 registerService('pcb', pcbService)

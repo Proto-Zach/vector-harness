@@ -1,0 +1,230 @@
+/* Setup wizard and Settings > Modules (ModulesUI.tsx). */
+.modules {
+  display: grid;
+  gap: 8px;
+}
+.module-row,
+.wizard-module {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #1d1d1d;
+}
+.module-row.on,
+.wizard-module.on {
+  border-color: #464b5a;
+  background: #212226;
+}
+.module-row > .flex,
+.wizard-module > label {
+  gap: 11px;
+  align-items: center;
+}
+.wizard-module > label {
+  cursor: pointer;
+}
+.module-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--accent);
+  background: #95baff18;
+  flex-shrink: 0;
+}
+.module-title {
+  display: block;
+  font-weight: 600;
+}
+.module-desc {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.module-engine {
+  min-width: 0;
+  margin: 9px 0 0 43px;
+  padding-top: 8px;
+  border-top: 1px solid #2c2c2c;
+  font-size: 13px;
+}
+.module-engine > .flex {
+  gap: 8px;
+  align-items: center;
+}
+.module-status {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.module-status.ok {
+  color: #7fd1a6;
+}
+.module-detail {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 12.5px;
+  margin-top: 4px;
+}
+.module-error {
+  display: flex;
+  gap: 6px;
+  color: #f08c8c;
+  font-size: 12.5px;
+  margin-top: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.module-error svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.module-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: #333;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.module-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s;
+}
+.module-foot {
+  color: #7a7a7a;
+  font-size: 12px;
+  text-align: right;
+  margin: 4px 0 0;
+}
+button.small {
+  padding: 3px 9px;
+  font-size: 12.5px;
+  gap: 5px;
+  border-radius: 7px;
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+/* An on/off switch around a checkbox. */
+.switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.switch input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.switch span {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: #3a3a3a;
+  transition: background 0.15s;
+  pointer-events: none;
+}
+.switch span::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #d8d8d8;
+  transition: transform 0.15s;
+}
+.switch input:checked + span {
+  background: #5b84d6;
+}
+.switch input:checked + span::after {
+  transform: translateX(16px);
+  background: #fff;
+}
+.switch input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.switch input:disabled + span {
+  opacity: 0.5;
+}
+
+/* The wizard covers the whole window. */
+.wizard {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 30% 20%, #23283a 0, var(--bg) 60%);
+  -webkit-app-region: drag;
+}
+.wizard-card {
+  -webkit-app-region: no-drag;
+  width: min(760px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: 26px 28px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 20px 60px #0008;
+}
+.wizard-card h2 {
+  margin: 0 0 4px;
+}
+.wizard-welcome {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 18px 10px;
+}
+.wizard-welcome h1 {
+  margin: 6px 0 0;
+  font-size: 26px;
+}
+.wizard-welcome .desc {
+  max-width: 520px;
+  margin: 0 0 10px;
+}
+.wizard-logo {
+  color: #b5a7ff;
+}
+.wizard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.wizard-download {
+  margin: 8px 0 0 26px;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+  align-items: flex-start;
+}
+.wizard-actions {
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}

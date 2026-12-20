@@ -19,7 +19,9 @@ import { z } from 'zod'
 import type { Project, View } from '../shared.js'
 import { call } from '../ui-base.js'
 import type { Json, PanelHost, PanelReply, PanelRequest } from './contract.js'
-import { panelKind, panelKinds } from './registry.js'
+import { kindEnabled, panelKind, panelKinds } from './registry.js'
+import { moduleForPanel } from '../modules/catalog.js'
+import { showModules, useModules } from '../modules/client.js'
 
 import { desktop } from './context.js'
 export { WorkspaceCtx, desktop } from './context.js'
@@ -39,6 +41,10 @@ const newId = (kind: string) => kind + '-' + Date.now().toString(36) + (counter+
 function openPanel(api: DockviewApi, kind: string, state?: Json): string {
   const k = panelKind(kind)
   if (!k) throw Error('Unknown panel kind ' + kind + '. Call panel list for the kinds.')
+  if (!kindEnabled(kind)) {
+    const m = moduleForPanel(kind)
+    throw Error(`The ${m?.title ?? kind} module is turned off. The user can turn it on in Settings > Modules.`)
+  }
   if (k.singleton) {
     const existing = api.getPanel(kind)
     if (existing) {
@@ -128,7 +134,15 @@ function Frame(props: IDockviewPanelProps<Params>) {
     }),
     [props.api.id, project.p.id, kind],
   )
+  useModules()
   if (!k) return <div className="panel-note">This panel ({kind}) is not available in this version of Vector.</div>
+  if (!kindEnabled(kind))
+    return (
+      <div className="panel-note">
+        <p>{k.title} is part of the {moduleForPanel(kind)?.title ?? kind} module, which is turned off.</p>
+        <button onClick={showModules}>Manage modules</button>
+      </div>
+    )
   if (k.desktopOnly && !desktop)
     return <div className="panel-note">{k.title} panels open in the Vector desktop window.</div>
   const Component = k.component
@@ -317,6 +331,8 @@ async function answer(request: PanelRequest, api: DockviewApi | null): Promise<P
     const panel = api.getPanel(request.panel)
     if (!panel) throw Error('No panel ' + request.panel + '. Call panel list for open panels.')
     const k = panelKind((panel.params as Params).kind)
+    if (k && !kindEnabled(k.kind))
+      throw Error(`Panel ${panel.id} belongs to the ${moduleForPanel(k.kind)?.title} module, which is turned off.`)
     const command = k?.commands?.[request.name]
     if (!k || !command)
       throw Error(

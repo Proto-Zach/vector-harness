@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { redact } from './tools.js'
+import { unpacked } from './app-paths.js'
 type Target = { id: string; title: string; app: string }
 type Control = { id: string; op: 'press' | 'replace'; label: string }
-const helper = fileURLToPath(new URL('./Desktop.exe', import.meta.url))
+const helper = unpacked(fileURLToPath(new URL('./Desktop.exe', import.meta.url)))
 export function native(payload: Record<string, string>, signal?: AbortSignal): Promise<any> {
   return new Promise((resolve, reject) => {
     const child = execFile(

@@ -3,6 +3,7 @@ import { connectBrowser } from './web-client.js'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
   Boxes,
+  Puzzle,
   CircleHelp,
   Clock3,
   Ellipsis,
@@ -24,8 +25,10 @@ import {
 import { APP_NAME } from './brand.js'
 import { Workspace, WorkspaceCtx, suspendViews, type WorkspaceHandle } from './panels/workspace.js'
 import { panelKinds } from './panels/registry.js'
+import { useModules } from './modules/client.js'
+import { SetupWizard } from './ModulesUI.js'
 import type { View } from './shared.js'
-import { Ctx, call, errorText, Group, IconBtn, ProjectIcon, type Tab, type Modal } from './ui-base.js'
+import { Ctx, call, errorText, Group, IconBtn, Logo, ProjectIcon, type Tab, type Modal } from './ui-base.js'
 import { Chat } from './ui-chat.js'
 import { Dialogs, browser, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
@@ -46,14 +49,6 @@ const tabKinds: Record<Tab, string> = {
 }
 const compactLayout = matchMedia('(max-width: 839px)')
 const drawerLayout = matchMedia('(max-width: 959px)')
-function Logo({ size = 19 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-      <path fill="currentColor" d="M2 8.5 30 2 18 30l-4-12L2 8.5Z" />
-      <path stroke="#202020" strokeWidth="2" d="m13 19 16-16" />
-    </svg>
-  )
-}
 function App() {
   const [v, setView] = useState<View>(),
     [stream, setStream] = useState<Record<string, string>>({}),
@@ -76,6 +71,16 @@ function App() {
     plus = useRef<HTMLDivElement>(null),
     dock = useRef<WorkspaceHandle | null>(null),
     queued = useRef<string>('')
+  const mods = useModules(),
+    [wizard, setWizard] = useState<boolean>()
+  useEffect(() => {
+    if (mods && wizard === undefined) setWizard(!mods.setupDone && !browser)
+  }, [mods, wizard])
+  useEffect(() => {
+    const open = () => dialog('modules')
+    window.addEventListener('vector:modules', open)
+    return () => window.removeEventListener('vector:modules', open)
+  })
   const p = v?.project,
     t = p?.threads.find((x) => x.id === tid && x !== p.threads[0])
   const dialog = (name: Modal, id = '') => {
@@ -238,13 +243,14 @@ function App() {
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up, { once: true })
   }
-  if (!v)
+  if (!v || !mods)
     return (
       <div className="blank">
         <Logo size={34} />
         {toast || 'Opening ' + APP_NAME + '…'}
       </div>
     )
+  if (wizard) return <SetupWizard onDone={() => setWizard(false)} />
   const projects = (pinned: boolean) =>
     v.projects
       .filter((s) => s.pinned === pinned)
@@ -360,6 +366,9 @@ function App() {
                   <CircleHelp size={16} />
                   Guide
                 </button>
+                <IconBtn title="Modules" onClick={() => dialog('modules')}>
+                  <Puzzle size={16} />
+                </IconBtn>
                 {p && (
                   <IconBtn title="Project settings" onClick={() => dialog('settings')}>
                     <Settings size={16} />
@@ -510,6 +519,10 @@ function App() {
                                 </button>
                               ))}
                             <hr />
+                            <button onClick={() => dialog('modules')}>
+                              <Puzzle size={16} />
+                              Modules…
+                            </button>
                             <button
                               onClick={() => {
                                 setMenu(false)
