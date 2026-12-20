@@ -22,12 +22,14 @@ import { X509Certificate } from 'node:crypto'
 import { resumePoint, type Project } from './shared.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
+import { setLatexDataDir } from './services/latex.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 const page = path.join(home, 'dist', 'index.html')
 app.setName(APP_NAME)
 app.setAppUserModelId('local.vector.workbench')
 const dataDir = app.getPath('userData')
+setLatexDataDir(dataDir)
 const manual = new Map<string, AbortController>()
 const isolated = app.commandLine.hasSwitch('user-data-dir')
 const background = process.argv.includes('--background')

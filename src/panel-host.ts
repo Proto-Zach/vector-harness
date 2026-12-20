@@ -161,10 +161,13 @@ export class PanelHost {
       return Promise.reject(Error('This project is not open in the Vector window. Ask the user to select it.'))
     const id = randomUUID()
     return new Promise((resolve, reject) => {
+      // Commands can run real work (a LaTeX compile, a PCB build, a slice),
+      // so they get minutes; listing and opening panels should be instant.
+      const limit = request.op === 'command' && !request.check ? 10 * 60_000 : 20_000
       const timer = setTimeout(() => {
         this.pending.delete(id)
         reject(Error('The workspace did not answer.'))
-      }, 20000)
+      }, limit)
       this.pending.set(id, {
         timer,
         done: (r) => (r.ok ? resolve(r.value) : reject(Error(r.error || 'Panel request failed.'))),
