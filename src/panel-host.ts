@@ -187,10 +187,16 @@ export class PanelHost {
       return Promise.reject(Error('This project is not open in the Vector window. Ask the user to select it.'))
     const id = randomUUID()
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(Error('The workspace did not answer.'))
-      }, 20000)
+      // Commands can run real work (a build, a slice, a compile); checks, lists
+      // and opens only touch the screen.
+      const long = request.op === 'command' && !request.check
+      const timer = setTimeout(
+        () => {
+          this.pending.delete(id)
+          reject(Error(long ? 'The panel command did not finish within 10 minutes.' : 'The workspace did not answer.'))
+        },
+        long ? 10 * 60_000 : 20_000,
+      )
       this.pending.set(id, {
         timer,
         done: (r) => (r.ok ? resolve(r.value) : reject(Error(r.error || 'Panel request failed.'))),
