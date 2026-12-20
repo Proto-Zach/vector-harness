@@ -26,6 +26,9 @@ import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
 import { Modules } from './modules.js'
 import { appPaths, packaged, unpacked } from './app-paths.js'
+import { setLatexDataDir } from './services/latex.js'
+import './services/printer.js'
+import './services/slicer.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 // The window loads the app from vector://app/ instead of file://. A real
@@ -52,6 +55,7 @@ appPaths.data = dataDir
 appPaths.resources = process.resourcesPath
 appPaths.exe = process.execPath
 let modules: Modules
+setLatexDataDir(dataDir)
 const manual = new Map<string, AbortController>()
 const isolated = app.commandLine.hasSwitch('user-data-dir')
 const background = process.argv.includes('--background')
