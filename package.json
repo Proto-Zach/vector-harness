@@ -32,7 +32,6 @@
     "vega-embed": "^7.5.0",
     "vega-interpreter": "^2.3.3",
     "vega-lite": "^6.5.0",
-    "three": "^0.187.0",
     "yauzl": "^3.4.0",
     "zod": "^4.6.7"
   },
