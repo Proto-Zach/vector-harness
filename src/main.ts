@@ -22,6 +22,7 @@ import { X509Certificate } from 'node:crypto'
 import { resumePoint, type Project } from './shared.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
+import './services/printer.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 // The window loads the app from vector://app/ instead of file://. A real
