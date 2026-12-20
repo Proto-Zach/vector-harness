@@ -21,6 +21,8 @@ import { execFile } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
 import { resumePoint, type Project } from './shared.js'
 import './services/cad.js'
+import { PanelHost } from './panel-host.js'
+import { callService, disposeServices } from './services.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 const page = path.join(home, 'dist', 'index.html')
@@ -31,6 +33,7 @@ const manual = new Map<string, AbortController>()
 const isolated = app.commandLine.hasSwitch('user-data-dir')
 const background = process.argv.includes('--background')
 let web: Web, tray: ReturnType<typeof createTray>
+let panels: PanelHost | undefined
 let importer: ProjectImporter
 let checking: Promise<void> | undefined
 let nextRenewalCheck = 0
@@ -128,6 +131,9 @@ function quit() {
   web.close()
   for (const key of engine.active.keys()) engine.stop(key)
   closeClaudeSessions()
+  engine.panels = null
+  panels?.dispose()
+  void disposeServices()
   for (const c of manual.values()) c.abort()
   void Promise.race([engine.tools.cleanup(), new Promise((r) => setTimeout(r, 3500))]).finally(() => {
     if (!win.isDestroyed()) win.destroy()
@@ -299,6 +305,10 @@ async function dispatch(op: string, d: any, remote = false) {
     case 'approve':
       engine.approve(d.id, d.decision)
       return
+    case 'panelReply':
+      if (remote) throw Error('Panels answer from the desktop window.')
+      panels?.reply(d)
+      return
   }
   const p = engine.get(d.project)
   if (op.startsWith('schedule')) return scheduler.handle(op, d)
@@ -308,6 +318,11 @@ async function dispatch(op: string, d: any, remote = false) {
     return answer
   }
   switch (op) {
+    case 'browserView':
+      if (remote || !panels) throw Error('Browser panels run in the Vector desktop window.')
+      return panels.browser(d, p.id)
+    case 'service':
+      return callService(p, String(d.kind), String(d.op), d.data || {}, remote)
     case 'chatMode':
       return engine.setMode(p, engine.find(p, d.thread), d.mode, d.confirmed)
     case 'resume': {
@@ -511,6 +526,14 @@ async function open() {
     },
   })
   win.setMenu(null)
+  panels = new PanelHost(
+    win,
+    (e) => {
+      if (!closing && !win.isDestroyed()) win.webContents.send('activity', e)
+    },
+    () => engine.chosen,
+  )
+  engine.panels = panels.ask
   win.webContents.on('render-process-gone', (_, details) => {
     if (details.reason !== 'clean-exit') rendererFault('render-process-gone')
   })

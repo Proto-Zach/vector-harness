@@ -12,6 +12,7 @@ import { capability, effectiveMode, policy } from './permissions.js'
 import { historyFor, Pause, Progress, turnSteps, workerSteps } from './turn.js'
 import { systemPrompt } from './prompt.js'
 import type { Engine } from './engine.js'
+import type { CommandCheck } from './panels/contract.js'
 
 const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[truncated]' : s)
 
@@ -110,6 +111,8 @@ export async function runTurn(
         return 'Project memory updated.'
       case 'command':
         return engine.command(p, t, m, a.host || '', a.cmd, signal)
+      case 'panel':
+        return panelAction(engine, p, t, a, check)
       case 'browse': {
         if (engine.busyBrowser.has(p.id)) throw Error('Project browser is busy.')
         engine.busyBrowser.add(p.id)
@@ -134,7 +137,7 @@ export async function runTurn(
     }
   }
   const prompt = (native: boolean) =>
-    systemPrompt({ p, t, m, lead, native, desktop: engine.desktop.owner === p.id })
+    systemPrompt({ p, t, m, lead, native, desktop: engine.desktop.owner === p.id, panels: !!engine.panels })
   if (engine.agent && m.tools && nativeProviders.has(m.provider) && !engine.legacy.has(m.provider)) {
     try {
       return await nativeTurn(
@@ -265,6 +268,7 @@ async function nativeTurn(
     delegate: lead && p.team.length > 0,
     desktop: engine.desktop.owner === p.id,
     worker: !!t.parentId,
+    panels: !!engine.panels,
   })
   const live = (text: string, replace?: boolean) => engine.notify({ thread: t.id, text, replace })
   const tools: AgentTool[] = names.map((name) => ({
@@ -336,4 +340,39 @@ function limitPause(engine: Engine, t: Thread, limit: number) {
           '-step limit. Review its progress before continuing in this thread.'
       : 'Paused after ' + limit + ' steps. Continue for up to ' + limit + ' more steps.',
   )
+}
+
+// The panel tool. Listing, opening and view commands only change the screen.
+// A command that edits files or runs a process follows the write rules.
+async function panelAction(engine: Engine, p: Project, t: Thread, a: any, check: () => void): Promise<string> {
+  const bridge = engine.panels
+  if (!bridge) throw Error('Panels need the Vector desktop window.')
+  const text = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value, null, 1) ?? 'Done.')
+  if (a.action === 'list') return text(await bridge(p.id, { op: 'list' }))
+  if (a.action === 'open') {
+    if (!a.kind) throw Error('open needs kind. Call panel list for the kinds.')
+    return text(await bridge(p.id, { op: 'open', kind: a.kind, state: a.state }))
+  }
+  if (!a.panel || !a.name) throw Error('command needs panel and name. Call panel list first.')
+  const request = { op: 'command' as const, panel: a.panel, name: a.name, args: a.args ?? {} }
+  const plan = (await bridge(p.id, { ...request, check: true })) as CommandCheck
+  if (plan.effect !== 'view') {
+    const mode = effectiveMode(p, t)
+    const access =
+      plan.effect === 'edit' ? policy(p, t, 'write') : mode === 'plan' ? 'deny' : mode === 'full' ? 'allow' : 'ask'
+    if (access === 'deny')
+      throw new Pause('Plan mode blocked panel ' + a.name + '. Continue with a plan or choose an editing mode.')
+    if (access === 'ask') {
+      await engine.ask(
+        p,
+        t,
+        plan.title + ' · ' + a.name + '?',
+        JSON.stringify(request.args, null, 1) +
+          (plan.effect === 'share' ? '\n\nWhat this panel shows will be shared with the model provider.' : ''),
+      )
+      check()
+    }
+    if (plan.effect === 'share') t.sensitive = true
+  }
+  return text(await bridge(p.id, request))
 }
