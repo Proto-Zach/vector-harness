@@ -134,7 +134,8 @@ export type View = {
   approvals: Approval[]
   active: string[]
 }
-export type Live = { thread: string; text: string; replace?: boolean }
+// output: a running command's own output, shown apart from what the agent says.
+export type Live = { thread: string; text: string; replace?: boolean; output?: boolean }
 export type Bridge = {
   call: (op: string, data?: Record<string, unknown>) => Promise<any>
   subscribe: (callback: (event: Live | null) => void) => () => void

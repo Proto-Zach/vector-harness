@@ -72,6 +72,26 @@ function ApprovalActions({ approval, detail = false }: { approval: Approval; det
   )
 }
 
+// A running command's output: a short box that follows the newest lines.
+// Only the end is kept, so a noisy command can't flood the chat.
+function CommandOutput({ text }: { text: string }) {
+  const box = useRef<HTMLPreElement>(null)
+  const start = text.length - 8000,
+    cut = start > 0 ? text.indexOf('\n', start) : -1
+  const shown = start > 0 ? '…\n' + text.slice(cut < 0 ? start : cut + 1) : text
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [shown])
+  return (
+    <div className="command-live">
+      <small className="dim">Command output</small>
+      <pre ref={box} className="mono">
+        {shown}
+      </pre>
+    </div>
+  )
+}
+
 function ThreadCard({ thread }: { thread: Thread }) {
   const { v, go } = useRoom()
   const approval = v.approvals.find((a) => a.thread === thread.id)
@@ -260,14 +280,15 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
     stick = useRef(true)
   const model = v.models.find((m) => m.id === t.model)
   const active = v.active.includes(t.id),
-    live = active && stream[t.id]
+    live = active && stream[t.id],
+    output = active && stream['out:' + t.id]
   const pending = v.approvals.filter((a) => a.thread === t.id)
   const paused = resumePoint(t)
   const activity = lead ? p.threads.map((thread) => thread.state + thread.messages.length).join() : null
   useLayoutEffect(() => {
     const s = scroll.current
     if (stick.current && s) s.scrollTop = s.scrollHeight
-  }, [t.messages.length, t.state, live, activity, pending.length])
+  }, [t.messages.length, t.state, live, output, activity, pending.length])
   useLayoutEffect(() => {
     const el = input.current
     if (el) {
@@ -391,6 +412,7 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
               <Entry key={m.id} m={m} />
             ))}
             {live && <Entry m={{ role: 'agent', model: t.model, id: 'live', at: Date.now(), text: live }} />}
+            {output && <CommandOutput text={output} />}
             {pending.map((a) => (
               <ApprovalActions key={a.id} approval={a} detail />
             ))}
