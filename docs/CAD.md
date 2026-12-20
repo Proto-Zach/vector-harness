@@ -48,7 +48,7 @@ Through the workspace `panel` tool: `guide`, `open`, `new`, `get`, `replace`,
 `inspect` (faces/edges with selector-ready data), `analyze` (printability),
 `flex` (rebuild across parameter values), `interference` (body overlap),
 `snapshot` (viewport PNG),
-`view` (camera preset, then `panel capture` to look), `rollback`, `export`
+`view` (camera preset), `rollback`, `export`
 (`stl`, `3mf`, `step`). Every edit answers with the build summary.
 
 The agent guide includes a modeling workflow adapted from
