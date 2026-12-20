@@ -56,7 +56,8 @@ const call = (req: AgentRequest, name: string, args: object) => {
   return found.run(args).then(outputText)
 }
 // The full result, image included.
-const callRaw = (req: AgentRequest, name: string, args: object) => req.tools.find((x) => x.name === name)!.run(args)
+const callRaw = (req: AgentRequest, name: string, args: object) =>
+  req.tools.find((x) => x.name === name)!.run(args)
 async function pending(app: Engine) {
   for (let i = 0; i < 100; i++) {
     const item = app.view().approvals[0]
@@ -306,6 +307,50 @@ test('one Claude process serves a thread across messages and restarts when it mu
   assert.equal(claudeSessions.has('t1'), false)
 })
 
+test('a memory or mode change reaches a live Claude session as a message', async (t) => {
+  const real = { ...claudeRuntime }
+  t.after(() => {
+    Object.assign(claudeRuntime, real)
+    closeClaudeSessions()
+  })
+  const log = fakeClaude()
+  let options: any
+  const query = claudeRuntime.query
+  claudeRuntime.query = (params) => {
+    options = params.options
+    return query(params)
+  }
+  await claudeAgent(request({ context: 'Shared memory: a' }))
+  assert.match(options.systemPrompt, /^system\nShared memory: a$/)
+  await claudeAgent(request({ context: 'Shared memory: a', resume: true, followUp: 'same' }))
+  await claudeAgent(request({ context: 'Shared memory: a\nb', resume: true, followUp: 'changed' }))
+  assert.equal(log.started, 1)
+  assert.equal(log.prompts[1], 'same')
+  assert.equal(
+    log.prompts[2],
+    'Vector settings changed. These replace the earlier ones:\nShared memory: a\nb\n\nchanged',
+  )
+  await claudeAgent(request({ context: 'Shared memory: a\nb', resume: true, followUp: 'again' }))
+  assert.equal(log.prompts[3], 'again')
+})
+
+test('idle Claude sessions past the cap close, least recently used first', async (t) => {
+  const real = { ...claudeRuntime }
+  t.after(() => {
+    Object.assign(claudeRuntime, real)
+    closeClaudeSessions()
+  })
+  fakeClaude()
+  claudeRuntime.maxSessions = 2
+  await claudeAgent(request({ thread: 'a' }))
+  await delay(2)
+  await claudeAgent(request({ thread: 'b' }))
+  await delay(2)
+  await claudeAgent(request({ thread: 'a', resume: true, followUp: 'touch' }))
+  await claudeAgent(request({ thread: 'c' }))
+  assert.deepEqual([...claudeSessions.keys()].sort(), ['a', 'c'])
+})
+
 // A stand-in for the Codex App Server: answers the JSON-RPC handshake, then
 // runs one turn that calls a Vector tool and finishes with the tool's output.
 function fakeCodex(options: { rejectTools?: boolean } = {}) {
@@ -459,7 +504,7 @@ test('native Plan mode pauses the turn and stops the provider', async (t) => {
   assert.equal(read(p, 'note.md').text, 'original')
   assert.ok(lead.messages.at(-1)?.checkpoint)
   // The mode and step budget reach the provider.
-  assert.match(seen!.system, /Current Vector mode: Plan/)
+  assert.match(seen!.context!, /Current Vector mode: Plan/)
   assert.equal(seen!.maxTurns, 40)
 })
 

@@ -20,7 +20,9 @@ function checkpoint(m: Message) {
 
 // Keep the original assignment and the latest instruction. Spend the remaining
 // budget on decisions and results, without changing what the user sees on disk.
-export function historyFor(t: Thread, worker: boolean, model: string) {
+// budget is in characters. A local model with a small window gets less, so the
+// goal and the latest results aren't the part its runtime silently drops.
+export function historyFor(t: Thread, worker: boolean, model: string, budget = 82000) {
   const messages = t.messages.filter((x) => !x.privateTo || x.privateTo === model)
   const goal = messages.findLastIndex((x) => x.role === 'user' || (worker && x.role === 'handoff'))
   let origin = goal
@@ -31,21 +33,22 @@ export function historyFor(t: Thread, worker: boolean, model: string) {
   }
   const first = worker ? messages.findIndex((x) => x.role === 'handoff' || x.role === 'user') : -1
   const chosen = new Map<number, string>()
-  let left = 82000
+  let left = budget
+  const scale = budget / 82000
   function include(i: number, max: number) {
     if (i < 0 || left < 100 || chosen.has(i)) return
     const m = messages[i]
     const label = m.toolName ? '[' + m.toolName + '] ' : ''
-    const content = excerpt(label + m.text, Math.min(max, left))
+    const content = excerpt(label + m.text, Math.floor(Math.min(max, left)))
     chosen.set(i, content)
     left -= content.length
   }
-  include(goal, 33000)
-  if (origin !== goal) include(origin, 16000)
-  include(first, 16000)
+  include(goal, 33000 * scale)
+  if (origin !== goal) include(origin, 16000 * scale)
+  include(first, 16000 * scale)
   const recent = messages.findLastIndex((m) => m.role === 'tool')
   if (recent > goal || (goal > 0 && checkpoint(messages[goal - 1])))
-    include(recent, Math.min(33000, left - 8000))
+    include(recent, Math.min(33000 * scale, left - 8000 * scale))
   const lower = Math.max(0, messages.length - 160)
   for (let i = messages.length - 1; i >= lower; i--) {
     const role = messages[i].role

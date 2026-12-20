@@ -25,6 +25,8 @@ export type Model = {
   model: string
   vision: boolean
   tools: boolean
+  // The context window Vector uses, in tokens, when it is known (local models).
+  context?: number
 }
 export type Message = {
   id: string

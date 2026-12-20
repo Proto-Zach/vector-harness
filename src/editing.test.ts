@@ -125,3 +125,22 @@ test('helpers: CRLF edits, paging and plan mode', () => {
   assert.equal(policy(p, t, 'edit'), 'deny')
   assert.notEqual(policy(p, t, 'search'), 'deny')
 })
+
+test('tool output keeps its end, and small local windows get a smaller history', async () => {
+  const { clip, historyBudget } = await import('./turn-runner.js')
+  const out = clip('a'.repeat(50000) + 'ERROR at the end', 1000)
+  assert.ok(out.length <= 1000)
+  assert.match(out, /characters omitted/)
+  assert.match(out, /ERROR at the end$/)
+  const local = {
+    id: 'ollama:x',
+    provider: 'ollama' as const,
+    label: 'x',
+    model: 'x',
+    vision: false,
+    tools: false,
+  }
+  assert.equal(historyBudget(local), 82000)
+  assert.equal(historyBudget({ ...local, context: 8192 }), 12288)
+  assert.equal(historyBudget({ ...local, context: 16384 }), 36864)
+})

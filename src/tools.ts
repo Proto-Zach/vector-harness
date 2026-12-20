@@ -9,6 +9,7 @@ import type { Project } from './shared.js'
 const windows = process.platform === 'win32'
 const system = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
 const maxOutput = 64 * 1024
+const tailOutput = 16 * 1024
 
 // This is a best-effort filter. The sharing prompt is the privacy boundary.
 export function redact(text: string): string {
@@ -217,10 +218,22 @@ export class Tools {
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       let output = '',
+        tail = '',
+        omitted = 0,
         received = 0,
         limited = false,
         finished = false,
         reason = ''
+      // Past the limit, keep only the last lines: errors and summaries come last.
+      const keep = (text: string) => {
+        tail += text
+        if (tail.length > tailOutput) {
+          const cut = tail.indexOf('\n', tail.length - tailOutput)
+          const at = cut < 0 ? tail.length - tailOutput : cut + 1
+          omitted += at
+          tail = tail.slice(at)
+        }
+      }
       const emit = (text: string) => {
         if (finished || reason || !text) return
         output += text
@@ -237,16 +250,16 @@ export class Tools {
               inKey = false
               emit('[private key hidden]\n')
             }
-          } else emit(redact(s))
+          } else if (limited) keep(redact(s))
+          else emit(redact(s))
         }
         stream.setEncoding('utf8')
         stream.on('data', (s: string) => {
-          if (limited || finished) return
+          if (finished) return
           received += Buffer.byteLength(s)
-          if (received > maxOutput) {
+          if (!limited && received > maxOutput) {
             limited = true
-            emit('\n[output truncated at 64 KiB]\n')
-            return
+            emit('\n[output over 64 KiB: the middle is omitted, the end follows when the command exits]\n')
           }
           rest += s
           const lines = rest.split('\n')
@@ -254,7 +267,7 @@ export class Tools {
           for (const l of lines) line(l + '\n')
         })
         return () => {
-          if (rest && !limited) line(rest)
+          if (rest) line(rest)
         }
       })
       let watchdog: NodeJS.Timeout | undefined
@@ -302,6 +315,7 @@ export class Tools {
           return
         }
         for (const flush of flushers) flush()
+        if (limited) emit((omitted ? '[' + Math.ceil(omitted / 1024) + ' KiB omitted]\n' : '') + tail)
         emit('\n[exit ' + (code ?? sig) + ']')
         release()
         resolve(output)
