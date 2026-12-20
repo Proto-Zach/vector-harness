@@ -2,11 +2,18 @@
 // that drive them. The native loop hands the provider real tools; the JSON
 // loop parses a Vector action out of each reply. Both share `perform`, so
 // approvals, path checks, modes and loop detection are identical.
-import { msg, listFiles, read, projectPath } from './store.js'
+import { msg, listFiles, read, projectPath, searchFiles } from './store.js'
 import { streamProse } from './conversation.js'
 import type { Model, Project, Thread } from './shared.js'
 import { connectTools, offered, parseAction, subject, type Action } from './actions.js'
-import { nativeProviders, NativeUnsupported, StepLimit, outputText, type AgentTool, type ToolOutput } from './providers.js'
+import {
+  nativeProviders,
+  NativeUnsupported,
+  StepLimit,
+  outputText,
+  type AgentTool,
+  type ToolOutput,
+} from './providers.js'
 import { redact } from './tools.js'
 import { capability, effectiveMode, policy } from './permissions.js'
 import { historyFor, Pause, Progress, turnSteps, workerSteps } from './turn.js'
@@ -15,6 +22,68 @@ import type { Engine } from './engine.js'
 import type { CommandCheck } from './panels/contract.js'
 
 const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[truncated]' : s)
+
+// A read returns at most this much at once. Longer files come in pages, so a
+// large file no longer fails and a small change doesn't cost the whole file.
+const pageChars = 32000
+const pageLines = 2000
+export function page(text: string, offset?: number, limit?: number) {
+  if (!offset && !limit && text.length <= pageChars) return text
+  const lines = text.split('\n')
+  const first = Math.min(Math.max(1, offset ?? 1), lines.length)
+  const out: string[] = []
+  let size = 0
+  for (let i = first - 1; i < lines.length && out.length < (limit ?? pageLines); i++) {
+    const line = lines[i].length > pageChars ? lines[i].slice(0, pageChars) + ' [line cut]' : lines[i]
+    if (out.length && size + line.length + 1 > pageChars) break
+    out.push(line)
+    size += line.length + 1
+  }
+  const last = first + out.length - 1
+  const header =
+    '[Lines ' +
+    first +
+    '-' +
+    last +
+    ' of ' +
+    lines.length +
+    '.' +
+    (last < lines.length ? ' Read on with offset ' + (last + 1) + '.' : '') +
+    ']'
+  return header + '\n' + out.join('\n')
+}
+
+// Replace old with new in a file's text. Files saved on Windows often use CRLF
+// while models write LF, so a miss is retried with CRLF line endings.
+export function applyEdit(text: string, old: string, next: string, all: boolean) {
+  const crlf = !text.includes(old) && text.includes('\r\n') && old.includes('\n')
+  if (crlf) {
+    old = old.replace(/\r?\n/g, '\r\n')
+    next = next.replace(/\r?\n/g, '\r\n')
+  }
+  const replaced = text.split(old).length - 1
+  if (!replaced)
+    throw Error(
+      'old was not found. Read the file again and copy the exact text, including whitespace and indentation.',
+    )
+  if (replaced > 1 && !all)
+    throw Error(
+      'old matches ' +
+        replaced +
+        ' places. Include more surrounding lines so it matches once, or set all to true.',
+    )
+  return { text: all ? text.split(old).join(next) : text.replace(old, () => next), replaced }
+}
+
+// What an approval card shows for an edit.
+function diffPreview(old: string, next: string) {
+  const mark = (s: string, sign: string) =>
+    cap(s, 4000)
+      .split('\n')
+      .map((l) => sign + ' ' + l)
+      .join('\n')
+  return mark(old, '-') + '\n' + mark(next, '+')
+}
 
 export async function runTurn(
   engine: Engine,
@@ -26,6 +95,8 @@ export async function runTurn(
 ) {
   const lead = t === p.threads[0] && p.auto
   const versions = new Map<string, string>()
+  // Files read only in part, which write may not replace wholesale.
+  const partial = new Set<string>()
   const run = engine.active.get(t.id)!
   const limit = run.parent ? workerSteps : turnSteps
   const progress = new Progress()
@@ -41,7 +112,7 @@ export async function runTurn(
     if (access === 'deny')
       throw new Pause('Plan mode blocked ' + name + '. Continue with a plan or choose an editing mode.')
     progress.before(name, a)
-    const file = name === 'read' || name === 'write' ? projectPath(a.file) : ''
+    const file = name === 'read' || name === 'write' || name === 'edit' ? projectPath(a.file) : ''
     switch (name) {
       case 'desktop': {
         const body = await engine.desktop.request(p.id, a, signal, (title, detail) =>
@@ -70,13 +141,24 @@ export async function runTurn(
         return 'Noted on the task board.'
       case 'list':
       case 'read':
+      case 'search':
+      case 'edit':
       case 'write': {
         if (access === 'ask') {
+          const what = name === 'list' || name === 'search' ? 'folder' : 'file'
+          const detail =
+            name === 'write'
+              ? file + '\n\n' + a.text
+              : name === 'edit'
+                ? file + '\n\n' + diffPreview(a.old, a.new) + (a.all ? '\n\n(every match)' : '')
+                : name === 'search'
+                  ? (a.folder || '.') + '\n\nPattern: ' + a.pattern
+                  : file || a.folder || '.'
           const answer = await engine.ask(
             p,
             t,
-            name + ' project ' + (name === 'list' ? 'folder' : 'file') + '?',
-            (file || a.folder || '.') + (name === 'write' ? '\n\n' + a.text : ''),
+            name + ' project ' + what + '?',
+            detail,
             !t.parentId && effectiveMode(p, t) === 'auto'
               ? 'Allow project reads and edits for this chat and its workers'
               : undefined,
@@ -91,17 +173,37 @@ export async function runTurn(
               .map((d) => d.path + (d.dir ? '/' : ''))
               .join('\n') || 'No visible files in this folder.'
           )
+        if (name === 'search') return searchFiles(p, a.pattern, a.folder)
         if (name === 'read') {
           const r = read(p, file)
-          if (r.text.length > 32000) throw Error('Choose a file under 32,000 characters for agent editing.')
           versions.set(file, r.hash)
-          return r.hash === 'new' ? 'File does not exist.' : r.text
+          if (r.hash === 'new') return 'File does not exist.'
+          const shown = page(r.text, a.offset, a.limit)
+          if (shown === r.text) partial.delete(file)
+          else partial.add(file)
+          return shown
         }
-        const next = engine.store.write(p, file, a.text, versions.get(file) ?? 'new')
+        // A file seen only in pages can't be safely replaced from what was seen.
+        if (name === 'write' && partial.has(file) && read(p, file).hash !== 'new')
+          throw Error('Only part of ' + file + ' was read. Change it with edit instead of replacing it.')
+        let text = a.text
+        let replaced = 0
+        if (name === 'edit') {
+          const known = versions.get(file)
+          const current = read(p, file)
+          if (current.hash === 'new') throw Error('File does not exist. Use write to create it.')
+          if (!known) throw Error('Read ' + file + ' before editing it.')
+          if (current.hash !== known)
+            throw Error('File changed since it was read. Read it again before editing.')
+          ;({ text, replaced } = applyEdit(current.text, a.old, a.new, !!a.all))
+        }
+        const next = engine.store.write(p, file, text, versions.get(file) ?? 'new')
         versions.set(file, next)
         t.messages.push(msg('notice', 'Saved ' + file, { file }))
         engine.changed(p)
-        return 'Saved ' + file
+        return name === 'edit'
+          ? 'Edited ' + file + (replaced > 1 ? ' (' + replaced + ' replacements)' : '')
+          : 'Saved ' + file
       }
       case 'memory':
         await engine.ask(p, t, 'Add to shared project memory?', a.note)
@@ -355,7 +457,8 @@ async function panelAction(
 ): Promise<ToolOutput> {
   const bridge = engine.panels
   if (!bridge) throw Error('Panels need the Vector desktop window.')
-  const text = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value, null, 1) ?? 'Done.')
+  const text = (value: unknown) =>
+    typeof value === 'string' ? value : (JSON.stringify(value, null, 1) ?? 'Done.')
   if (a.action === 'list') return text(await bridge(p.id, { op: 'list' }))
   if (a.action === 'open') {
     if (!a.kind) throw Error('open needs kind. Call panel list for the kinds.')
@@ -367,16 +470,26 @@ async function panelAction(
   if (plan.effect !== 'view') {
     const mode = effectiveMode(p, t)
     const access =
-      plan.effect === 'edit' ? policy(p, t, 'write') : mode === 'plan' ? 'deny' : mode === 'full' ? 'allow' : 'ask'
+      plan.effect === 'edit'
+        ? policy(p, t, 'write')
+        : mode === 'plan'
+          ? 'deny'
+          : mode === 'full'
+            ? 'allow'
+            : 'ask'
     if (access === 'deny')
-      throw new Pause('Plan mode blocked panel ' + a.name + '. Continue with a plan or choose an editing mode.')
+      throw new Pause(
+        'Plan mode blocked panel ' + a.name + '. Continue with a plan or choose an editing mode.',
+      )
     if (access === 'ask') {
       await engine.ask(
         p,
         t,
         plan.title + ' · ' + a.name + '?',
         JSON.stringify(request.args, null, 1) +
-          (plan.effect === 'share' ? '\n\nWhat this panel shows will be shared with the model provider.' : ''),
+          (plan.effect === 'share'
+            ? '\n\nWhat this panel shows will be shared with the model provider.'
+            : ''),
       )
       check()
     }

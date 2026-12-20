@@ -131,7 +131,7 @@ test('only the coordinator gets delegate, and local models keep the legacy loop'
   p.auto = true
   p.team = ['claude']
   await app.run(p, lead, 'with a team')
-  assert.deepEqual(offered[0], ['list', 'read', 'write', 'memory', 'command', 'browse'])
+  assert.deepEqual(offered[0], ['list', 'read', 'search', 'edit', 'write', 'memory', 'command', 'browse'])
   assert.ok(offered[1].includes('delegate'))
   lead.model = 'codex'
   await app.run(p, lead, 'codex turn')

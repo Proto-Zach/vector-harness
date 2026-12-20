@@ -16,7 +16,7 @@ The UI talks to the desktop process through a small request interface (`shared.t
 
 `turn-runner.ts` holds one model turn. It has three parts:
 
-- **`perform`** runs a single tool call: list, read, write, command, browse, memory, desktop, delegate, team, ask_lead or progress. Every safety check lives here or in the engine methods it calls: path checks, approvals, permission modes and the loop detector. Because both loops go through `perform`, the rules are identical whichever loop runs.
+- **`perform`** runs a single tool call: list, read, search, edit, write, command, browse, memory, desktop, delegate, team, ask_lead or progress. Every safety check lives here or in the engine methods it calls: path checks, approvals, permission modes and the loop detector. Because both loops go through `perform`, the rules are identical whichever loop runs.
 - **The native loop (`nativeTurn`)** is used for Claude and Codex. Vector gives the provider its tools as real tool definitions, and the provider runs its own multi-step loop, calling back into `perform` for each tool. One provider process handles the whole turn. For Claude the session stays alive between messages (see section 4), so later messages only send the new text.
 - **The JSON loop** is the fallback for local Ollama models, or if a provider refuses native tools. Vector asks the model to reply with a JSON object such as `{"vector":1,"tool":"read","args":{...}}`, runs it, appends the result and asks again. Each round is a fresh request with the history rebuilt by `historyFor` (`turn.ts`).
 
@@ -29,6 +29,8 @@ The UI talks to the desktop process through a small request interface (`shared.t
 - `descriptions` is what the native loop shows the model.
 - `signatures` is the compact form listed in the JSON loop's prompt.
 - `offered()` decides which tools a turn gets. Only a team coordinator gets delegate and team, only workers get progress and ask_lead, and desktop appears only while a window is shared.
+
+File tools are built to keep turns cheap. `read` pages long files (`offset`, `limit`) instead of returning them whole, `search` finds code with a regular expression, and `edit` replaces one exact piece of text so a one-line change doesn't make the model rewrite the whole file. `write` is for new files and full rewrites, and it refuses to replace a file the model has only seen part of.
 
 `prompt.ts` builds the system prompt from those pieces. TypeScript requires a description and a signature for every tool, so a new tool can't be half-added.
 

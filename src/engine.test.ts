@@ -288,7 +288,7 @@ test('worker approval, interruption and normal streaming stay distinct', async (
 test('usage totals survive restart without storing prompts or summing plan percentages', async (t) => {
   const { app, p, lead, root } = fixture(t)
   app.infer = async (_m, _s, _p, _i, _sig, _delta, usage) => {
-    usage?.({ inputTokens: 17, outputTokens: 6 })
+    usage?.({ inputTokens: 17, outputTokens: 6, cacheReadTokens: 10, cacheWriteTokens: 4 })
     return 'OK'
   }
   const snap = { codex: [{ label: '7-day', usedPercent: 20 }] }
@@ -299,7 +299,7 @@ test('usage totals survive restart without storing prompts or summing plan perce
   const reopened = new Store(join(root, '..', 'workspace.sqlite'))
   const restored = new Engine(reopened, app.tools, () => {})
   assert.deepEqual(restored.view().usage?.codex?.models, [
-    { label: 'Codex · Default', inputTokens: 34, outputTokens: 12 },
+    { label: 'Codex · Default', inputTokens: 34, outputTokens: 12, cacheReadTokens: 20, cacheWriteTokens: 8 },
   ])
   reopened.db.close()
 })

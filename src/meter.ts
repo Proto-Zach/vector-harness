@@ -11,13 +11,22 @@ export class Meter {
         provider TEXT, model TEXT, label TEXT, started INTEGER,
         input INTEGER, output INTEGER, PRIMARY KEY(provider,model)
     )`)
+    // Added with prompt-cache metrics. Older databases gain the columns here.
+    const columns = new Set(
+      db
+        .prepare('PRAGMA table_info(model_usage)')
+        .all()
+        .map((c) => String(c.name)),
+    )
+    for (const name of ['cache_read', 'cache_write'])
+      if (!columns.has(name)) db.exec(`ALTER TABLE model_usage ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0`)
     this.load()
   }
   private load() {
     for (const provider of ['codex', 'claude'] as const) {
       const rows = this.db
         .prepare(
-          'SELECT label,started,input,output FROM model_usage WHERE provider=? ORDER BY input+output DESC',
+          'SELECT label,started,input,output,cache_read,cache_write FROM model_usage WHERE provider=? ORDER BY input+output DESC',
         )
         .all(provider)
       this.usage[provider] = {
@@ -27,6 +36,8 @@ export class Meter {
           label: String(r.label),
           inputTokens: Number(r.input),
           outputTokens: Number(r.output),
+          cacheReadTokens: Number(r.cache_read),
+          cacheWriteTokens: Number(r.cache_write),
         })),
       }
     }
@@ -52,19 +63,33 @@ export class Meter {
       item.windows = report.windows
       item.checkedAt = Date.now()
     }
-    const { inputTokens = 0, outputTokens = 0 } = report
+    const { inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0 } = report
     if (
-      ![inputTokens, outputTokens].every((v) => Number.isSafeInteger(v) && v >= 0) ||
-      !(inputTokens + outputTokens)
+      ![inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens].every(
+        (v) => Number.isSafeInteger(v) && v >= 0,
+      ) ||
+      !(inputTokens + outputTokens) ||
+      cacheReadTokens + cacheWriteTokens > inputTokens
     )
       return
     this.db
       .prepare(
-        `INSERT INTO model_usage VALUES(?,?,?,?,?,?)
+        `INSERT INTO model_usage(provider,model,label,started,input,output,cache_read,cache_write)
+      VALUES(?,?,?,?,?,?,?,?)
       ON CONFLICT(provider,model) DO UPDATE SET
-        input=input+excluded.input,output=output+excluded.output`,
+        input=input+excluded.input,output=output+excluded.output,
+        cache_read=cache_read+excluded.cache_read,cache_write=cache_write+excluded.cache_write`,
       )
-      .run(provider, model.id, model.label, Date.now(), inputTokens, outputTokens)
+      .run(
+        provider,
+        model.id,
+        model.label,
+        Date.now(),
+        inputTokens,
+        outputTokens,
+        cacheReadTokens,
+        cacheWriteTokens,
+      )
     this.load()
   }
 }

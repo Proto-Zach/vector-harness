@@ -105,6 +105,70 @@ export function listFiles(p: Project, folder = '') {
     .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))
     .slice(0, 500)
 }
+// Folders that hold generated or third-party files. Searching them wastes
+// tokens on matches the agent should not edit.
+const generated = /^(?:node_modules|dist|build|out|target|coverage|__pycache__|\.venv|venv|\.next|\.cache)$/i
+// Search project text files for a regular expression, without a shell. Hidden
+// and credential files are skipped as in listFiles, and links are never followed.
+export function searchFiles(p: Project, pattern: string, folder = '') {
+  let re: RegExp
+  try {
+    re = new RegExp(pattern)
+  } catch {
+    re = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  }
+  folder = projectPath(folder, true)
+  const start = resolveFile(p.root, folder, true)
+  if (!fs.statSync(start, { throwIfNoEntry: false })?.isDirectory())
+    throw Error('Folder not found. List "." to see the available project folders.')
+  const matches: string[] = []
+  let files = 0
+  let bytes = 0
+  let more = false
+  const walk = (dir: string, rel: string) => {
+    for (const d of fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name))) {
+      if (more) return
+      if (hidden.test(d.name) || d.isSymbolicLink()) continue
+      const child = rel ? rel + '/' + d.name : d.name
+      if (d.isDirectory()) {
+        if (!generated.test(d.name)) walk(path.join(dir, d.name), child)
+        continue
+      }
+      if (!d.isFile()) continue
+      const f = path.join(dir, d.name)
+      const st = fs.statSync(f)
+      if (st.size > 1024 * 1024 || st.nlink !== 1) continue
+      if (++files > 5000 || (bytes += st.size) > 32 * 1024 * 1024) {
+        more = true
+        return
+      }
+      const b = fs.readFileSync(f)
+      if (b.includes(0)) continue
+      const lines = b.toString().split(/\r?\n/)
+      for (let i = 0; i < lines.length; i++) {
+        // Long lines (minified code) are tested in part, which also bounds a slow pattern.
+        if (!re.test(lines[i].length > 2000 ? lines[i].slice(0, 2000) : lines[i])) continue
+        const line = lines[i].trim()
+        matches.push(child + ':' + (i + 1) + ': ' + (line.length > 200 ? line.slice(0, 200) + '…' : line))
+        if (matches.length >= 100) {
+          more = true
+          return
+        }
+      }
+    }
+  }
+  walk(start, folder)
+  if (!matches.length)
+    return more
+      ? 'No matches in the files searched. The project is large; narrow it with folder.'
+      : 'No matches.'
+  return (
+    matches.join('\n') +
+    (more ? '\n[Stopped at the search limit. Narrow the pattern or folder for more.]' : '')
+  )
+}
 export function read(p: Project, rel: string) {
   const f = resolveFile(p.root, rel)
   if (!fs.existsSync(f)) return { text: '', hash: 'new' }
