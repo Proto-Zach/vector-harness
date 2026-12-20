@@ -8,7 +8,13 @@ export type SubscriptionUsage = Partial<
     {
       windows?: UsageWindow[]
       checkedAt?: number
-      models: { label: string; inputTokens: number; outputTokens: number }[]
+      models: {
+        label: string
+        inputTokens: number
+        outputTokens: number
+        cacheReadTokens?: number
+        cacheWriteTokens?: number
+      }[]
       startedAt?: number
     }
   >
@@ -20,6 +26,8 @@ export type Model = {
   model: string
   vision: boolean
   tools: boolean
+  // The context window Vector uses, in tokens, when it is known (local models).
+  context?: number
 }
 export type Message = {
   id: string

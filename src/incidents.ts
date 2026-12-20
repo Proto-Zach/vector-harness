@@ -17,6 +17,8 @@ const sources = new Set([
   'work',
   'list',
   'read',
+  'search',
+  'edit',
   'write',
   'memory',
   'command',

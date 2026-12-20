@@ -178,14 +178,27 @@ async function* stream(
 // How Vector starts the Codex App Server. Tests swap in a scripted server.
 export const codexProcess = { path: (signal: AbortSignal) => codexPath(signal), stream }
 
-// Sequential JSON-RPC. Do not create a thread until sign-in and effective
-// configuration are verified. Discovery sends account and catalog reads only.
-async function codex(
-  cwd: string,
-  signal: AbortSignal,
-  req?: Request,
-  discovery?: { models?: Model[]; usage: ProviderUsage },
-): Promise<string> {
+// A live App Server connection with its thread, kept between turns by a
+// CodexSession. Ids from 7 up are turns.
+type CodexLink = {
+  packets: AsyncGenerator<{ data: any; send: (data: unknown) => void }>
+  send?: (data: unknown) => void
+  threadId: string
+  nextId: number
+  // The thread's cumulative token usage at the end of the last turn.
+  totals?: Record<string, unknown>
+}
+function codexInit(send: (data: unknown) => void) {
+  send({
+    id: 1,
+    method: 'initialize',
+    params: {
+      clientInfo: { name: 'vector_desktop', title: APP_NAME, version: '0.1.0' },
+      capabilities: { experimentalApi: true },
+    },
+  })
+}
+async function codexConnect(cwd: string, signal: AbortSignal): Promise<CodexLink> {
   const exe = await codexProcess.path(signal)
   const config = [
     'notify=[]',
@@ -201,23 +214,74 @@ async function codex(
     ['app-server', '--stdio', ...config.flatMap((c) => ['-c', c])],
     cwd,
     signal,
-    (send) => {
-      send({
-        id: 1,
-        method: 'initialize',
-        params: {
-          clientInfo: { name: 'vector_desktop', title: APP_NAME, version: '0.1.0' },
-          capabilities: { experimentalApi: true },
-        },
-      })
-    },
+    codexInit,
   )
-  let threadId = '',
-    text = '',
+  return { packets, threadId: '', nextId: 7 }
+}
+function turnStart(link: CodexLink, req: Request) {
+  const input: unknown[] = [{ type: 'text', text: req.prompt, text_elements: [] }]
+  if (req.image) input.push({ type: 'image', url: req.image })
+  return {
+    id: link.nextId++,
+    method: 'turn/start',
+    params: { threadId: link.threadId, input, environments: [] },
+  }
+}
+// Usage for one turn of a thread that reports cumulative totals.
+function turnUsage(total: Record<string, unknown>, before?: Record<string, unknown>) {
+  if (!before) return total
+  const minus = (k: string) =>
+    typeof total[k] === 'number' && typeof before[k] === 'number'
+      ? (total[k] as number) - (before[k] as number)
+      : total[k]
+  return {
+    inputTokens: minus('inputTokens'),
+    cachedInputTokens: minus('cachedInputTokens'),
+    outputTokens: minus('outputTokens'),
+  }
+}
+
+// Sequential JSON-RPC. Do not create a thread until sign-in and effective
+// configuration are verified. Discovery sends account and catalog reads only.
+// With a link from an earlier turn, the thread exists: send only the turn.
+async function codex(
+  cwd: string,
+  signal: AbortSignal,
+  req?: Request,
+  discovery?: { models?: Model[]; usage: ProviderUsage },
+  kept?: CodexLink,
+): Promise<string> {
+  const link = kept ?? (await codexConnect(cwd, signal))
+  try {
+    return await codexTurn(link, cwd, signal, req, discovery)
+  } finally {
+    // A one-shot call ends its process. A kept link stays for the next turn.
+    if (!kept) await link.packets.return(undefined)
+  }
+}
+async function codexTurn(
+  link: CodexLink,
+  cwd: string,
+  signal: AbortSignal,
+  req?: Request,
+  discovery?: { models?: Model[]; usage: ProviderUsage },
+): Promise<string> {
+  let text = '',
     final = '',
-    calls = 0
-  let tokens: UsageReport | undefined
-  for await (const { data, send } of packets) {
+    calls = 0,
+    turnId = 0
+  let tokens: Record<string, unknown> | undefined
+  if (link.threadId && req) {
+    const start = turnStart(link, req)
+    turnId = start.id
+    link.send!(start)
+  }
+  while (true) {
+    const next = await link.packets.next()
+    if (next.done) break
+    const { data, send } = next.value
+    link.send = send
+    const threadId = link.threadId
     const { id, method, result, params, error } = data
     if (
       method === 'item/tool/call' &&
@@ -331,21 +395,22 @@ async function codex(
         result.sandbox.networkAccess
       )
         throw Error('Codex did not accept the read-only sandbox.')
-      threadId = result.thread.id
-      send({ id: 6, method: 'mcpServerStatus/list', params: { threadId } })
+      link.threadId = result.thread.id
+      send({ id: 6, method: 'mcpServerStatus/list', params: { threadId: link.threadId } })
     } else if (req && id === 6) {
       if (
         result.nextCursor ||
         result.data.some((s: any) => s.runtimeStatus !== 'disabled' || Object.keys(s.tools).length)
       )
         throw Error('Codex has external tools enabled. Work stopped before sending the prompt.')
-      const input: unknown[] = [{ type: 'text', text: req.prompt, text_elements: [] }]
-      if (req.image) input.push({ type: 'image', url: req.image })
-      send({ id: 7, method: 'turn/start', params: { threadId, input, environments: [] } })
+      const start = turnStart(link, req)
+      turnId = start.id
+      send(start)
     } else if (req && threadId && params?.threadId === threadId) {
       if (method === 'thread/tokenUsage/updated') {
-        // Each completion has a fresh ephemeral thread. Updates are cumulative.
-        tokens = responseTokens('codex', params.tokenUsage?.total) ?? tokens
+        // Updates are cumulative for the thread, across its turns.
+        if (params.tokenUsage?.total && typeof params.tokenUsage.total === 'object')
+          tokens = params.tokenUsage.total
       } else if (method === 'item/started' && params.item?.type === 'agentMessage') {
         // A new message after a tool call: drop prose streamed before it.
         text = ''
@@ -356,7 +421,11 @@ async function codex(
       } else if (method === 'item/completed' && params.item?.type === 'agentMessage') {
         final = params.item.text
       } else if (method === 'turn/completed') {
-        if (tokens) req.onUsage?.(tokens)
+        if (tokens) {
+          const usage = responseTokens('codex', turnUsage(tokens, link.totals))
+          link.totals = tokens
+          if (usage) req.onUsage?.(usage)
+        }
         if (params.turn.status !== 'completed')
           throw Error(params.turn.error?.message || 'Codex ' + params.turn.status)
         return final || text
@@ -485,18 +554,31 @@ async function local(path: string, signal: AbortSignal, body?: object) {
     throw Error('Ollama · ' + String((await response.json()).error || response.status).slice(0, 450))
   return response
 }
-async function capabilities(name: string, signal: AbortSignal): Promise<string[]> {
+async function details(name: string, signal: AbortSignal) {
   const info = await (await local('show', signal, { model: name })).json()
   if (!info.details?.family || info.remote_host || info.remote_model || /(:|-)cloud($|:)/i.test(name))
     throw Error('Choose a locally installed Ollama model.')
-  return info.capabilities || []
+  return { caps: (info.capabilities || []) as string[], context: localContext(info.model_info) }
+}
+const capabilities = async (name: string, signal: AbortSignal) => (await details(name, signal)).caps
+// Ollama's default context window is small (4,096 tokens on current builds)
+// and it drops anything past it without an error. Vector asks for the model's
+// own window, up to this cap: larger windows take more memory on the GPU.
+export const ollamaContext = 16384
+function localContext(info: unknown) {
+  const entries = Object.entries(info && typeof info === 'object' ? info : {})
+  const found = entries.find(([k, v]) => k.endsWith('.context_length') && Number.isSafeInteger(v) && v > 0)
+  return Math.min(found ? Number(found[1]) : ollamaContext, ollamaContext)
 }
 async function localModels(signal: AbortSignal): Promise<Model[]> {
   const tags = await (await local('tags', signal)).json()
   const models: Model[] = []
   await Promise.all(
     tags.models.map(async ({ name }: { name: string }) => {
-      const caps: string[] = await capabilities(name, signal).catch(() => [])
+      const { caps, context } = await details(name, signal).catch(() => ({
+        caps: [] as string[],
+        context: 0,
+      }))
       if (caps.includes('completion'))
         models.push({
           provider: 'ollama',
@@ -505,18 +587,20 @@ async function localModels(signal: AbortSignal): Promise<Model[]> {
           label: 'Local · ' + name,
           vision: caps.includes('vision'),
           tools: caps.includes('tools'),
+          context,
         })
     }),
   )
   return models.sort((a, b) => a.id.localeCompare(b.id))
 }
 async function localTurn(req: Request, signal: AbortSignal) {
-  const caps = await capabilities(req.model.model, signal)
+  const { caps, context } = await details(req.model.model, signal)
   if (!caps.includes('completion') || (req.image && !caps.includes('vision')))
     throw Error('Local model capabilities changed. Refresh models.')
   const response = await local('chat', signal, {
     model: req.model.model,
     stream: true,
+    options: { num_ctx: context },
     messages: [
       { role: 'system', content: req.system },
       { role: 'user', content: req.prompt, images: req.image ? [req.image.split(',')[1]] : undefined },
@@ -645,6 +729,10 @@ function imageParts(image?: string) {
 export type AgentRequest = {
   model: Model
   system: string
+  // Instructions that change during a conversation (project memory, the
+  // permission mode). A live session receives a change as a message, so its
+  // prompt cache survives; a new session gets them after the system prompt.
+  context?: string
   // The whole conversation, used when a session starts.
   prompt: string
   image?: string
@@ -663,6 +751,8 @@ export type AgentRequest = {
   followUp?: string
 }
 export type AgentRunner = (req: AgentRequest) => Promise<string>
+const withContext = (req: Pick<AgentRequest, 'system' | 'context'>) =>
+  req.context ? req.system + '\n' + req.context : req.system
 
 export const SERVER = 'vector'
 export const toolName = (name: Action) => 'mcp__' + SERVER + '__' + name
@@ -671,7 +761,7 @@ export const toolName = (name: Action) => 'mcp__' + SERVER + '__' + name
 // it. `run` receives each tool call; a session points it at the current turn.
 export function claudeAgentOptions(
   cwd: string,
-  req: Pick<AgentRequest, 'model' | 'system' | 'tools' | 'maxTurns'>,
+  req: Pick<AgentRequest, 'model' | 'system' | 'context' | 'tools' | 'maxTurns'>,
   abortController: AbortController,
   run: (name: Action, args: any) => Promise<ToolOutput> = (name, args) =>
     req.tools.find((t) => t.name === name)!.run(args),
@@ -699,7 +789,7 @@ export function claudeAgentOptions(
     cwd,
     env: environment(),
     abortController,
-    systemPrompt: req.system,
+    systemPrompt: withContext(req),
     model: req.model.model || undefined,
     // No built-in tools (shell, file edit, web). Vector's tools are the only ones.
     tools: [],
@@ -729,7 +819,8 @@ function userMessage(text: string, image?: string): SDKUserMessage {
 }
 
 // A session is reused only for the same model, instructions and tool set.
-// Changing project instructions or memory, or switching model, starts fresh.
+// Changing project instructions or switching model starts fresh. Memory and
+// mode changes (req.context) don't: they reach a live session as a message.
 const sessionKey = (req: AgentRequest) =>
   createHash('sha256')
     .update(JSON.stringify([req.model.id, req.system, req.tools.map((t) => t.name), req.maxTurns]))
@@ -744,7 +835,10 @@ export const claudeRuntime = {
     close(): void
   },
   account: (cwd: string, signal: AbortSignal) => claudeAccount(cwd, signal),
-  idleMs: 10 * 60_000,
+  // A Claude subscription caches the conversation for an hour, so a session
+  // kept a little under that resumes with its cache still warm.
+  idleMs: 55 * 60_000,
+  maxSessions: 8,
 }
 
 export class ClaudeSession {
@@ -759,11 +853,18 @@ export class ClaudeSession {
   private checked = false
   closed = false
   turns = 0
+  // The context the model last saw, and when the session was last used.
+  context?: string
+  used = Date.now()
+  get busy() {
+    return !!this.current
+  }
   constructor(
     readonly key: string,
     req: AgentRequest,
     private onClose: () => void = () => {},
   ) {
+    this.context = req.context
     const self = this
     // The CLI reads user messages from this generator for as long as the
     // session lives. It waits here between messages.
@@ -789,6 +890,7 @@ export class ClaudeSession {
     if (this.current) throw Error('Claude session is busy.')
     clearTimeout(this.idle)
     this.current = req
+    this.used = Date.now()
     this.turns++
     const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
     const stop = () => this.close()
@@ -862,17 +964,113 @@ export class ClaudeSession {
 
 // Live sessions by thread id.
 export const claudeSessions = new Map<string, ClaudeSession>()
+// Closes Codex sessions too: every live provider session for the thread.
 export function closeClaudeSessions(thread?: string) {
   for (const [key, session] of claudeSessions) if (!thread || key === thread) session.close()
+  for (const [key, session] of codexSessions) if (!thread || key === thread) session.close()
 }
 
 export async function claudeAgent(req: AgentRequest): Promise<string> {
   req.signal.throwIfAborted()
   if (req.image && (!req.model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(req.image)))
     throw Error('Choose a vision model and a JPEG or PNG image.')
+  return sessionSend(claudeSessions, req, (key, onClose) => new ClaudeSession(key, req, onClose))
+}
+
+// Codex runs its multi-step loop inside one App Server turn and calls
+// Vector's tools as dynamic tools. Like Claude, a thread keeps one App Server
+// and its Codex thread between messages, so a follow-up sends only the new
+// message and Codex builds on its own history (and compacts it) instead of
+// receiving a rebuilt transcript every time. The thread stays ephemeral:
+// nothing is written to Codex's session history on disk.
+export class CodexSession {
+  private cwd = mkdtempSync(join(tmpdir(), 'agent-run-'))
+  private controller = new AbortController()
+  private link?: CodexLink
+  private current?: AgentRequest
+  private idle?: NodeJS.Timeout
+  context?: string
+  used = Date.now()
+  closed = false
+  get busy() {
+    return !!this.current
+  }
+  constructor(
+    readonly key: string,
+    req: AgentRequest,
+    private onClose: () => void = () => {},
+  ) {
+    this.context = req.context
+  }
+  async send(req: AgentRequest, text: string): Promise<string> {
+    if (this.closed) throw Error('Codex session ended.')
+    if (this.current) throw Error('Codex session is busy.')
+    clearTimeout(this.idle)
+    this.current = req
+    this.used = Date.now()
+    const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
+    // Ending the App Server is what stops a wait for its next message.
+    const stop = () => this.close()
+    deadline.addEventListener('abort', stop, { once: true })
+    try {
+      deadline.throwIfAborted()
+      this.link ??= await codexConnect(this.cwd, this.controller.signal)
+      const result = await codex(
+        this.cwd,
+        deadline,
+        {
+          model: req.model,
+          system: withContext(req),
+          prompt: text,
+          image: req.image,
+          delta: req.delta,
+          onUsage: req.onUsage,
+          tools: req.tools,
+          maxTurns: req.maxTurns,
+          turn: req.turn,
+        },
+        undefined,
+        this.link,
+      )
+      deadline.throwIfAborted()
+      if (!result.trim()) throw Error('The model returned an empty response.')
+      return result
+    } catch (e) {
+      // After an error or Stop the thread's state is uncertain. Start over.
+      this.close()
+      deadline.throwIfAborted()
+      throw e
+    } finally {
+      deadline.removeEventListener('abort', stop)
+      this.current = undefined
+      if (!this.closed) this.idle = setTimeout(() => this.close(), claudeRuntime.idleMs)
+    }
+  }
+  close() {
+    if (this.closed) return
+    this.closed = true
+    clearTimeout(this.idle)
+    this.controller.abort()
+    void this.link?.packets.return(undefined).catch(() => {})
+    try {
+      rmSync(this.cwd, { recursive: true, force: true, maxRetries: 2, retryDelay: 30 })
+    } catch {}
+    this.onClose()
+  }
+}
+export const codexSessions = new Map<string, CodexSession>()
+
+// Reuse a thread's live session when nothing but a new message was added and
+// the model, instructions and tools are unchanged. A changed context (memory,
+// mode) goes to the live session as a message.
+async function sessionSend<S extends ClaudeSession | CodexSession>(
+  sessions: Map<string, S>,
+  req: AgentRequest,
+  create: (key: string, onClose: () => void) => S,
+): Promise<string> {
   const key = sessionKey(req)
   if (!req.thread) {
-    const session = new ClaudeSession(key, req)
+    const session = create(key, () => {})
     try {
       return await session.send(req, req.prompt)
     } finally {
@@ -880,40 +1078,33 @@ export async function claudeAgent(req: AgentRequest): Promise<string> {
     }
   }
   const thread = req.thread
-  const live = claudeSessions.get(thread)
-  if (live && req.resume && live.key === key && !live.closed)
-    return live.send(req, req.followUp ?? req.prompt)
+  const live = sessions.get(thread)
+  if (live && req.resume && live.key === key && !live.closed) {
+    let text = req.followUp ?? req.prompt
+    if ((req.context ?? '') !== (live.context ?? '')) {
+      text =
+        'Vector settings changed. These replace the earlier ones:\n' + (req.context ?? '') + '\n\n' + text
+      live.context = req.context
+    }
+    return live.send(req, text)
+  }
   live?.close()
-  const session = new ClaudeSession(key, req, () => {
-    if (claudeSessions.get(thread) === session) claudeSessions.delete(thread)
+  // Each idle session holds a CLI process. Past the cap, close the one
+  // unused longest.
+  const idle = [...sessions.values()].filter((s) => !s.busy).sort((a, b) => a.used - b.used)
+  while (sessions.size >= claudeRuntime.maxSessions && idle.length) idle.shift()!.close()
+  const session = create(key, () => {
+    if (sessions.get(thread) === session) sessions.delete(thread)
   })
-  claudeSessions.set(thread, session)
+  sessions.set(thread, session)
   return session.send(req, req.prompt)
 }
 
-// Codex runs its multi-step loop inside one App Server turn and calls
-// Vector's tools as dynamic tools. One process per user message for now.
 export async function codexAgent(req: AgentRequest): Promise<string> {
   req.signal.throwIfAborted()
   if (req.image && (!req.model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(req.image)))
     throw Error('Choose a vision model and a JPEG or PNG image.')
-  const deadline = AbortSignal.any([req.signal, AbortSignal.timeout(30 * 60_000)])
-  const result = await isolated((cwd) =>
-    codex(cwd, deadline, {
-      model: req.model,
-      system: req.system,
-      prompt: req.prompt,
-      image: req.image,
-      delta: req.delta,
-      onUsage: req.onUsage,
-      tools: req.tools,
-      maxTurns: req.maxTurns,
-      turn: req.turn,
-    }),
-  )
-  deadline.throwIfAborted()
-  if (!result.trim()) throw Error('The model returned an empty response.')
-  return result
+  return sessionSend(codexSessions, req, (key, onClose) => new CodexSession(key, req, onClose))
 }
 
 // The engine's entry point for native tool use, by provider.

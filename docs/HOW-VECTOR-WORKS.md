@@ -16,7 +16,7 @@ The UI talks to the desktop process through a small request interface (`shared.t
 
 `turn-runner.ts` holds one model turn. It has three parts:
 
-- **`perform`** runs a single tool call: list, read, write, command, browse, memory, desktop, delegate, team, ask_lead or progress. Every safety check lives here or in the engine methods it calls: path checks, approvals, permission modes and the loop detector. Because both loops go through `perform`, the rules are identical whichever loop runs.
+- **`perform`** runs a single tool call: list, read, search, edit, write, command, browse, memory, desktop, delegate, team, ask_lead or progress. Every safety check lives here or in the engine methods it calls: path checks, approvals, permission modes and the loop detector. Because both loops go through `perform`, the rules are identical whichever loop runs.
 - **The native loop (`nativeTurn`)** is used for Claude and Codex. Vector gives the provider its tools as real tool definitions, and the provider runs its own multi-step loop, calling back into `perform` for each tool. One provider process handles the whole turn. For Claude the session stays alive between messages (see section 4), so later messages only send the new text.
 - **The JSON loop** is the fallback for local Ollama models, or if a provider refuses native tools. Vector asks the model to reply with a JSON object such as `{"vector":1,"tool":"read","args":{...}}`, runs it, appends the result and asks again. Each round is a fresh request with the history rebuilt by `historyFor` (`turn.ts`).
 
@@ -30,15 +30,19 @@ The UI talks to the desktop process through a small request interface (`shared.t
 - `signatures` is the compact form listed in the JSON loop's prompt.
 - `offered()` decides which tools a turn gets. Only a team coordinator gets delegate and team, only workers get progress and ask_lead, and desktop appears only while a window is shared.
 
+File tools are built to keep turns cheap. `read` pages long files (`offset`, `limit`) instead of returning them whole, `search` finds code with a regular expression, and `edit` replaces one exact piece of text so a one-line change doesn't make the model rewrite the whole file. `write` is for new files and full rewrites, and it refuses to replace a file the model has only seen part of.
+
 `prompt.ts` builds the system prompt from those pieces. TypeScript requires a description and a signature for every tool, so a new tool can't be half-added.
 
 ## 4. Providers
 
 `providers.ts` talks to three backends. None of them uses an API key: Vector drives the subscription CLIs you are already signed in to.
 
-- **Claude Code** runs through the Claude Agent SDK. Vector's tools are an in-process MCP server (`createSdkMcpServer`), and every built-in Claude tool is switched off. A `ClaudeSession` stays open per thread and closes after 10 idle minutes, on Stop, on an error or when Vector quits.
-- **Codex** runs `codex app-server`, which speaks JSON-RPC over stdin and stdout. Vector registers its tools as `dynamicTools` with `isolatedDynamicTools`, so Codex's own shell and file tools stay off. When Codex wants a tool, it sends `item/tool/call` and Vector answers with the result.
-- **Ollama** is a local HTTP API on port 11434, used through the JSON loop.
+- **Claude Code** runs through the Claude Agent SDK. Vector's tools are an in-process MCP server (`createSdkMcpServer`), and every built-in Claude tool is switched off. A `ClaudeSession` stays open per thread and closes after 55 idle minutes (a subscription keeps the prompt cache for an hour), on Stop, on an error or when Vector quits. At most 8 sessions stay open; past that the least recently used closes. Project memory and the permission mode are sent apart from the system prompt (`context`), so changing them reaches a live session as a short message instead of restarting it.
+- **Codex** runs `codex app-server`, which speaks JSON-RPC over stdin and stdout. Vector registers its tools as `dynamicTools` with `isolatedDynamicTools`, so Codex's own shell and file tools stay off. When Codex wants a tool, it sends `item/tool/call` and Vector answers with the result. A `CodexSession` keeps the App Server and its (ephemeral, in-memory) Codex thread alive between messages the same way, so a follow-up sends only the new message and Codex compacts its own history.
+- **Ollama** is a local HTTP API on port 11434, used through the JSON loop. Vector sets `num_ctx` from the model's own window (up to 16K tokens), because Ollama's default is small and drops overflow silently, and it shrinks the replayed history to fit.
+
+Replayed history (`historyFor`) is plain text, each entry wrapped in a tag named from the thread, rather than JSON, which escapes every newline and quote. Long tool output keeps its start and end and drops the middle, since errors usually come last. The Usage panel shows how much input came from the provider's prompt cache.
 
 The tests replace each provider with a script (`claudeRuntime`, `codexProcess`, or a fake `infer`), so the whole engine runs in CI without any accounts.
 

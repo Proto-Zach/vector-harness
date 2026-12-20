@@ -34,12 +34,14 @@ export function policy(p: Project, t: Thread, action: Action, saved = false): 'a
   if (action === 'delegate') return 'allow' // The child inherits the ceiling.
   // Talking within the team changes nothing outside Vector.
   if (action === 'team' || action === 'ask_lead' || action === 'progress') return 'allow'
-  if (action === 'list' || action === 'read') return authorizedFolder(p, t) ? 'allow' : 'ask'
+  if (action === 'list' || action === 'read' || action === 'search')
+    return authorizedFolder(p, t) ? 'allow' : 'ask'
   // Opening and arranging panels changes only the screen. Panel commands that
   // edit files or run processes are checked against write in perform.
   if (action === 'panel') return 'allow'
   if (mode === 'plan') return 'deny'
-  if (action === 'write') return mode !== 'manual' && authorizedFolder(p, t) ? 'allow' : 'ask'
+  if (action === 'write' || action === 'edit')
+    return mode !== 'manual' && authorizedFolder(p, t) ? 'allow' : 'ask'
   if (action === 'command' && saved && mode !== 'manual') return 'allow'
   return 'ask'
 }
@@ -52,7 +54,7 @@ export function capability(p: Project, t: Thread, tools: boolean) {
     'Provider-native tool restrictions apply to the provider process. Vector independently handles structured requests in the selected project. Do not use native tools, bypass restrictions or infer project permissions from the provider sandbox. Report only actual denials. Never tell workers they are read-only based on provider sandbox metadata.',
     mode === 'plan'
       ? 'Plan only. You can list and read project files and delegate planning. Propose changes without writing, commands, memory updates, browsing or desktop actions.'
-      : 'Request authorized workspace changes with Vector write. ' +
+      : 'Request authorized workspace changes with Vector edit or write. ' +
         (policy(p, t, 'write') === 'allow'
           ? 'Project edits are authorized.'
           : 'Vector will ask before writing.') +
