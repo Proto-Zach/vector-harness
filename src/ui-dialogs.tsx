@@ -31,6 +31,7 @@ import {
   useRoom,
 } from './ui-base.js'
 import { modeLabels, modes, type Project } from './shared.js'
+import { reviewPolicies, reviewPolicy, tier, type ReviewPolicy } from './team-models.js'
 import { ModulesManager } from './ModulesUI.js'
 
 export const browser = !desktop
@@ -209,7 +210,8 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
   const coordinator = p?.threads[0]
   const [model, setModel] = useState(id === 'demo' ? 'demo' : coordinator?.model || 'codex')
   const [auto, setAuto] = useState(id === 'demo' || !!p?.auto),
-    [team, setTeam] = useState(p?.team || [])
+    [team, setTeam] = useState(p?.team || []),
+    [review, setReview] = useState<ReviewPolicy>(p ? reviewPolicy(p) : 'risky')
   const [pin, setPin] = useState(p?.pinned),
     [trust, setTrust] = useState(p?.trusted)
   const close = () => dialog('')
@@ -617,9 +619,26 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
                       />
                       <ModelIcon m={m} />
                       {m.label}
+                      <span className="desc" style={{ marginLeft: 'auto' }}>
+                        {tier(m.id)}
+                      </span>
                     </label>
                   ))}
               </div>
+              <label className="field">
+                Review workers' changes
+                <select value={review} onChange={(e) => setReview(e.target.value as ReviewPolicy)}>
+                  {reviewPolicies.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="desc">
+                The coordinator gives simple jobs to the smallest model on the team. Reviews by a second model
+                cost extra tokens, so by default only risky or large changes get one.
+              </p>
             </>
           )
         )}
@@ -629,7 +648,7 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
           onClick={async () => {
             if (model !== coordinator.model)
               await call('model', { project: p.id, thread: coordinator.id, model })
-            await save({ team, auto })
+            await save({ team, auto, review })
             if (demo && id === 'demo')
               await call('send', {
                 project: p.id,

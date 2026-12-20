@@ -1,11 +1,12 @@
 import { offered, signatures } from './actions.js'
 import type { Model, Project, Thread } from './shared.js'
+import { describeTeam, modelGuidance, reviewGuidance } from './team-models.js'
 
 // The system prompt for one turn. The native loop sends tool schemas with the
 // request, so it only needs guidance. The JSON loop also needs the protocol
 // and a signature for every tool.
-// How many providers the coordinator and its team span. Cross-provider review
-// is only suggested when there is another provider to ask.
+// How many providers the coordinator and its team span. A review job is
+// steered to another provider when there is one to ask.
 function teamProviders(p: Project, m: Model) {
   return new Set([m.provider, ...p.team.map((id) => id.split(/[:/]/)[0])]).size
 }
@@ -51,16 +52,17 @@ export function systemPrompt(o: {
           editing,
     team
       ? (native
-          ? 'For independent work use the delegate tool with 1-3 jobs in parallel, 10 total maximum. Allowed model IDs: '
+          ? 'For independent work use the delegate tool with 1-3 jobs in parallel, 10 total maximum. Teammate model IDs and sizes: '
           : 'For independent work use delegate ' +
             signatures.delegate +
-            ' with 1-3 jobs in parallel, 10 total maximum. Allowed IDs: ') +
-        JSON.stringify(p.team) +
-        (teamProviders(p, m) > 1
-          ? '. When a worker changes files, have a teammate from a different provider review them with a review job before you finish'
-          : '') +
-        (native ? '' : '. Manage workers with team ' + signatures.team) +
-        '. Delegating waits until every worker finishes or one asks you a question. Answer questions with team reply, then team wait for the rest. Give your final answer only after every worker has finished.'
+            ' with 1-3 jobs in parallel, 10 total maximum. Teammate IDs and sizes: ') +
+        describeTeam(p.team) +
+        '. ' +
+        modelGuidance +
+        ' ' +
+        reviewGuidance(p, teamProviders(p, m)) +
+        (native ? '' : ' Manage workers with team ' + signatures.team + '.') +
+        ' Delegating waits until every worker finishes or one asks you a question. Answer questions with team reply, then team wait for the rest. Give your final answer only after every worker has finished.'
       : 'Delegation is disabled.',
     m.tools && worker
       ? 'You are a worker on a team. Post short progress notes with the progress tool. If the assignment is unclear or you need a decision, use ask_lead to ask the coordinator instead of guessing.'
