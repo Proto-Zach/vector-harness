@@ -133,12 +133,15 @@ export function parseAction(s: string) {
 }
 // A private in-memory MCP connection per run. The renderer and the network
 // never receive a listening socket or a way to impersonate a running thread.
-export async function connectTools(execute: (name: Action, args: any) => Promise<string>) {
+const textOf = (o: string | { text: string; image?: string }) =>
+  typeof o === 'string' ? o : o.text + (o.image ? '\n[An image was returned; this model loop cannot show it.]' : '')
+export async function connectTools(execute: (name: Action, args: any) => Promise<string | { text: string }>) {
   const server = new McpServer({ name: 'vector-tools', version: '1.0.0' })
   const client = new Client({ name: 'vector', version: '1.0.0' })
   for (const name of Object.keys(specs) as Action[]) {
     server.registerTool(name, { inputSchema: z.object(specs[name]).strict() }, async (args) => ({
-      content: [{ type: 'text' as const, text: await execute(name, args) }],
+      // The JSON loop sends text only; an image result keeps its description.
+      content: [{ type: 'text' as const, text: textOf(await execute(name, args)) }],
     }))
   }
   const [a, b] = InMemoryTransport.createLinkedPair()

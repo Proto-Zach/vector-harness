@@ -11,7 +11,10 @@ import {
   type DockviewApi,
   type DockviewReadyEvent,
   type IDockviewPanelProps,
+  type IDockviewHeaderActionsProps,
+  type IDockviewPanel,
 } from 'dockview-react'
+import { AppWindow, PanelTopClose } from 'lucide-react'
 import { z } from 'zod'
 import type { Project, View } from '../shared.js'
 import { call } from '../ui-base.js'
@@ -61,6 +64,40 @@ function defaultLayout(api: DockviewApi) {
   openPanel(api, 'threads')
   openPanel(api, 'context')
   api.getPanel('threads')?.api.setActive()
+}
+
+// Workspace windows. dockview opens popout.html (same origin, no scripts) and
+// moves the group's DOM into it, so panels keep running in this renderer.
+const popoutUrl = 'popout.html'
+function popOut(api: DockviewApi, item: IDockviewPanel | IDockviewHeaderActionsProps['group'], at?: { x: number; y: number }) {
+  const el = 'view' in item ? item.view.content.element : item.element
+  const width = Math.max(480, Math.round(el.clientWidth || 720))
+  const height = Math.max(360, Math.round((el.clientHeight || 520) + 40))
+  const position = at
+    ? { left: Math.round(at.x - 60), top: Math.round(at.y - 20), width, height }
+    : { left: window.screenX + 80, top: window.screenY + 80, width, height }
+  void api.addPopoutGroup(item, { popoutUrl, position })
+}
+
+function GroupActions(props: IDockviewHeaderActionsProps) {
+  const popout = props.location?.type === 'popout' ? props.location : undefined
+  return (
+    <div className="dock-actions">
+      {popout ? (
+        <button title="Back to the main window" aria-label="Back to the main window" onClick={() => popout.getWindow().close()}>
+          <PanelTopClose size={15} />
+        </button>
+      ) : (
+        <button
+          title="Open in a new window"
+          aria-label="Open in a new window"
+          onClick={() => popOut(props.containerApi, props.activePanel ?? props.group)}
+        >
+          <AppWindow size={15} />
+        </button>
+      )}
+    </div>
+  )
 }
 
 const Saver = createContext<() => void>(() => {})
@@ -144,8 +181,42 @@ export function Workspace({
     },
     [project.id],
   )
+  const cleanup = useRef<() => void>(undefined)
   const ready = (e: DockviewReadyEvent) => {
     api.current = e.api
+    // Native browser views sit above the page and would hide drop targets.
+    // Dropping a tab outside every Vector window opens it in a new window.
+    let dragged: IDockviewPanel | undefined
+    const dragEnd = (ev: DragEvent) => {
+      suspendViews('drag', false)
+      const panel = dragged
+      dragged = undefined
+      if (!panel || ev.dataTransfer?.dropEffect !== 'none') return
+      const outside = (w: Window) =>
+        ev.screenX < w.screenX ||
+        ev.screenY < w.screenY ||
+        ev.screenX > w.screenX + w.outerWidth ||
+        ev.screenY > w.screenY + w.outerHeight
+      const windows = [window, ...e.api.getPopouts().map((p) => p.window)]
+      if (windows.every(outside) && e.api.getPanel(panel.id)) popOut(e.api, panel, { x: ev.screenX, y: ev.screenY })
+    }
+    // Tabs can be dragged from the main window or from a workspace window.
+    window.addEventListener('dragend', dragEnd, true)
+    cleanup.current = () => window.removeEventListener('dragend', dragEnd, true)
+    e.api.onWillDragPanel((d) => {
+      dragged = d.panel
+      suspendViews('drag', true)
+    })
+    e.api.onWillDragGroup(() => suspendViews('drag', true))
+    e.api.onDidDrop(() => {
+      dragged = undefined
+      suspendViews('drag', false)
+    })
+    e.api.onDidAddPopoutGroup((p) => {
+      p.window.addEventListener('dragend', dragEnd, true)
+      save()
+    })
+    e.api.onDidRemovePopoutGroup(save)
     const saved = localStorage.getItem(key(project.id))
     try {
       if (!saved) throw Error()
@@ -155,11 +226,6 @@ export function Workspace({
       defaultLayout(e.api)
     }
     e.api.onDidLayoutChange(save)
-    // Native browser views sit above the page and would hide drop targets.
-    e.api.onWillDragPanel(() => suspendViews('drag', true))
-    e.api.onWillDragGroup(() => suspendViews('drag', true))
-    e.api.onDidDrop(() => suspendViews('drag', false))
-    window.addEventListener('dragend', () => suspendViews('drag', false))
     handle({
       open: (kind, state) => openPanel(e.api, kind, state),
       reset: () => {
@@ -168,7 +234,13 @@ export function Workspace({
       },
     })
   }
-  useEffect(() => () => handle(null), [])
+  useEffect(
+    () => () => {
+      cleanup.current?.()
+      handle(null)
+    },
+    [],
+  )
   // Agents' panel requests, from the desktop process.
   useEffect(() => {
     if (!window.room.onPanel) return
@@ -188,6 +260,8 @@ export function Workspace({
           onReady={ready}
           defaultRenderer="always"
           disableFloatingGroups
+          popoutUrl={popoutUrl}
+          rightHeaderActionsComponent={GroupActions}
         />
       </Saver.Provider>
     </ProjectCtx.Provider>

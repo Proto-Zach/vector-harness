@@ -77,7 +77,8 @@ The right side of the window is a dockable workspace (`panels/workspace.tsx`, bu
 - `panels/registry.ts` lists the kinds. Adding a tool is one import and one entry.
 - `services.ts` is the main-process half. A panel that needs Node or a native program registers a service and calls it with `host.service`. Paths go through `ctx.resolve`, which refuses anything outside the project.
 - `panel-host.ts` owns the live browser panels (Electron views placed over the panel) and the bridge agents use.
-- Agents get one tool, `panel`: `list` (open panels, kinds and their commands), `open` and `command`. The engine asks the window, the window answers through `panelReply`. The tool is offered only while the desktop window is open, and only for the project shown in it.
+- **Windows.** Drag a tab outside Vector, or press the window button on a group, and the panel opens in its own window; close that window to bring it back. The desktop app loads from `vector://app/` rather than `file://` so these windows are same-origin with the app (dockview requires it). A window runs no code of its own: the panel's DOM moves into it and keeps running in the main renderer, and a browser panel's native view moves with it.
+- Agents get one tool, `panel`: `list` (open panels, kinds and their commands), `open` and `command`. The engine asks the window, the window answers through `panelReply`. The tool is offered only while the desktop window is open, and only for the project shown in it. A command may answer `{text, image}` with an image data URL; vision models receive the picture (Claude as an MCP image block, Codex as an input image), other models get the text.
 
 ## 9. Where to start reading
 

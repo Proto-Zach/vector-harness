@@ -19,6 +19,7 @@ import {
   NativeUnsupported,
   codexAgent,
   codexProcess,
+  outputText,
 } from './providers.js'
 
 // The native loop hands the provider a list of tools and lets it call them.
@@ -52,8 +53,10 @@ function fixture(t: import('node:test').TestContext, agent: AgentRunner) {
 const call = (req: AgentRequest, name: string, args: object) => {
   const found = req.tools.find((x) => x.name === name)
   if (!found) throw Error('Tool not offered: ' + name)
-  return found.run(args)
+  return found.run(args).then(outputText)
 }
+// The full result, image included.
+const callRaw = (req: AgentRequest, name: string, args: object) => req.tools.find((x) => x.name === name)!.run(args)
 async function pending(app: Engine) {
   for (let i = 0; i < 100; i++) {
     const item = app.view().approvals[0]
@@ -488,4 +491,22 @@ test('native loop detector pauses a third identical request', async (t) => {
   const answer = await app.run(p, lead, 'read it')
   assert.match(answer, /^Paused: Loop limit reached/)
   assert.equal(runs, 0)
+})
+
+test('a panel command can return an image to a vision model', async (t) => {
+  const png = 'data:image/png;base64,iVBORw0KGgo='
+  let seen: unknown
+  const { app, p, lead } = fixture(t, async (req) => {
+    seen = await callRaw(req, 'panel', { action: 'command', panel: 'cad-1', name: 'snapshot' })
+    return 'looked'
+  })
+  app.panels = async (_p, r) =>
+    r.op === 'command' && r.check ? { effect: 'view', title: 'CAD' } : { text: 'Front view', image: png }
+  assert.equal(await app.run(p, lead, 'look at the part'), 'looked')
+  assert.deepEqual(seen, { text: 'Front view', image: png })
+  // Anything that is not an image data URL stays out of the model's context.
+  app.panels = async (_p, r) =>
+    r.op === 'command' && r.check ? { effect: 'view', title: 'CAD' } : { text: 'x', image: 'javascript:1' }
+  assert.equal(await app.run(p, lead, 'again'), 'looked')
+  assert.match(String(seen), /was not a PNG/)
 })
