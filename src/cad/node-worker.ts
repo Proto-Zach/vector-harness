@@ -5,8 +5,8 @@
 import { parentPort } from 'node:worker_threads'
 import { createRequire } from 'node:module'
 import opencascade from 'replicad-opencascadejs'
-import { setOC } from 'replicad'
-import { parsePart } from './doc.js'
+import { measureVolume, setOC } from 'replicad'
+import { parsePart, type Part } from './doc.js'
 import {
   build,
   describeEdge,
@@ -48,6 +48,7 @@ const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLe
 
 async function handle(r: WorkerRequest): Promise<unknown> {
   await ready
+  if (r.op === 'flex') return flex(parsePart(r.text), String(r.name), r.values as (number | string)[])
   const upTo = typeof r.upTo === 'number' ? r.upTo : undefined
   const b = built(r.text, upTo)
   switch (r.op) {
@@ -88,6 +89,21 @@ async function handle(r: WorkerRequest): Promise<unknown> {
         })),
       }
     }
+    case 'interference': {
+      // Overlap between every pair of bodies; parts that should fit together
+      // must not share volume.
+      const pairs: { a: string; b: string; volume: number }[] = []
+      for (let i = 0; i < b.bodies.length; i++)
+        for (let j = i + 1; j < b.bodies.length; j++) {
+          let volume = 0
+          try {
+            volume = measureVolume(b.bodies[i].shape.intersect(b.bodies[j].shape) as never)
+          } catch {}
+          if (volume > 1e-6)
+            pairs.push({ a: b.bodies[i].id, b: b.bodies[j].id, volume: Math.round(volume * 1000) / 1000 })
+        }
+      return { bodies: b.bodies.length, clashes: pairs }
+    }
     case 'analyze': {
       const meshes = meshBodies(b.bodies, exportQuality)
       const bed = Array.isArray(r.bed) ? (r.bed as [number, number, number]) : undefined
@@ -113,6 +129,28 @@ async function handle(r: WorkerRequest): Promise<unknown> {
     }
   }
   throw Error('Unknown CAD operation ' + r.op)
+}
+// Rebuilds with one parameter set to each value in turn, so an agent can
+// prove a model reshapes cleanly across its range (a robustness check from
+// parametric CAD practice). The file is not changed.
+function flex(part: Part, name: string, values: (number | string)[]) {
+  if (!(name in part.params)) throw Error('No parameter ' + name)
+  if (!Array.isArray(values) || !values.length || values.length > 10)
+    throw Error('values takes 1 to 10 values')
+  return values.map((value) => {
+    const b = build({ ...part, params: { ...part.params, [name]: value } })
+    const s = stats(b.bodies)
+    const failing = b.status.filter((x) => !x.ok).map((x) => `${x.id}: ${x.error}`)
+    return {
+      value,
+      ok: !b.error && !failing.length,
+      error: b.error,
+      failing,
+      bodies: s.bodies.length,
+      bounds: s.bounds,
+      volume: s.bodies.reduce((n, x) => n + x.volume, 0),
+    }
+  })
 }
 function failIfBroken(b: Built) {
   if (b.error) throw Error(b.error)

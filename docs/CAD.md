@@ -46,8 +46,14 @@ A failing feature is reported and skipped; the rest still build.
 Through the workspace `panel` tool: `guide`, `open`, `new`, `get`, `replace`,
 `set_parameter`, `add_feature`, `update_feature`, `remove_feature`, `check`,
 `inspect` (faces/edges with selector-ready data), `analyze` (printability),
+`flex` (rebuild across parameter values), `interference` (body overlap),
+`snapshot` (viewport PNG),
 `view` (camera preset, then `panel capture` to look), `rollback`, `export`
 (`stl`, `3mf`, `step`). Every edit answers with the build summary.
+
+The agent guide includes a modeling workflow adapted from
+mattward5500/fusion-modeling-agent (MIT): build in checkpoints, flex
+parameters, check interference and printability, then export.
 
 ## Next milestones
 

@@ -191,6 +191,25 @@ test('CAD service builds, inspects, analyzes and exports a part', { timeout: 120
   }
   assert.match(fs.readFileSync(path.join(root, 'parts/bracket.step'), 'latin1'), /^ISO-10303-21/)
 
+  // Flex: the bracket rebuilds at small and large holes; a hole wider than the
+  // plate breaks the fillet step or empties the part, without touching the file.
+  const before = fs.readFileSync(path.join(root, file), 'utf8')
+  const flexed: any = await cad.handle('flex', { file, name: 'hole', values: [4, 12] }, ctx)
+  assert.deepEqual(flexed.map((r: any) => r.ok), [true, true], JSON.stringify(flexed))
+  assert.ok(flexed[0].volume > flexed[1].volume)
+  await assert.rejects(cad.handle('flex', { file, name: 'nope', values: [1] }, ctx), /No parameter nope/)
+  assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), before)
+
+  const two = {
+    features: [
+      { id: 'a', type: 'box', size: [10, 10, 10] },
+      { id: 'b', type: 'box', size: [10, 10, 10], at: [8, 0, 5] },
+      { id: 'c', type: 'box', size: [10, 10, 10], at: [40, 0, 5] },
+    ],
+  }
+  const clash: any = await cad.handle('interference', { text: JSON.stringify(two) }, ctx)
+  assert.deepEqual(clash.clashes, [{ a: 'a', b: 'b', volume: 200 }])
+
   // Shell, revolve, mirror and a broken expression.
   const cup = {
     params: { r: 20 },

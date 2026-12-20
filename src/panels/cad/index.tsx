@@ -91,6 +91,24 @@ export const cadPanel: PanelKind<State> = {
       }),
       effect: 'view',
     },
+    flex: {
+      description:
+        'Robustness check: rebuild with parameter name set to each of values (e.g. its min and max) without saving, and report failing features, bounds and volume for each.',
+      args: z.object({
+        name: z.string(),
+        values: z
+          .array(z.union([z.number(), z.string()]))
+          .min(1)
+          .max(10),
+      }),
+      effect: 'view',
+    },
+    interference: {
+      description:
+        'Report overlapping volume between every pair of bodies. Parts meant to fit together should have none.',
+      args: z.object({}),
+      effect: 'view',
+    },
     analyze: {
       description:
         'Check 3D-printability: watertight mesh, size against the build volume (bed [x,y,z] mm, default 256³), area on the plate and overhang area steeper than overhang degrees (default 45).',

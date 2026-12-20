@@ -127,6 +127,10 @@ export function cadService(kernel = new Kernel()) {
             selector: d.selector,
             body: d.body,
           })
+        case 'interference':
+          return kernel.request(op, await source(ctx, d))
+        case 'flex':
+          return kernel.request(op, await source(ctx, d), { name: d.name, values: d.values })
         case 'analyze':
           return kernel.request(op, await source(ctx, d), { bed: d.bed, overhang: d.overhang })
         case 'export': {

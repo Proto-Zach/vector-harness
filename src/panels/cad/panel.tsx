@@ -297,6 +297,8 @@ export default function CadPanel({ state, setState, setTitle, host, visible }: P
       return summary(await rebuild(textRef.current, upTo))
     },
     inspect: async (a) => host.service('inspect', { file, kind: a.kind, selector: a.selector, body: a.body }),
+    flex: async (a) => host.service('flex', { file, name: a.name, values: a.values }),
+    interference: async () => host.service('interference', { file }),
     analyze: async (a) => host.service('analyze', { file, bed: a.bed, overhang: a.overhang }),
     view: async (a) => {
       viewer.current?.view(a.preset)
