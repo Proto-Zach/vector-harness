@@ -1,4 +1,4 @@
-/* Feedback launcher, form, update popups and Your reports (src/Feedback.tsx).
+/* Feedback launcher, form, update popups and Your reports (src/FeedbackUI.tsx).
    Colors come from the tokens in style.css. */
 .fb-tab {
   position: fixed;

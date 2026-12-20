@@ -1,5 +1,5 @@
 import { desktop } from './panels/context.js'
-import { YourReports } from './Feedback.js'
+import { YourReports } from './FeedbackUI.js'
 import { useState, useEffect } from 'react'
 import { Usage } from './UsagePanel.js'
 import { ImportProjects } from './ImportProjects.js'

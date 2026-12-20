@@ -34,7 +34,7 @@ import { Dialogs, browser, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
 import './style.css'
 import { UsageSummary } from './UsagePanel.js'
-import { FeedbackLauncher } from './Feedback.js'
+import { FeedbackLauncher } from './FeedbackUI.js'
 import { recordView } from './feedback/capture.js'
 
 // The workspace panel each old tab name opens.

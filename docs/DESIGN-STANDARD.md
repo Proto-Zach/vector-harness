@@ -174,7 +174,7 @@ The person can always say what is wrong or what they want, from anywhere in Vect
 
 **Where.** The Feedback tab on the right edge of the window, `Ctrl+Shift+F`, and Report on a crashed panel. The tab steps aside while a dialog is open.
 
-**The form** (`src/Feedback.tsx`):
+**The form** (`src/FeedbackUI.tsx`):
 
 - A type: Bug, Idea, Feedback or Question. Each has its own prompt in the text box.
 - Priority (Low, Normal, High, Urgent) and "This is blocking my work". The Lab takes blocking reports first, then by priority, then oldest.
