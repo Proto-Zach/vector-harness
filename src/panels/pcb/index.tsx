@@ -185,6 +185,19 @@ function PcbPanel({ state, setState, setTitle, host, visible }: PanelProps<PcbSt
               result?.file === file ? result : file ? await host.service('last', { file }) : null
             return r ? layoutText(r) : 'Nothing built yet. Call build first.'
           }
+          case 'look': {
+            const file = latest.current.file
+            if (!file) throw Error('Open a circuit first.')
+            const view = args.view ?? (latest.current.tab === 'schematic' ? 'schematic' : 'pcb')
+            const { image } = await host.service('image', { file, view })
+            const r: BuildResult | null = await host.service('last', { file })
+            return {
+              text:
+                `${view === 'pcb' ? 'Board' : 'Schematic'} of ${file} from the last build.` +
+                (r ? '\n' + layoutText(r) : ''),
+              image,
+            }
+          }
           case 'export': {
             const r = await exportAs(args.format)
             return (
@@ -496,7 +509,7 @@ export const pcbPanel: PanelKind<PcbState> = {
     },
     show: {
       description:
-        'Switch tab: pcb (board layout), schematic, bom or issues. The user sees it; call layout to reason about positions yourself.',
+        'Switch tab: pcb (board layout), schematic, bom or issues. The user sees it; call look for a picture or layout for positions.',
       args: z.object({ tab }),
       effect: 'view',
     },
@@ -516,6 +529,12 @@ export const pcbPanel: PanelKind<PcbState> = {
       description:
         'The last build: summary, BOM, and with all=true every issue including routine notices. Does not rebuild.',
       args: z.object({ all: z.boolean().optional() }),
+      effect: 'view',
+    },
+    look: {
+      description:
+        'A picture of the last build (board layout or schematic) plus the part positions. Use it to check placement, routing and the schematic by eye.',
+      args: z.object({ view: z.enum(['pcb', 'schematic']).optional() }),
       effect: 'view',
     },
     layout: {

@@ -37,6 +37,7 @@ Agents reach the panel through the workspace's `panel` tool (`panel command {pan
 | `create {file}` | edit | Start a new design from the starter board. |
 | `build {file?}` | edit | Compile, place, autoroute and check. Returns board size, counts and the problems that matter, errors first. |
 | `inspect {all?}` | view | The last build's summary and BOM without rebuilding. |
+| `look {view?}` | view | A PNG of the board or schematic from the last build, with part positions, for vision models. |
 | `layout` | view | Part positions, sizes and rotations from the last build, with overlaps and parts off the board called out. Lets a model fix placement without seeing the picture. |
 | `export {format}` | edit | Write fabrication or KiCad files. |
 | `drc` | edit | Run KiCad's design rule check on the exported board. |

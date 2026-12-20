@@ -113,7 +113,7 @@ Reference: https://docs.tscircuit.com
 Workflow:
 1. Pin out every IC from its datasheet before writing traces. Name pins with pinLabels so traces read like the schematic.
 2. Build. Fix errors first: placement overlaps stop the autorouter, and unconnected ports mean a trace is missing.
-3. Call layout to see where every part sits (centre, size, rotation, layer) and which parts overlap, then adjust pcbX, pcbY and pcbRotation.
+3. Call look for a picture of the board or schematic, or layout to see where every part sits (centre, size, rotation, layer) and which parts overlap, then adjust pcbX, pcbY and pcbRotation.
 4. Export gerber (fab house), pnp and bom (assembly), or kicad (to finish in KiCad). drc runs KiCad's rule check when KiCad is installed.
 
 Electrical review before calling a board done:

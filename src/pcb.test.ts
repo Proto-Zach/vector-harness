@@ -65,6 +65,14 @@ test(
     assert.deepEqual(built.placements.map((p: any) => p.name).sort(), ['D1', 'J1', 'R1'])
     assert.match(layoutText(built), /No overlapping parts and nothing off the board/)
 
+    const img = (await pcbService.handle(
+      'image',
+      { file: 'board.circuit.tsx', view: 'pcb', width: 600 },
+      ctx,
+    )) as any
+    assert.match(img.image, /^data:image\/png;base64,iVBOR/)
+    assert.equal(img.width, 600)
+
     const gerber = (await pcbService.handle(
       'export',
       { file: 'board.circuit.tsx', format: 'gerber' },

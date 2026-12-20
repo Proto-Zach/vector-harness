@@ -3,7 +3,7 @@
 // the circuit code here, not in Vector's main process, means a runaway or
 // crashing design can be killed without taking Vector down.
 //
-// Job:   { op: 'build' | 'export', entry, fsMap, format? }
+// Job:   { op: 'build' | 'export', entry, fsMap, format? } or { op: 'png', svg, width }
 //   entry  the circuit file, as a key of fsMap ('board.circuit.tsx')
 //   fsMap  the circuit file and its sibling .ts/.tsx files, by relative path
 // Reply: { ok: true, value } or { ok: false, error }
@@ -124,7 +124,15 @@ async function exportFiles(cj, format, base) {
   }
 }
 
-async function job({ op, entry, fsMap, format }) {
+// Rasterizes an SVG the service already has. No design code runs.
+async function png({ svg, width }) {
+  const { Resvg } = await import('@resvg/resvg-js')
+  const image = new Resvg(svg, { fitTo: { mode: 'width', value: width }, background: '#000000' }).render()
+  return { png: image.asPng().toString('base64'), width: image.width, height: image.height }
+}
+
+async function job({ op, entry, fsMap, format, svg, width }) {
+  if (op === 'png') return png({ svg, width })
   const circuitJson = await runTscircuitCode(fsMap, { mainComponentPath: entry })
   if (op === 'build') {
     return {

@@ -386,6 +386,15 @@ export const pcbService: Service = {
         const hit = last.get(circuitPath(ctx, file))
         return hit ?? null
       }
+      case 'image': {
+        // A PNG of the last build's board or schematic, for vision models.
+        const hit = last.get(circuitPath(ctx, file))
+        if (!hit) throw Error('Nothing built yet. Call build first.')
+        const svg = data.view === 'schematic' ? hit.schematicSvg : hit.pcbSvg
+        const width = Math.min(2000, Math.max(400, Number(data.width) || 1200))
+        const r = await runJob({ op: 'png', svg, width }, 30_000)
+        return { image: 'data:image/png;base64,' + r.png, width: r.width, height: r.height }
+      }
       case 'export':
         return exportDesign(ctx, file, data.format as Format)
       case 'drc':
