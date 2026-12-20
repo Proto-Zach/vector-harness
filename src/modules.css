@@ -99,10 +99,11 @@
   transition: width 0.4s;
 }
 .module-foot {
-  color: #7a7a7a;
+  color: #8a8a8a;
   font-size: 12px;
-  text-align: right;
   margin: 4px 0 0;
+  gap: 8px;
+  align-items: center;
 }
 button.small {
   padding: 3px 9px;

@@ -25,6 +25,7 @@ import './services/cad.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
 import { Modules } from './modules.js'
+import { Updater } from './updater.js'
 import { appPaths, packaged, unpacked } from './app-paths.js'
 import { setLatexDataDir } from './services/latex.js'
 import './services/printer.js'
@@ -55,6 +56,8 @@ appPaths.data = dataDir
 appPaths.resources = process.resourcesPath
 appPaths.exe = process.execPath
 let modules: Modules
+let updater: Updater
+let installUpdate = false
 setLatexDataDir(dataDir)
 const manual = new Map<string, AbortController>()
 const isolated = app.commandLine.hasSwitch('user-data-dir')
@@ -164,7 +167,8 @@ function quit() {
   for (const c of manual.values()) c.abort()
   void Promise.race([engine.tools.cleanup(), new Promise((r) => setTimeout(r, 3500))]).finally(() => {
     if (!win.isDestroyed()) win.destroy()
-    app.quit()
+    if (installUpdate) updater.quitAndInstall()
+    else app.quit()
   })
 }
 const checkImage = (image?: string) => {
@@ -307,6 +311,10 @@ async function dispatch(op: string, d: any, remote = false) {
       return engine.view()
     case 'modules':
       return modules.handle(d || {}, remote)
+    case 'update':
+      if (d?.op === 'check' && !remote) return updater.check()
+      if (d?.op === 'install' && !remote) return updater.install()
+      return updater.state
     case 'defaultMode':
       engine.store.setDefaultMode(d.mode)
       engine.notify(null)
@@ -538,6 +546,14 @@ async function open() {
     app.getVersion(),
     packaged,
     fs.existsSync(path.join(dataDir, 'workspace.sqlite')),
+  )
+  updater = new Updater(
+    () => win,
+    () => {
+      installUpdate = true
+      quit()
+    },
+    packaged && !isolated,
   )
   const db = new Store(path.join(dataDir, 'workspace.sqlite'))
   importer = new ProjectImporter(

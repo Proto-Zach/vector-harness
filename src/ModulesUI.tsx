@@ -4,7 +4,7 @@
 // turn on and which engines to download now; Settings > Modules turns them on
 // or off later and downloads or deletes engines.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, CircleAlert, Download, LoaderCircle, Puzzle, Trash2 } from 'lucide-react'
 import { panelKind } from './panels/registry.js'
 import { type ModuleId, type ModuleInfo, type ModuleState } from './modules/catalog.js'
@@ -125,10 +125,82 @@ export function ModulesManager({ readOnly = false }: { readOnly?: boolean }) {
         )
       })}
       {error && <p className="panel-error">{error}</p>}
-      <p className="module-foot">
-        {APP_NAME} {view.version}
-        {view.packaged ? '' : ' · development checkout'}
-      </p>
+      <UpdateLine version={view.version} packaged={view.packaged} readOnly={readOnly} />
+    </div>
+  )
+}
+
+type UpdateState = {
+  enabled: boolean
+  status: 'idle' | 'checking' | 'downloading' | 'ready' | 'current' | 'error'
+  version?: string
+  progress?: number
+  error?: string
+}
+
+// Version and GitHub update status (src/updater.ts), under the module list.
+function UpdateLine({
+  version,
+  packaged,
+  readOnly,
+}: {
+  version: string
+  packaged: boolean
+  readOnly: boolean
+}) {
+  const [u, setU] = useState<UpdateState>()
+  useEffect(() => {
+    let live = true
+    const load = () =>
+      window.room
+        .call('update', { op: 'state' })
+        .then((s: UpdateState) => live && setU(s))
+        .catch(() => {})
+    void load()
+    const timer = setInterval(load, 1500)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [])
+  const text = !packaged
+    ? 'development checkout, updates off'
+    : !u
+      ? ''
+      : u.status === 'checking'
+        ? 'checking for updates…'
+        : u.status === 'downloading'
+          ? `downloading ${u.version ?? 'update'}${u.progress !== undefined ? ' · ' + Math.round(u.progress * 100) + '%' : ''}`
+          : u.status === 'ready'
+            ? `${u.version} is ready to install`
+            : u.status === 'current'
+              ? 'up to date'
+              : u.status === 'error'
+                ? 'update check failed: ' + u.error
+                : ''
+  return (
+    <div className="module-foot flex">
+      <span className="grow">
+        {APP_NAME} {version}
+        {text && ' · ' + text}
+      </span>
+      {packaged && !readOnly && u?.status === 'ready' && (
+        <button
+          className="secondary small"
+          onClick={() => void window.room.call('update', { op: 'install' })}
+        >
+          Restart to update
+        </button>
+      )}
+      {packaged && !readOnly && u && u.status !== 'ready' && u.status !== 'downloading' && (
+        <button
+          className="secondary small"
+          disabled={u.status === 'checking'}
+          onClick={() => void window.room.call('update', { op: 'check' }).then(setU)}
+        >
+          Check for updates
+        </button>
+      )}
     </div>
   )
 }

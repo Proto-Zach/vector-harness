@@ -1,9 +1,16 @@
 name: Windows installer
 
-# Builds Vector-Setup-<version>.exe on Windows. Every push to master and every
-# pull request uploads it as a workflow artifact (Actions > this run >
-# Artifacts). Pushing a tag like v0.2.0 also publishes a GitHub release with
-# the installer attached. See docs/INSTALLER.md.
+# Every push to master publishes a new Vector release on GitHub, so the
+# installed app's updater (src/updater.ts) picks it up within a few hours.
+#
+# Version: the version in package.json, or one patch above the newest v* tag
+# if that is already released. Raise the minor or major version by changing
+# package.json (e.g. 0.2.0) and merging. Pushing a tag v1.2.3 by hand releases
+# exactly that version. Pull requests only build the installer and attach it
+# to the run as an artifact.
+#
+# The release holds Vector-Setup-<version>.exe plus latest.yml and the
+# .blockmap, which the updater needs. See docs/INSTALLER.md.
 
 on:
   push:
@@ -15,25 +22,45 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   installer:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      # A tag v1.2.3 sets the app version to 1.2.3 for this build.
-      - name: Version from tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Choose the version
+        id: version
         shell: bash
-        run: npm version --no-git-tag-version --allow-same-version "${GITHUB_REF_NAME#v}"
+        run: |
+          base=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -n1)
+            if [[ -z "$latest" ]] || [[ "$(printf '%s\n%s\n' "$latest" "$base" | sort -V | tail -n1)" == "$base" && "$base" != "$latest" ]]; then
+              version="$base"
+            else
+              IFS=. read -r major minor patch <<< "$latest"
+              version="$major.$minor.$((patch + 1))"
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building Vector $version"
+          npm version --no-git-tag-version --allow-same-version "$version"
       - run: npm run dist
         env:
-          # No code-signing certificate yet: Windows SmartScreen will warn on
+          # No code-signing certificate yet: Windows SmartScreen warns on the
           # first run until the installer is signed.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       - uses: actions/upload-artifact@v4
@@ -42,9 +69,23 @@ jobs:
           path: release/Vector-Setup-*.exe
           if-no-files-found: error
           retention-days: 14
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish the release
+        if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/Vector-Setup-*.exe --title "Vector $GITHUB_REF_NAME" --generate-notes
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag already exists; nothing to publish."
+            exit 0
+          fi
+          gh release create "$tag" \
+            "release/Vector-Setup-$VERSION.exe" \
+            "release/Vector-Setup-$VERSION.exe.blockmap" \
+            release/latest.yml \
+            --target "$GITHUB_SHA" \
+            --title "Vector $VERSION" \
+            --generate-notes \
+            --latest
