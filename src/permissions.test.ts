@@ -134,6 +134,22 @@ test('Full Access requires confirmation, keeps protected paths and cannot be set
   assert.match(await engine.run(p, lead, 'invalid'), /Restricted/)
   assert.equal(policy(p, lead, 'command'), 'ask')
 })
+test('Full Access approves requests without asking, other modes still ask', async (ctx) => {
+  const { engine, p, lead, queue } = setup(ctx)
+  const memory = call('memory', { note: 'synthetic note' })
+  queue.push(memory)
+  const asked = engine.run(p, lead, 'remember')
+  const pending = await waitForApproval(engine)
+  assert.match(pending.title, /memory/)
+  engine.approve(pending.id, 'deny')
+  await asked
+  engine.setMode(p, lead, 'full', true)
+  queue.push(memory)
+  assert.equal(await engine.run(p, lead, 'remember'), 'done')
+  assert.equal(engine.pending.size, 0)
+  assert.match(p.memory, /synthetic note/)
+  assert.ok(lead.messages.some((x) => /Allowed by Full Access/.test(x.text ?? '')))
+})
 test('a per-chat folder grant stays local, delegated work follows the live parent ceiling', async (ctx) => {
   const { engine, p, lead, other, queue } = setup(ctx)
   queue.push(call('list'), write)

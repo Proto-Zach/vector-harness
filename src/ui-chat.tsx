@@ -249,7 +249,7 @@ function ChatMode({ t }: { t: Thread }) {
           if (
             next === 'full' &&
             !window.confirm(
-              'Enable Full Access for this chat and its delegated work? Agents can read and change project files without asking. File contents can be shared with the selected models. Command and sensitive action checks still apply.',
+              'Enable Full Access for this chat and its delegated work? Agents can change project files, run commands as your account, use the signed-in browser and desktop, and update memory without asking. Results can be shared with the selected models. Restricted paths stay blocked.',
             )
           )
             return

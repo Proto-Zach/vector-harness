@@ -51,7 +51,7 @@ export const modeHelp = {
   plan: 'Inspect project files and propose changes. No edits, commands or app actions.',
   auto: 'Edit authorized project files directly. Review unsaved commands and sensitive actions.',
   manual: 'Review each edit and command, including saved commands.',
-  full: 'Authorize project files for this chat. Commands and sensitive actions still have safeguards.',
+  full: 'Approve everything for this chat without asking: files, commands, browser, desktop and memory. Restricted paths stay blocked.',
 }
 export function isMode(value: unknown): value is Mode {
   return modes.some((m) => m === value)
