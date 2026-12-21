@@ -204,10 +204,13 @@ function App() {
         return
       }
       if (!evt.thread.startsWith('tool:') && !evt.thread.startsWith('browser:'))
-        setStream((prev) => ({
-          ...prev,
-          [evt.thread]: (evt.replace ? '' : prev[evt.thread] || '') + evt.text,
-        }))
+        setStream((prev) => {
+          // A command's output streams under its own key so it never reads as the agent talking.
+          const key = (evt.output ? 'out:' : '') + evt.thread
+          const next = { ...prev, [key]: (evt.replace ? '' : prev[key] || '') + evt.text }
+          if (evt.replace && !evt.output) next['out:' + evt.thread] = ''
+          return next
+        })
     })
     const failure = (e: PromiseRejectionEvent) => {
       notice(errorText(e.reason))

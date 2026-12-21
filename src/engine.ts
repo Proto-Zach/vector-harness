@@ -22,6 +22,7 @@ import { runTurn } from './turn-runner.js'
 
 import { effectiveMode, permitted, policy } from './permissions.js'
 import { Pause } from './turn.js'
+import { tidyShellOutput } from './shell-output.js'
 import type { PanelBridge } from './panels/contract.js'
 
 type Decision = 'deny' | 'allow' | 'save'
@@ -235,12 +236,12 @@ export class Engine {
         this.changed(p)
       }
     }
-    const stream = (text: string) => this.notify({ thread: t.id, text })
+    const stream = (text: string) => this.notify({ thread: t.id, text, output: true })
     let body: string
     try {
-      body = redact(await this.tools.run(p, host, cmd, signal, stream))
+      body = tidyShellOutput(redact(await this.tools.run(p, host, cmd, signal, stream)))
     } finally {
-      this.notify({ thread: t.id, text: '', replace: true })
+      this.notify({ thread: t.id, text: '', replace: true, output: true })
     }
     signal.throwIfAborted()
     if (host && !p.hosts.includes(host)) throw Error('Host access was revoked.')
