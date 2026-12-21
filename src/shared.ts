@@ -2,6 +2,9 @@ import type { UsageWindow } from './usage.js'
 import type { Incident } from './incidents.js'
 import type { FeedbackSummary } from './feedback-shared.js'
 export type Provider = 'codex' | 'claude' | 'ollama' | 'demo'
+// Most chats one project runs at once: delegated workers, scheduled tasks and
+// the jobs in one delegate call. A cap on cost and load, not on permissions.
+export const maxActiveChats = 10
 export type SubscriptionUsage = Partial<
   Record<
     'codex' | 'claude',

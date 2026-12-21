@@ -153,3 +153,20 @@ test('a job without a model goes to the smallest teammate', async (t) => {
   assert.equal(await app.run(p, lead, 'list files'), 'all done')
   assert.deepEqual(seen, ['claude:haiku'])
 })
+
+test('a project runs up to 10 workers at once, and no more', async (t) => {
+  const { app, p, lead } = fixture(t)
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ model: 'claude', title: 'Job ' + i, task: 'Do part ' + i + '.' }))
+  app.infer = async (m, _system, prompt) => {
+    if (m.id === 'claude') return 'part done'
+    return prompt.includes('part done') ? 'all done' : action('delegate', { jobs: many(4) })
+  }
+  // Four at once used to fail with "Too many active workers."
+  assert.equal(await app.run(p, lead, 'split it up'), 'all done')
+  assert.equal(p.threads.filter((w) => w.parentId === lead.id).length, 4)
+  await assert.rejects(
+    app.delegate(p, lead, many(11), new AbortController().signal),
+    /Too many active workers/,
+  )
+})

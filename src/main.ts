@@ -20,7 +20,7 @@ import { APP_NAME } from './brand.js'
 import { Web, endpoint } from './web.js'
 import { execFile } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
-import { resumePoint, type Project } from './shared.js'
+import { maxActiveChats, resumePoint, type Project } from './shared.js'
 import './services/cad.js'
 import { PanelHost } from './panel-host.js'
 import { callService, disposeServices } from './services.js'
@@ -695,7 +695,7 @@ async function open() {
     db.db,
     (pid, model, prompt, title) => {
       const p = engine.get(pid)
-      if ([...engine.active.values()].filter((x) => x.project === pid).length >= 3)
+      if ([...engine.active.values()].filter((x) => x.project === pid).length >= maxActiveChats)
         throw Error('Project is busy.')
       const t = thread(title, engine.model(model).id)
       p.threads.push(t)

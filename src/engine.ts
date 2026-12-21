@@ -7,6 +7,7 @@ import { Feedback } from './feedback.js'
 import {
   defaults,
   isMode,
+  maxActiveChats,
   type Approval,
   type Live,
   type Model,
@@ -286,7 +287,7 @@ export class Engine {
     const jobs = asked.map((j) => ({ ...j, model: j.model || fallback || '' }))
     if (jobs.some((j) => (demo ? j.model !== 'demo' : !p.team.includes(j.model))))
       throw Error('Choose a teammate from the project team.')
-    if ([...this.active.values()].filter((r) => r.project === p.id && r.parent).length + jobs.length > 3)
+    if ([...this.active.values()].filter((r) => r.project === p.id && r.parent).length + jobs.length > maxActiveChats)
       throw Error('Too many active workers.')
     for (const j of jobs) this.model(j.model)
     if (t.sensitive && !demo)

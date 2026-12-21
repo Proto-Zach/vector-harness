@@ -59,7 +59,7 @@ The tests replace each provider with a script (`claudeRuntime`, `codexProcess`, 
 
 When team mode is on, the first thread is the coordinator. Its tools work like this:
 
-- **`delegate`** starts 1 to 3 workers, each a normal thread with its own model. It waits until every worker has finished or one of them asks a question.
+- **`delegate`** starts 1 to 10 workers (at most 10 running per project), each a normal thread with its own model. It waits until every worker has finished or one of them asks a question.
 - A worker can post **`progress`** notes, which show on its card, and can ask the coordinator a question with **`ask_lead`**. The coordinator answers with **`team reply`**, then calls **`team wait`** to collect the rest.
 - When the coordinator's turn ends, Vector answers any open questions with "continue with your best judgment" and waits for the remaining workers, so none is left orphaned.
 - A worker's result lists the files it changed. Whether those changes get a read-only review job is a project setting in the team dialog (`Project.review`, `team-models.ts`): by default only risky or large changes (security, data deletion or migration, payments, concurrency, public interfaces, roughly 200+ lines) are reviewed; "Every change" restores the old always-review behavior and "Only when I ask" turns it off. When the team spans more than one provider, the review goes to a teammate from the other provider.
