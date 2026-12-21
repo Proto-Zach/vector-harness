@@ -106,6 +106,8 @@ type Row = {
   outcome: string | null
   lab: string | null
   thread: string | null
+  card_project: string | null
+  card: number | null
   created: number
   updated: number
   seen: number
@@ -122,6 +124,7 @@ const toItem = (r: Row): FeedbackItem => ({
   ...(r.outcome ? { outcome: r.outcome as FeedbackOutcome } : {}),
   ...(r.lab ? { lab: r.lab } : {}),
   ...(r.thread ? { thread: r.thread } : {}),
+  ...(r.card !== null && r.card !== undefined ? { card: r.card } : {}),
   created: r.created,
   updated: r.updated,
   seen: !!r.seen,
@@ -137,6 +140,8 @@ export function outcomeOf(answer: string): FeedbackOutcome | undefined {
 
 export class Feedback {
   private sent: number[] = []
+  // Runs after each new report; the engine files it on the Lab board.
+  onSubmit?: () => void
   constructor(
     private db: DatabaseSync,
     private now = () => Date.now(),
@@ -147,6 +152,29 @@ export class Feedback {
     db.exec(
       'CREATE TABLE IF NOT EXISTS feedback_images (feedback INTEGER NOT NULL, n INTEGER NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(feedback, n))',
     )
+    // Older databases lack the Lab board card link; add it and keep every row.
+    const columns = new Set(
+      db
+        .prepare('PRAGMA table_info(feedback)')
+        .all()
+        .map((c) => String(c.name)),
+    )
+    if (!columns.has('card_project')) db.exec('ALTER TABLE feedback ADD COLUMN card_project TEXT')
+    if (!columns.has('card')) db.exec('ALTER TABLE feedback ADD COLUMN card INTEGER')
+  }
+
+  // Open reports with no card on the given Lab board yet, oldest first.
+  unfiled(project: string): FeedbackItem[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM feedback WHERE status IN ('new','investigating','needs_info','replied') AND (card IS NULL OR card_project IS NOT ?) ORDER BY id",
+        )
+        .all(project) as Row[]
+    ).map(toItem)
+  }
+  file(id: number, project: string, card: number) {
+    this.db.prepare('UPDATE feedback SET card_project=?,card=? WHERE id=?').run(project, card, id)
   }
 
   submit(input: unknown): FeedbackItem {
@@ -179,6 +207,7 @@ export class Feedback {
     images.forEach((img, n) => put.run(id, n, img.mime, img.data))
     this.sent.push(at)
     this.prune()
+    this.onSubmit?.()
     return this.get(id)!
   }
 

@@ -152,11 +152,42 @@ function classify(area: Area, source: string, error: unknown): string | undefine
   return 'Unclassified error'
 }
 
+// The Lab board card filed for an incident (lab-board.ts). filed is the
+// incident's last-seen time the card covers, so a merged or deleted card is
+// replaced only when the error happens again.
+export type IncidentCard = { project: string; card: number; filed: number }
+
 export class Incidents {
+  // Runs after each recorded incident; the engine files it on the Lab board.
+  onRecord?: () => void
   constructor(private db: DatabaseSync) {
     db.exec(
       'CREATE TABLE IF NOT EXISTS incidents (id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, kind TEXT NOT NULL, source TEXT NOT NULL, count INTEGER NOT NULL, last INTEGER NOT NULL, sequence INTEGER NOT NULL, UNIQUE(area,kind,source))',
     )
+    // Older databases lack the card link; add it and keep every row.
+    const columns = new Set(
+      db
+        .prepare('PRAGMA table_info(incidents)')
+        .all()
+        .map((c) => String(c.name)),
+    )
+    for (const [name, type] of [
+      ['card_project', 'TEXT'],
+      ['card', 'INTEGER'],
+      ['filed', 'INTEGER'],
+    ])
+      if (!columns.has(name)) db.exec(`ALTER TABLE incidents ADD COLUMN ${name} ${type}`)
+  }
+
+  card(id: number): IncidentCard | undefined {
+    const row = this.db.prepare('SELECT card_project,card,filed FROM incidents WHERE id=?').get(id)
+    if (!row || row.card === null || row.card_project === null) return
+    return { project: String(row.card_project), card: Number(row.card), filed: Number(row.filed ?? 0) }
+  }
+  link(id: number, link: IncidentCard) {
+    this.db
+      .prepare('UPDATE incidents SET card_project=?,card=?,filed=? WHERE id=?')
+      .run(link.project, link.card, link.filed, id)
   }
 
   record(area: Area, source: string, error: unknown): void {
@@ -175,6 +206,7 @@ export class Incidents {
     this.db.exec(
       'DELETE FROM incidents WHERE id IN (SELECT id FROM incidents ORDER BY sequence DESC LIMIT -1 OFFSET 40)',
     )
+    this.onRecord?.()
   }
 
   list(): Incident[] {
