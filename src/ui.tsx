@@ -19,6 +19,7 @@ import {
   Plus,
   Search,
   Settings,
+  SquareKanban,
   Users,
   X,
 } from 'lucide-react'
@@ -48,6 +49,7 @@ const tabKinds: Record<Tab, string> = {
   Desktop: 'desktop',
   Environments: 'environments',
   Scheduled: 'scheduled',
+  Board: 'board',
   'Custom view': 'custom-view',
 }
 const compactLayout = matchMedia('(max-width: 839px)')
@@ -368,6 +370,10 @@ function App() {
                 <button className="navrow" onClick={() => (p ? go('Scheduled') : dialog('create'))}>
                   <Clock3 size={17} />
                   Scheduled
+                </button>
+                <button className="navrow" onClick={() => (p ? go('Board') : dialog('create'))}>
+                  <SquareKanban size={17} />
+                  Board
                 </button>
                 <button className="navrow" onClick={() => dialog('connections')}>
                   <Plug size={17} />

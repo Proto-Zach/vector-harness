@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import type { Project, View } from './shared.js'
 import { SchedulePanel } from './SchedulePanel.js'
+import { BoardPanel } from './BoardPanel.js'
 import { Environments } from './EnvironmentPanel.js'
 import { call, errorText } from './ui-base.js'
 import './tools.css'
@@ -21,7 +22,7 @@ import './tools.css'
 type Props = {
   project: Project
   view: View
-  tab: 'Browser' | 'Terminal' | 'Servers' | 'Scheduled' | 'Desktop' | 'Environments'
+  tab: 'Browser' | 'Terminal' | 'Servers' | 'Scheduled' | 'Desktop' | 'Environments' | 'Board'
 }
 type Output = { text: string; image?: string; busy?: boolean; error?: boolean }
 const cache = new Map<string, Output>()
@@ -35,6 +36,7 @@ export function ToolsPanel(props: Props) {
   if (props.tab === 'Environments') return <Environments project={props.project} view={props.view} />
   if (props.tab === 'Desktop') return <Windows key={props.project.id} project={props.project} />
   if (props.tab === 'Scheduled') return <SchedulePanel project={props.project} view={props.view} />
+  if (props.tab === 'Board') return <BoardPanel project={props.project} view={props.view} />
   return <Session key={props.project.id + props.tab} {...props} />
 }
 function Windows({ project }: { project: Project }) {

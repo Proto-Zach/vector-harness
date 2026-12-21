@@ -154,6 +154,32 @@ test('a job without a model goes to the smallest teammate', async (t) => {
   assert.deepEqual(seen, ['claude:haiku'])
 })
 
+test('a job with a card links the worker and moves the card to review when it finishes', async (t) => {
+  const { app, p, lead } = fixture(t)
+  // The engine owns the board and has already attached its settle hook.
+  const card = app.kanban.add(p.id, { title: 'Paint the fence' }, 'user')
+  let during: import('./board.js').Card | undefined
+  app.infer = async (m, _system, prompt) => {
+    if (m.id === 'claude') {
+      during = app.kanban.get(p.id, card.id)
+      return 'painted'
+    }
+    if (prompt.includes('painted')) return 'all done'
+    return action('delegate', { jobs: [{ ...jobs[0], card: 'K-' + card.id }] })
+  }
+  assert.equal(await app.run(p, lead, 'paint the fence'), 'all done')
+  const worker = p.threads.find((w) => w.parentId === lead.id)!
+  assert.equal(worker.card, card.id)
+  assert.equal(worker.state, 'Idle')
+  assert.equal(during?.column, 'progress')
+  assert.deepEqual(during?.threads, [worker.id])
+  const after = app.kanban.get(p.id, card.id)!
+  assert.equal(after.column, 'review')
+  assert.deepEqual(after.threads, [worker.id])
+  // One settle hook: the review move is logged once.
+  assert.equal(after.history.filter((h) => /Ready for review/.test(h.text)).length, 1)
+})
+
 test('a project runs up to 10 workers at once, and no more', async (t) => {
   const { app, p, lead } = fixture(t)
   const many = (n: number) =>

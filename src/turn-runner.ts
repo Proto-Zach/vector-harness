@@ -230,6 +230,12 @@ export async function runTurn(
         return engine.command(p, t, m, a.host || '', a.cmd, signal)
       case 'panel':
         return panelAction(engine, p, t, m, a, check)
+      case 'board': {
+        // Plan-mode blocks inside tool() are Pauses, like other Plan blocks.
+        const out = engine.kanban.tool(p, t, a)
+        engine.notify(null)
+        return out
+      }
       case 'browse': {
         if (engine.busyBrowser.has(p.id)) throw Error('Project browser is busy.')
         engine.busyBrowser.add(p.id)

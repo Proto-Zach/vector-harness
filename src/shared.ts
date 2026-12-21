@@ -71,6 +71,8 @@ export type Thread = {
   incident?: number
   // The feedback report this Lab thread investigates (feedback.ts).
   feedback?: number
+  // The board card (K-<n>) this thread works on (board.ts).
+  card?: number
   // Steering messages waiting for the agent's next step (Engine.steer).
   steering?: string[]
   id: string

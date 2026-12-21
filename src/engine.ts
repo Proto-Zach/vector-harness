@@ -26,6 +26,7 @@ import { Pause } from './turn.js'
 import { smallest } from './team-models.js'
 import { tidyShellOutput } from './shell-output.js'
 import type { PanelBridge } from './panels/contract.js'
+import { Board } from './board.js'
 
 type Decision = 'deny' | 'allow' | 'save'
 // Files a worker saved, so the coordinator can have them reviewed.
@@ -85,7 +86,16 @@ export class Engine {
     this.meter = new Meter(store.db)
     this.incidents = new Incidents(store.db)
     this.feedback = new Feedback(store.db)
+    this.kanban = new Board(store.db)
+    this.kanban.attach(this)
     this.chosen = this.all()[0]?.id || ''
+  }
+  // The per-project kanban board (board.ts).
+  kanban: Board
+  // Called after any thread finishes a run; the board updates linked cards.
+  private settledHooks: ((p: Project, t: Thread) => void)[] = []
+  onSettled(hook: (p: Project, t: Thread) => void) {
+    this.settledHooks.push(hook)
   }
   all() {
     return [...this.store.projects.values()].sort((a, b) => b.updated - a.updated)
@@ -277,7 +287,7 @@ export class Engine {
   async delegate(
     p: Project,
     t: Thread,
-    asked: { title: string; model?: string; task: string; review?: boolean }[],
+    asked: { title: string; model?: string; task: string; review?: boolean; card?: number | string }[],
     signal: AbortSignal,
     demo = false,
   ) {
@@ -290,6 +300,8 @@ export class Engine {
     if ([...this.active.values()].filter((r) => r.project === p.id && r.parent).length + jobs.length > maxActiveChats)
       throw Error('Too many active workers.')
     for (const j of jobs) this.model(j.model)
+    // Check linked cards before anything starts.
+    for (const j of jobs) if (j.card !== undefined) this.kanban.claimable(p.id, j.card)
     if (t.sensitive && !demo)
       await this.ask(
         p,
@@ -301,9 +313,11 @@ export class Engine {
     const workers = jobs.map((j) => {
       const child = thread(j.title.slice(0, 100), j.model)
       child.parentId = t.id
-      child.mode = j.review ? 'plan' : effectiveMode(p, t)
+      // A scrum run under auto scrum uses its recorded mode, never above the coordinator's.
+      child.mode = j.review ? 'plan' : (this.kanban.workerMode(p, t) ?? effectiveMode(p, t))
       child.tasks = [j.title.slice(0, 120)]
       p.threads.push(child)
+      if (j.card !== undefined) this.kanban.link(p, child, j.card, t.id)
       t.messages.push(msg('handoff', child.title, { thread: child.id, model: j.model }))
       return child
     })
@@ -545,6 +559,12 @@ export class Engine {
       const left = this.active.get(t.id)?.steer?.splice(0) ?? []
       delete t.steering
       this.active.delete(t.id)
+      for (const hook of this.settledHooks)
+        try {
+          hook(p, t)
+        } catch {
+          // A board update must not break the run that finished.
+        }
       this.notify({ thread: t.id, text: '', replace: true })
       this.changed(p)
       if (left.length && !controller.signal.aborted)

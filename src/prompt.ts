@@ -70,6 +70,9 @@ export function systemPrompt(o: {
     m.tools
       ? 'Ask which SSH alias or saved command to use if missing. A host must be enabled in Servers.'
       : '',
+    m.tools
+      ? 'The project has a kanban board with card IDs like K-12; use the board tool. In Plan mode add proposed work to the backlog. When you open a pull request for a card, call board pr with its URL.'
+      : '',
     m.tools && desktop
       ? native
         ? 'A desktop window is shared. Use the desktop tool: inspect first, then press or replace one numbered control, then inspect again to verify.'

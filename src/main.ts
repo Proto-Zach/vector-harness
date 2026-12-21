@@ -182,6 +182,8 @@ const checkImage = (image?: string) => {
     throw Error('Attach a JPEG or PNG up to 6 MB.')
 }
 let usageRefresh: NodeJS.Timeout | undefined
+// Board chats and scrum runs start like a message the user sent.
+const boardStart = (p: Project, t: { id: string }, text: string) => start(p, t.id, text)
 function start(p: Project, key: string, text: string, image?: string) {
   const t = engine.find(p, key),
     m = engine.model(t.model)
@@ -476,6 +478,7 @@ async function dispatch(op: string, d: any, remote = false) {
   }
   const p = engine.get(d.project)
   if (op.startsWith('schedule')) return scheduler.handle(op, d)
+  if (op.startsWith('board')) return engine.kanban.handle(engine, op, d, boardStart)
   if (op.startsWith('environment')) {
     const answer = await environment(engine.store, p, op, d, path.join(dataDir, 'drafts'))
     if (op === 'environmentCreate' || op === 'environmentApply') engine.notify(null)
@@ -811,6 +814,7 @@ async function open() {
   setInterval(() => {
     if (closing) return
     scheduler.tick()
+    engine.kanban.tick(engine, boardStart)
     const lab = engine.all().find((p) => p.lab && p.watch)
     if (!lab || manual.has(lab.id)) return
     const report = nextReport(lab, engine.feedback.queue(), engine.incidents.list())

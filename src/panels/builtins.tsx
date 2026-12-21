@@ -15,6 +15,7 @@ import {
   Plus,
   Server,
   SquareStack,
+  SquareKanban,
   Terminal,
   Bot,
 } from 'lucide-react'
@@ -78,7 +79,7 @@ function ChatPanel({ project, state, setState, setTitle }: PanelProps<ChatState>
 
 const tool = (
   kind: string,
-  tab: 'Browser' | 'Terminal' | 'Servers' | 'Scheduled' | 'Desktop' | 'Environments',
+  tab: 'Browser' | 'Terminal' | 'Servers' | 'Scheduled' | 'Desktop' | 'Environments' | 'Board',
   title: string,
   icon: PanelKind['icon'],
   description: string,
@@ -165,6 +166,7 @@ export const builtins: PanelKind<any>[] = [
   tool('desktop', 'Desktop', 'Desktop', Monitor, 'Share a desktop window with agents.'),
   tool('environments', 'Environments', 'Environments', SquareStack, 'Project environments.'),
   tool('scheduled', 'Scheduled', 'Scheduled tasks', Clock3, 'Scheduled agent tasks.'),
+  tool('board', 'Board', 'Board', SquareKanban, 'The project kanban board of K- cards.'),
   {
     kind: 'custom-view',
     title: 'Custom view',
