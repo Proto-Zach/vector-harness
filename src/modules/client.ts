@@ -43,10 +43,11 @@ export function modulesNow() {
 }
 
 // Modules whose panels this version of Vector has (a module added by a newer
-// version, or not merged yet, stays hidden).
+// version, or not merged yet, stays hidden). A module without panels (voice
+// dictation) is always available.
 export function availableModules() {
   const built = new Set(allPanelKinds().map((k) => k.kind))
-  return MODULES.filter((m) => m.panels.some((k) => built.has(k)))
+  return MODULES.filter((m) => !m.panels.length || m.panels.some((k) => built.has(k)))
 }
 
 // The module state, kept fresh. While an engine is downloading (or while

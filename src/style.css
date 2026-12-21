@@ -834,6 +834,13 @@ small,
   color: #eee;
   background: none;
 }
+.inputbox .mic.recording {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.composer .dictation-status {
+  color: var(--muted);
+}
 .composer .options {
   min-height: 36px;
   flex-wrap: wrap;

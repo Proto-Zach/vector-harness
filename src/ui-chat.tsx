@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   LoaderCircle,
   MessageCircle,
+  Mic,
   Network,
   Play,
   Plus,
@@ -32,6 +33,9 @@ import {
 } from './shared.js'
 import { effectiveMode, permitted, authorizedFolder } from './permissions.js'
 import { call, errorText, FileCard, IconBtn, ModelIcon, useRoom, when } from './ui-base.js'
+import { ErrorNote } from './ui-kit.js'
+import { useDictation } from './dictation/useDictation.js'
+import { insertAt } from './dictation/state.js'
 
 // Allow or deny a request where it was raised: on the thread card in the
 // coordinator chat and at the bottom of the waiting thread.
@@ -278,6 +282,23 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
   const input = useRef<HTMLTextAreaElement>(null),
     scroll = useRef<HTMLDivElement>(null),
     stick = useRef(true)
+  // Voice dictation: desktop window only (the web client has no onPanel).
+  const desktop = !!window.room.onPanel
+  const dictation = useDictation(p.id, (words) => {
+    // The draft may have changed while transcribing: insert into the latest.
+    const latest = drafts.get(t.id) || draft
+    const el = input.current
+    const at = el ? [el.selectionStart, el.selectionEnd] : [latest.text.length, latest.text.length]
+    const next = insertAt(latest.text, at[0], at[1], words)
+    const d = { ...latest, text: next.text }
+    drafts.set(t.id, d)
+    set(d)
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      input.current?.setSelectionRange(next.caret, next.caret)
+    })
+  })
+  const mic = dictation.state.phase
   const model = v.models.find((m) => m.id === t.model)
   const active = v.active.includes(t.id),
     live = active && stream[t.id],
@@ -483,6 +504,14 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
             </span>
           </div>
         )}
+        {desktop && dictation.state.phase === 'error' && (
+          <ErrorNote>{dictation.state.message}</ErrorNote>
+        )}
+        {desktop && (mic === 'recording' || mic === 'transcribing') && (
+          <small className="dictation-status" role="status">
+            {mic === 'recording' ? 'Recording. Click the mic again to stop.' : 'Transcribing…'}
+          </small>
+        )}
         <div className="inputbox">
           <IconBtn
             title={model?.vision ? 'Attach an image' : 'Select a vision model to attach an image'}
@@ -491,6 +520,28 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
           >
             <Plus size={19} />
           </IconBtn>
+          {desktop && (
+            <button
+              className={'ico mic' + (mic === 'recording' ? ' recording' : '')}
+              title={
+                mic === 'recording'
+                  ? 'Stop recording'
+                  : mic === 'transcribing'
+                    ? 'Transcribing…'
+                    : 'Dictate a message'
+              }
+              aria-label={mic === 'recording' ? 'Stop recording' : 'Dictate a message'}
+              aria-pressed={mic === 'recording'}
+              disabled={submitting || mic === 'starting' || mic === 'transcribing'}
+              onClick={dictation.press}
+            >
+              {mic === 'starting' || mic === 'transcribing' ? (
+                <LoaderCircle size={16} className="loader" />
+              ) : (
+                <Mic size={16} />
+              )}
+            </button>
+          )}
           <textarea
             aria-label={lead ? 'Coordinator message' : 'Thread message'}
             ref={input}
