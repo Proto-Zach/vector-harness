@@ -267,13 +267,35 @@ function CardDialog({
   const [model, setModel] = useState(
     lead && view.models.some((m) => m.id === lead) ? lead : (view.models[0]?.id ?? ''),
   )
+  const [pending, setPending] = useState<(() => void) | null>(null)
+  const [changed, setChanged] = useState(false)
+  const seen = useRef({ title: card.title, description: card.description })
   const dirty = title !== card.title || description !== card.description
+  useEffect(() => {
+    const last = seen.current
+    if (card.title === last.title && card.description === last.description) return
+    seen.current = { title: card.title, description: card.description }
+    if (title === last.title && description === last.description) {
+      setTitle(card.title)
+      setDescription(card.description)
+      setChanged(false)
+    } else {
+      setChanged(title !== card.title || description !== card.description)
+    }
+  }, [card.title, card.description])
+  // A resolved conflict does not come back on the next edit.
+  useEffect(() => {
+    if (!dirty) setChanged(false)
+  }, [dirty])
   const spinner = (op: string) => busy === op && <LoaderCircle className="loader" size={14} />
   const id = card.id
-  const tryClose = () => {
-    if (!dirty || window.confirm('Discard your unsaved changes?')) close()
+  const guard = (action: () => void) => {
+    if (dirty) setPending(() => action)
+    else action()
   }
+  const tryClose = () => guard(close)
   return (
+    <>
     <Sheet title={label(id) + ' · ' + card.title} close={tryClose} wide>
       {error && <ErrorNote>{error}</ErrorNote>}
       <p className="desc">
@@ -307,8 +329,12 @@ function CardDialog({
         className="board-edit"
         onSubmit={(e) => {
           e.preventDefault()
-          if (dirty && title.trim())
+          if (dirty && title.trim()) {
+            // Keep the draft equal to what is saved, so the refresh is not seen as a conflict.
+            setTitle(title.trim())
+            setDescription(description.trim())
             void run('boardUpdate', { id, title: title.trim(), description: description.trim() })
+          }
         }}
       >
         <label className="field">
@@ -324,6 +350,11 @@ function CardDialog({
             onChange={(e) => setDescription(e.target.value)}
           />
         </label>
+        {changed && dirty && (
+          <p className="dim" role="status">
+            This card changed while you were editing. Saving will replace those changes.
+          </p>
+        )}
         <div className="actions">
           <button className="secondary" disabled={!!busy || !dirty || !title.trim()}>
             {spinner('boardUpdate')}
@@ -361,13 +392,15 @@ function CardDialog({
           className="secondary"
           disabled={!!busy || !model || finished(card)}
           title={finished(card) ? 'This card already has a pull request.' : undefined}
-          onClick={async () => {
-            const answer = await run('boardStart', { id, model })
-            if (typeof answer?.thread === 'string') {
-              close()
-              openThread(answer.thread)
-            }
-          }}
+          onClick={() =>
+            guard(async () => {
+              const answer = await run('boardStart', { id, model })
+              if (typeof answer?.thread === 'string') {
+                close()
+                openThread(answer.thread)
+              }
+            })
+          }
         >
           {spinner('boardStart') || <Play size={14} />}
           Start chat
@@ -384,10 +417,12 @@ function CardDialog({
               <li key={t}>
                 {th ? (
                   <button
-                    onClick={() => {
-                      close()
-                      openThread(th.id)
-                    }}
+                    onClick={() =>
+                      guard(() => {
+                        close()
+                        openThread(th.id)
+                      })
+                    }
                   >
                     <MessageSquare size={14} />
                     <span className="cut grow">{th.title}</span>
@@ -436,8 +471,32 @@ function CardDialog({
         )}
       </div>
     </Sheet>
+    {pending && (
+      <Sheet title="Discard unsaved changes?" close={() => setPending(null)}>
+        <p className="desc">Your edits to this card have not been saved.</p>
+        <div className="actions">
+          <button className="secondary" autoFocus onClick={() => setPending(null)}>
+            Keep editing
+          </button>
+          <button
+            className="danger"
+            onClick={() => {
+              const action = pending
+              setPending(null)
+              action()
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      </Sheet>
+    )}
+    </>
   )
 }
+
+// Open dialogs, topmost last. Only the topmost handles Escape and Tab.
+const openSheets: HTMLElement[] = []
 
 // A dialog owned by this panel. ModalBox closes the app-level modal, so the
 // board uses the same markup and keys with its own close handler.
@@ -458,15 +517,41 @@ function Sheet({
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null
     if (!box.current?.contains(document.activeElement)) box.current?.focus()
+    const mine = box.current
+    if (mine) openSheets.push(mine)
     const key = (e: KeyboardEvent) => {
+      if (!mine || openSheets[openSheets.length - 1] !== mine) return
       if (e.key === 'Escape') {
         e.stopPropagation()
         latest.current()
+      } else if (e.key === 'Tab') {
+        const items = [
+          ...mine.querySelectorAll<HTMLElement>(
+            'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
+          ),
+        ].filter((el) => !(el as HTMLButtonElement).disabled && el.offsetParent !== null)
+        if (!items.length) {
+          e.preventDefault()
+          mine.focus()
+          return
+        }
+        const first = items[0]
+        const last = items[items.length - 1]
+        const active = document.activeElement
+        if (e.shiftKey && (active === first || active === mine || !mine.contains(active))) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && (active === last || !mine.contains(active))) {
+          e.preventDefault()
+          first.focus()
+        }
       }
     }
     window.addEventListener('keydown', key)
     return () => {
       window.removeEventListener('keydown', key)
+      const at = openSheets.indexOf(mine as HTMLElement)
+      if (at >= 0) openSheets.splice(at, 1)
       back?.focus?.()
     }
   }, [])

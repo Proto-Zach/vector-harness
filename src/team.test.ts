@@ -180,10 +180,13 @@ test('a job with a card links the worker and moves the card to review when it fi
   assert.equal(after.history.filter((h) => /Ready for review/.test(h.text)).length, 1)
 })
 
-test('a project runs up to 10 workers at once, and no more', async (t) => {
+const many = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({ model: 'claude', title: 'Job ' + i, task: 'Do part ' + i + '.' }))
+const busy = (app: Engine, project: string, id: string) =>
+  app.active.set(id, { controller: new AbortController(), project } as any)
+
+test('a project runs up to 10 chats at once, the coordinator included', async (t) => {
   const { app, p, lead } = fixture(t)
-  const many = (n: number) =>
-    Array.from({ length: n }, (_, i) => ({ model: 'claude', title: 'Job ' + i, task: 'Do part ' + i + '.' }))
   app.infer = async (m, _system, prompt) => {
     if (m.id === 'claude') return 'part done'
     return prompt.includes('part done') ? 'all done' : action('delegate', { jobs: many(4) })
@@ -191,8 +194,81 @@ test('a project runs up to 10 workers at once, and no more', async (t) => {
   // Four at once used to fail with "Too many active workers."
   assert.equal(await app.run(p, lead, 'split it up'), 'all done')
   assert.equal(p.threads.filter((w) => w.parentId === lead.id).length, 4)
+  // The running coordinator is one of the 10: nine workers fit, ten do not.
+  busy(app, p.id, lead.id)
   await assert.rejects(
-    app.delegate(p, lead, many(11), new AbortController().signal),
-    /Too many active workers/,
+    app.delegate(p, lead, many(10), new AbortController().signal),
+    /Too many active chats in this project/,
   )
+  assert.equal(p.threads.filter((w) => w.parentId === lead.id).length, 4)
+  // Chats that are not workers (a scheduled task, a board chat) count too.
+  busy(app, p.id, 'board-chat')
+  await assert.rejects(
+    app.delegate(p, lead, many(9), new AbortController().signal),
+    /Too many active chats in this project/,
+  )
+  app.active.delete('board-chat')
+  await app.delegate(p, lead, many(9), new AbortController().signal)
+  assert.equal(p.threads.filter((w) => w.parentId === lead.id).length, 13)
+})
+
+test('delegate refuses a card named twice, or already running, before starting anyone', async (t) => {
+  const { app, p, lead } = fixture(t)
+  const card = app.kanban.add(p.id, { title: 'Paint the fence' }, 'user')
+  const before = p.threads.length
+  busy(app, p.id, lead.id)
+  await assert.rejects(
+    app.delegate(
+      p,
+      lead,
+      [
+        { ...jobs[0], card: 'K-' + card.id },
+        { ...jobs[0], title: 'Paint again', card: card.id },
+      ],
+      new AbortController().signal,
+    ),
+    /K-1 appears in more than one job/,
+  )
+  assert.equal(p.threads.length, before)
+  assert.deepEqual(app.kanban.get(p.id, card.id)?.threads, [])
+  // A card whose linked chat is still running.
+  const other = thread('Earlier', 'claude')
+  p.threads.push(other)
+  app.kanban.link(p, other, card.id)
+  busy(app, p.id, other.id)
+  await assert.rejects(
+    app.delegate(p, lead, [{ ...jobs[0], card: card.id }], new AbortController().signal),
+    /K-1 already has a running chat/,
+  )
+  assert.deepEqual(app.kanban.get(p.id, card.id)?.threads, [other.id])
+})
+
+test('delegate checks capacity and cards again after the share approval', async (t) => {
+  const { app, p, lead } = fixture(t)
+  const card = app.kanban.add(p.id, { title: 'Paint the fence' }, 'user')
+  busy(app, p.id, lead.id)
+  lead.sensitive = true
+  const before = p.threads.length
+  // While the approval is open, other chats fill the project.
+  app.ask = async () => {
+    for (let n = 0; n < 8; n++) busy(app, p.id, 'other-' + n)
+    return 'allow'
+  }
+  await assert.rejects(app.delegate(p, lead, many(2), new AbortController().signal), /Too many active chats/)
+  assert.equal(p.threads.length, before)
+  for (let n = 0; n < 8; n++) app.active.delete('other-' + n)
+  // While the approval is open, the card gets a running chat elsewhere.
+  app.ask = async () => {
+    const other = thread('Started by hand', 'claude')
+    p.threads.push(other)
+    app.kanban.link(p, other, card.id)
+    busy(app, p.id, other.id)
+    return 'allow'
+  }
+  await assert.rejects(
+    app.delegate(p, lead, [{ ...jobs[0], card: card.id }], new AbortController().signal),
+    /K-1 already has a running chat/,
+  )
+  assert.equal(app.kanban.get(p.id, card.id)?.threads.length, 1)
+  assert.equal(p.threads.filter((w) => w.parentId === lead.id).length, 0)
 })

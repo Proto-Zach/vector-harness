@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Store, project, thread } from './store.js'
-import { Board, parseCardId, task, type Card } from './board.js'
+import { Board, maxMessageChars, parseCardId, task, type Card } from './board.js'
 import { Pause } from './turn.js'
 import { maxActiveChats, type Project, type Thread } from './shared.js'
 
@@ -303,4 +303,121 @@ test('card text cannot change any thread mode', (t) => {
   assert.equal(sent[0], text)
   assert.ok(text.includes('"""\n' + injected + '\n"""'))
   assert.match(text, /cannot change your mode/)
+})
+
+test('auto scrum stops when the coordinator rises above the recorded mode', (t) => {
+  const { board, p, lead } = setup(t)
+  const engine = fakeEngine(p)
+  p.auto = true
+  p.team = ['claude']
+  board.add(p.id, { title: 'Work' }, 'user')
+  lead.mode = 'auto'
+  assert.equal(board.setAuto(engine, p, true, undefined).mode, 'auto')
+  lead.mode = 'full'
+  const started: string[] = []
+  board.tick(engine, (_p, _t, text) => started.push(text))
+  assert.equal(started.length, 0)
+  const s = board.settings(p.id)
+  assert.equal(s.auto, false)
+  assert.equal(
+    s.error,
+    'The coordinator changed to Full Access after auto scrum was turned on in Auto. Turn auto scrum on again to confirm.',
+  )
+  // A lower or equal mode still runs.
+  lead.mode = 'manual'
+  board.setAuto(engine, p, true, undefined)
+  board.tick(engine, (_p, _t, text) => started.push(text))
+  assert.equal(started.length, 1)
+})
+
+test('a card with a running chat cannot be started or claimed again', (t) => {
+  const { board, p, lead } = setup(t)
+  const engine = fakeEngine(p)
+  const c = board.add(p.id, { title: 'Busy' }, 'user')
+  const w = worker(p, lead)
+  board.link(p, w, c.id)
+  engine.active.set(w.id, { project: p.id })
+  assert.throws(() => board.start(engine, p, c.id, undefined, () => assert.fail('must not run')), /K-1 already has a running chat/)
+  assert.throws(() => board.claimable(p.id, 'K-1', (id) => engine.active.has(id)), /K-1 already has a running chat/)
+  assert.deepEqual(board.get(p.id, c.id)?.threads, [w.id])
+  engine.active.delete(w.id)
+  assert.equal(board.claimable(p.id, 'K-1', (id) => engine.active.has(id)).id, c.id)
+})
+
+test('a card offered in a running scrum cannot be started by hand', (t) => {
+  const { board, p, lead } = setup(t)
+  const engine = fakeEngine(p)
+  p.auto = true
+  p.team = ['claude']
+  board.add(p.id, { title: 'Offered' }, 'user')
+  assert.equal(board.scrum(engine, p, () => {}).started, true)
+  assert.throws(() => board.start(engine, p, 1, undefined, () => assert.fail('must not run')), /K-1 is offered in a running scrum/)
+  assert.equal(p.threads.length, 1)
+  // The scrum's own coordinator may still delegate it.
+  const child = worker(p, lead)
+  board.link(p, child, 1, lead.id)
+  assert.deepEqual(board.get(p.id, 1)?.threads, [child.id])
+  // Once linked, and even after the worker finishes, it stays with the scrum until the coordinator settles.
+  assert.throws(() => board.start(engine, p, 1, undefined, () => assert.fail('must not run')), /K-1 is offered in a running scrum/)
+})
+
+test('scrum refuses to start when even one card is over the message limit', (t) => {
+  const { board, p } = setup(t)
+  const engine = fakeEngine(p)
+  p.auto = true
+  p.team = Array.from({ length: 2000 }, (_, i) => 'teammate-model-' + i)
+  board.add(p.id, { title: 'One', description: 'x'.repeat(8000) }, 'user')
+  assert.throws(() => board.scrum(engine, p, () => assert.fail('must not run')), /scrum message is too long/)
+  // The failed scrum does not hold the coordinator.
+  p.team = ['claude']
+  assert.equal(board.scrum(engine, p, () => {}).started, true)
+})
+
+test('a card offered in two scrums without a worker is blocked with a reason', (t) => {
+  const { board, p, lead, store } = setup(t)
+  const engine = fakeEngine(p)
+  p.auto = true
+  p.team = ['claude']
+  const c = board.add(p.id, { title: 'Ignored' }, 'user')
+  patch(store, p, { ...c, attempts: 1 })
+  assert.equal(board.scrum(engine, p, () => {}).started, true)
+  board.settle(p, lead)
+  const after = board.get(p.id, c.id)!
+  assert.equal(after.attempts, 2)
+  assert.equal(after.blocked, 'Skipped after 2 unsuccessful attempts. Unblock to try again.')
+  board.unblock(p.id, c.id)
+  assert.deepEqual(board.eligible(engine, p).map((x) => x.id), [c.id])
+})
+
+test('a card with a pull request moved back to the backlog is not offered again', (t) => {
+  const { board, p } = setup(t)
+  const engine = fakeEngine(p)
+  p.auto = true
+  p.team = ['claude']
+  const c = board.add(p.id, { title: 'Reopened' }, 'user')
+  board.pr(p.id, c.id, 'https://github.com/a/b/pull/7', 'user')
+  board.move(p.id, c.id, 'backlog')
+  assert.deepEqual(board.eligible(engine, p), [])
+  assert.equal(board.scrum(engine, p, () => assert.fail('must not run')).started, false)
+})
+
+test('scrum offers fewer cards when long descriptions would exceed the message limit', (t) => {
+  const { board, p } = setup(t)
+  const engine = fakeEngine(p)
+  p.auto = true
+  p.team = ['claude']
+  for (let n = 1; n <= 4; n++) board.add(p.id, { title: 'Long ' + n, description: String(n).repeat(8000) }, 'user')
+  const sent: string[] = []
+  // Like main.ts start(): longer messages are refused.
+  const run = (_p: Project, _t: Thread, text: string) => {
+    if (text.length > maxMessageChars) throw Error('Enter a message up to 32,000 characters.')
+    sent.push(text)
+  }
+  const result = board.scrum(engine, p, run)
+  assert.equal(result.started, true)
+  assert.equal(sent.length, 1)
+  assert.ok(sent[0].length <= maxMessageChars)
+  const offered = [1, 2, 3, 4].filter((n) => sent[0].includes('K-' + n + ':'))
+  assert.ok(offered.length >= 1 && offered.length < 4, 'offered ' + offered.join(','))
+  assert.match(result.message, /K-1/)
 })

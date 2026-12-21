@@ -6,7 +6,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { thread } from './store.js'
-import { maxActiveChats, type Mode, type Project, type Thread } from './shared.js'
+import { maxActiveChats, modeLabels, type Mode, type Project, type Thread } from './shared.js'
 import { effectiveMode } from './permissions.js'
 import { Pause } from './turn.js'
 import type { Engine } from './engine.js'
@@ -44,6 +44,8 @@ export type BoardSettings = {
 export type BoardView = { cards: Card[]; settings: BoardSettings; mode: Mode }
 export const prPattern = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/
 export const cardLabel = (id: number) => 'K-' + id
+// The longest message a chat accepts (main.ts start() and Engine.run()).
+export const maxMessageChars = 32000
 // Accepts 12, '12' or 'K-12'.
 export function parseCardId(value: unknown): number {
   const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : ''
@@ -294,9 +296,11 @@ export class Board {
 
   // ── Linking threads ───────────────────────────────────────────────────
   // Validates a card a thread is about to work on.
-  claimable(project: string, id: unknown) {
+  // busy tells whether a thread is running now.
+  claimable(project: string, id: unknown, busy?: (threadId: string) => boolean) {
     const c = this.require(project, id)
     if (finished(c)) throw Error(cardLabel(c.id) + ' already has a pull request.')
+    if (busy && c.threads.some(busy)) throw Error(cardLabel(c.id) + ' already has a running chat.')
     return c
   }
   link(p: Project, child: Thread, id: unknown, lead?: string) {
@@ -330,6 +334,8 @@ export class Board {
         if (!c || finished(c)) continue
         c.attempts += 1
         this.log(c, 'Offered in a scrum, but no worker was started.')
+        // Scrum skips it from now on; blocking it shows why and offers Unblock.
+        if (c.attempts >= 2 && !c.blocked) c.blocked = 'Skipped after 2 unsuccessful attempts. Unblock to try again.'
         this.put(p.id, c)
       }
     }
@@ -361,6 +367,8 @@ export class Board {
       .filter(
         (c) =>
           (c.column === 'backlog' || c.column === 'progress') &&
+          // A card with a pull request moved back by hand waits for the user.
+          !c.pr &&
           !c.blocked &&
           c.attempts < 2 &&
           !c.threads.some((id) => engine.active.has(id)),
@@ -369,7 +377,11 @@ export class Board {
   }
   // A new chat for one card, using the given model or the coordinator's.
   start(engine: Engine, p: Project, id: unknown, model: unknown, run: Starter) {
-    const c = this.claimable(p.id, id)
+    const c = this.claimable(p.id, id, (thread) => engine.active.has(thread))
+    // A card stays with its scrum until the coordinator's run ends, even after its worker finishes.
+    for (const s of this.scrums.values())
+      if (s.project === p.id && s.cards.includes(c.id))
+        throw Error(cardLabel(c.id) + ' is offered in a running scrum.')
     if (this.running(engine, p) >= maxActiveChats)
       throw Error('Project is busy. Up to ' + maxActiveChats + ' chats run at once.')
     const m = engine.model(typeof model === 'string' && model ? model : p.threads[0].model)
@@ -394,7 +406,11 @@ export class Board {
     const ready = this.eligible(engine, p)
     if (!ready.length) return { started: false, message: 'No cards are ready to start.' }
     if (free <= 0) return { started: false, message: 'Project is busy. Try again when a chat finishes.' }
+    // Keep the message within what a chat accepts; always offer at least one card.
     const cards = ready.slice(0, free)
+    while (cards.length > 1 && scrumTask(cards, p.team).length > maxMessageChars) cards.pop()
+    if (scrumTask(cards, p.team).length > maxMessageChars)
+      throw Error('The scrum message is too long. Shorten the card description or the team list.')
     this.scrums.set(lead.id, { project: p.id, cards: cards.map((c) => c.id), linked: new Set(), mode })
     try {
       run(p, lead, scrumTask(cards, p.team))
@@ -424,6 +440,21 @@ export class Board {
     for (const p of engine.all()) {
       const s = this.settings(p.id)
       if (!s.auto) continue
+      // The user confirmed auto scrum in s.mode; a higher coordinator mode needs a new confirmation.
+      const mode = effectiveMode(p, p.threads[0])
+      if (s.mode && lower(mode, s.mode) !== mode) {
+        this.saveSettings(p.id, {
+          auto: false,
+          error:
+            'The coordinator changed to ' +
+            modeLabels[mode] +
+            ' after auto scrum was turned on in ' +
+            modeLabels[s.mode] +
+            '. Turn auto scrum on again to confirm.',
+        })
+        changed = true
+        continue
+      }
       try {
         changed = this.scrum(engine, p, run, s.mode).started || changed
       } catch (e) {
