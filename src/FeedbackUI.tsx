@@ -551,7 +551,7 @@ const closed = new Set<FeedbackStatus>(['resolved', 'declined'])
 // "Your reports": every report, its status, the Lab's thread and a reply box.
 export function YourReports({ focus }: { focus?: number }) {
   const { v, select, go } = useRoom()
-  const [data, setData] = useState<{ items: FeedbackItem[]; lab: { id: string; watch: boolean } | null }>()
+  const [data, setData] = useState<{ items: FeedbackItem[]; lab: { id: string } | null }>()
   const [filter, setFilter] = useState<Filter>('open')
   const [q, setQ] = useState('')
   const [chosen, choose] = useState<number | undefined>(focus)
@@ -705,7 +705,7 @@ function ReportDetail({
   openThread,
 }: {
   item: FeedbackItem
-  lab: { id: string; watch: boolean } | null
+  lab: { id: string } | null
   pending: string
   act: (name: string, work: () => Promise<unknown>) => Promise<void>
   openThread: () => void
@@ -783,15 +783,8 @@ function ReportDetail({
             Open investigation
           </button>
         )}
-        {lab && !item.thread && !isClosed && (
-          <button
-            className="primary"
-            disabled={!!pending}
-            onClick={() => act('investigate', () => call('feedbackInvestigate', { id: item.id }))}
-          >
-            {pending === 'investigate' && <LoaderCircle size={14} className="loader" />}
-            Investigate now
-          </button>
+        {lab && item.card !== undefined && (
+          <span className="fb-meta">On the Vector Lab board as K-{item.card}</span>
         )}
         {!isClosed ? (
           <>

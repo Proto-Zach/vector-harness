@@ -175,15 +175,13 @@ for (const kind of ['Edge', 'WebKit']) {
           .first()
           .evaluate((el) => el.scrollWidth <= el.clientWidth),
       )
+      // The Lab points to its Board; there is no separate bug inbox.
       p.lab = true
-      p.watch = true
       engine.incidents.record('agent', 'read', 'Restricted path')
       engine.notify(null)
-      await page.getByRole('button', { name: /Bug inbox.*Auto on/ }).click()
-      await page.getByText('Project path rejected').waitFor()
-      assert.equal(await page.getByRole('switch').getAttribute('aria-checked'), 'true')
+      await page.getByText(/arrive as cards on the Board tab/).waitFor()
+      assert.equal(await page.getByRole('button', { name: /Bug inbox/ }).count(), 0)
       p.lab = false
-      p.watch = false
       engine.notify(null)
       await engine.run(p, p.threads[0], 'Test browser')
       await page.getByText('Offline demo', { exact: true }).first().waitFor()

@@ -1,6 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, session, powerMonitor, protocol, net } from 'electron'
 import { createTray } from './tray.js'
-import { investigate, investigateReport, nextIncident, nextReport, reportPrompt } from './maintenance.js'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fs from 'node:fs'
@@ -221,37 +220,11 @@ async function route(op: string, d: any, remote = false) {
     throw error
   }
 }
-function runInvestigation(p: Project, id: number) {
-  const item = engine.incidents.list().find((x) => x.id === id)
-  if (!item || !p.lab) throw Error('Issue unavailable.')
-  const model = engine.model(p.threads[0].model)
-  if (!model.tools) throw Error('Select a coordinator with tools to investigate issues.')
-  investigate(p, item, (t, prompt) => start(p, t.id, prompt))
-}
+// Reports investigated by Lab threads before the board took over still
+// follow those threads.
 function syncFeedback() {
   const lab = engine.all().find((p) => p.lab)
   if (lab) engine.feedback.sync((id) => lab.threads.find((t) => t.id === id))
-}
-// Starts a Lab thread for a feedback report. The first screenshot goes with
-// the message when the Lab's model can see images.
-function runReport(lab: Project, id: number) {
-  const item = engine.feedback.get(id)
-  if (!item) throw Error('That report is no longer available.')
-  if (item.thread) throw Error('Vector Lab is already on this report.')
-  const model = engine.model(lab.threads[0].model)
-  if (!model.tools) throw Error('Select a Lab coordinator with tools to investigate reports.')
-  const shot = item.images && model.vision ? engine.feedback.image(id, 0) : undefined
-  const image = shot && /^data:image\/(?:png|jpeg);/.test(shot) ? shot : undefined
-  const prompt = reportPrompt(item, !!image, engine.incidents.list())
-  investigateReport(
-    lab,
-    item,
-    (t, text) => {
-      start(lab, t.id, text, image)
-      engine.feedback.link(id, lab.id, t.id)
-    },
-    prompt,
-  )
 }
 // Creates the Vector Lab project from a Vector source folder, the same way
 // scripts/setup-lab.mjs does.
@@ -274,7 +247,6 @@ async function setupLab() {
   if (engine.all().some((p) => p.root.toLowerCase() === lab.root.toLowerCase()))
     throw Error('That folder already has a project. Choose another clone of Vector for the Lab.')
   lab.lab = true
-  lab.watch = true
   lab.instructions = fs.readFileSync(guide, 'utf8').trim()
   engine.changed(lab)
   return lab.id
@@ -390,7 +362,7 @@ async function dispatch(op: string, d: any, remote = false) {
     }
     case 'feedbackList': {
       const lab = engine.all().find((x) => x.lab)
-      return { items: engine.feedback.list(), lab: lab ? { id: lab.id, watch: !!lab.watch } : null }
+      return { items: engine.feedback.list(), lab: lab ? { id: lab.id } : null }
     }
     case 'feedbackImage':
       return engine.feedback.image(Number(d.id), Number(d.n))
@@ -402,12 +374,6 @@ async function dispatch(op: string, d: any, remote = false) {
       engine.feedback.seen(Array.isArray(d?.ids) ? d.ids.map(Number) : undefined)
       engine.notify(null)
       return
-    case 'feedbackInvestigate': {
-      const lab = engine.all().find((x) => x.lab)
-      if (!lab) throw Error('Set up Vector Lab first.')
-      runReport(lab, Number(d.id))
-      return { project: lab.id }
-    }
     case 'feedbackCapture':
       if (remote) throw Error('Capture the window from the Vector desktop app, or paste a screenshot.')
       return captureWindow()
@@ -495,13 +461,6 @@ async function dispatch(op: string, d: any, remote = false) {
       start(p, t.id, resumeText)
       return
     }
-    case 'investigate':
-      return runInvestigation(p, d.id)
-    case 'resolveIncident':
-      if (!p.lab) throw Error('Open Vector Lab first.')
-      engine.incidents.resolve(d.id)
-      engine.notify(null)
-      return
     case 'windows':
       return engine.desktop.windows()
     case 'sharedWindow':
@@ -519,7 +478,6 @@ async function dispatch(op: string, d: any, remote = false) {
     case 'settings': {
       const a = d.patch
       const previousTrust = p.trusted
-      if (p.lab && typeof a.watch === 'boolean') p.watch = a.watch
       for (const key of ['name', 'instructions', 'memory'] as const)
         if (typeof a[key] === 'string') p[key] = a[key].trim().slice(0, key === 'name' ? 100 : 32000)
       for (const key of ['auto', 'trusted', 'pinned'] as const)
@@ -815,27 +773,6 @@ async function open() {
     if (closing) return
     scheduler.tick()
     engine.kanban.tick(engine, boardStart)
-    const lab = engine.all().find((p) => p.lab && p.watch)
-    if (!lab || manual.has(lab.id)) return
-    const report = nextReport(lab, engine.feedback.queue(), engine.incidents.list())
-    if (report) {
-      try {
-        runReport(lab, report.id)
-      } catch {
-        lab.watch = false
-        engine.changed(lab)
-      }
-      return
-    }
-    const incident = nextIncident(lab, engine.incidents.list())
-    if (incident) {
-      try {
-        runInvestigation(lab, incident.id)
-      } catch {
-        lab.watch = false
-        engine.changed(lab)
-      }
-    }
   }, 15000).unref()
 }
 if (!app.requestSingleInstanceLock()) app.quit()

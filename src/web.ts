@@ -11,15 +11,12 @@ import { Tailnet, tailIP } from './tailnet.js'
 export { tailIP }
 
 const allowed = new Set([
-  'investigate',
-  'resolveIncident',
   'rendererFault',
   'feedbackSubmit',
   'feedbackList',
   'feedbackImage',
   'feedbackStatus',
   'feedbackSeen',
-  'feedbackInvestigate',
   'feedbackCapture',
   'labSetup',
   'view',

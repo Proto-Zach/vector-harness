@@ -1,90 +1,11 @@
-import type { Project, Thread } from './shared.js'
 import type { Incident } from './incidents.js'
-import { feedbackTitle, type FeedbackItem } from './feedback.js'
-import { thread } from './store.js'
+import type { FeedbackItem } from './feedback.js'
 
-// The Lab runs one investigation at a time and waits five minutes between
-// automatic ones, so a burst of errors can't spend the person's plan.
-function labBusy(
-  p: Project,
-  incidents: Incident[],
-  now: number,
-  handled: Set<number>,
-  reports?: Set<number>,
-) {
-  for (const t of p.threads) {
-    if (
-      t.state === 'Working' ||
-      t.state === 'Waiting on you' ||
-      (t.incident !== undefined && t.state === 'Paused' && incidents.some((item) => item.id === t.incident))
-    )
-      return true
-    if (t.incident !== undefined) handled.add(t.incident)
-    if (t.feedback !== undefined) reports?.add(t.feedback)
-    if ((t.incident !== undefined || t.feedback !== undefined) && (t.messages[0]?.at || 0) > now - 300000)
-      return true
-  }
-  return false
-}
+// Feedback reports and captured errors are filed as cards on the Lab
+// project's board (lab-board.ts) and the board's scrum runs them. This file
+// writes the task text for a report.
 
-export function nextIncident(p: Project, items: Incident[], now = Date.now()) {
-  if (!p.lab || !p.watch) return
-  const handled = new Set<number>()
-  if (labBusy(p, items, now, handled)) return
-  return items.find((item) => !handled.has(item.id))
-}
-
-// Reports from the person come before captured errors.
-export function nextReport(p: Project, queue: FeedbackItem[], incidents: Incident[], now = Date.now()) {
-  if (!p.lab || !p.watch) return
-  const handled = new Set<number>()
-  const reports = new Set<number>()
-  if (labBusy(p, incidents, now, handled, reports)) return
-  return queue.find((item) => !reports.has(item.id))
-}
-
-function launch(p: Project, task: Thread, prompt: string, start: (t: Thread, text: string) => void) {
-  p.threads.push(task)
-  try {
-    start(task, prompt)
-  } catch (err) {
-    p.threads.pop()
-    throw err
-  }
-}
-function ready(p: Project) {
-  if (!p.lab) throw Error('Open Vector Lab first.')
-  if (
-    p.threads.some(
-      (t) =>
-        (t.incident !== undefined || t.feedback !== undefined) &&
-        (t.state === 'Working' || t.state === 'Waiting on you'),
-    )
-  )
-    throw Error('Finish the current investigation first.')
-}
-
-export function investigate(p: Project, item: Incident, start: (t: Thread, text: string) => void) {
-  ready(p)
-  const task = thread(item.source + ' · ' + item.kind, p.threads[0].model)
-  task.incident = item.id
-  const prompt = [
-    'Investigate issue #' + item.id + ' in Vector. Follow the maintenance instructions.',
-    'Area ' +
-      item.area +
-      '. Operation ' +
-      item.source +
-      '. Symptom ' +
-      item.kind +
-      '. Occurrences ' +
-      item.count +
-      '.',
-    'Only a sanitized category is available. Verify it with a test before changing code.',
-  ].join('\n')
-  launch(p, task, prompt, start)
-}
-
-const kindNames = { bug: 'Bug', idea: 'Idea', feedback: 'Feedback', question: 'Question' }
+export const kindNames = { bug: 'Bug', idea: 'Idea', feedback: 'Feedback', question: 'Question' }
 // The person wrote this report to be sent, so their words go to the Lab as
 // they wrote them. Everything else is the sanitized context from feedback.ts.
 export function reportPrompt(item: FeedbackItem, imageAttached: boolean, recent: Incident[] = []) {
@@ -164,16 +85,4 @@ export function reportPrompt(item: FeedbackItem, imageAttached: boolean, recent:
     'End with one line: "Status: fixed", "Status: answered", "Status: needs info" or "Status: declined", followed by one sentence of why.',
   )
   return lines.join('\n')
-}
-
-export function investigateReport(
-  p: Project,
-  item: FeedbackItem,
-  start: (t: Thread, text: string) => void,
-  prompt: string,
-) {
-  ready(p)
-  const task = thread(kindNames[item.kind] + ' #' + item.id + ' · ' + feedbackTitle(item), p.threads[0].model)
-  task.feedback = item.id
-  launch(p, task, prompt, start)
 }

@@ -51,9 +51,7 @@ Vector pauses direct chats after 40 model rounds and delegated workers after 24.
 
 The pinned maintenance project uses [the maintenance prompt](VECTOR-LAB.md) as its project instructions. To initialize it, choose Set up Vector Lab… in the Feedback form or Your reports and pick your Vector source folder, or quit Vector, build it and run `node scripts/setup-lab.mjs` once. The setup script preserves an existing Lab and its preferences.
 
-The bug inbox groups failures by operation, area and error category. It stores counts and occurrence times. The report excludes raw errors, prompts, file contents and credentials. Vector checks the inbox every 15 seconds. Automatic investigations start at most once every five minutes, one thread per new issue. An open investigation waiting for approval blocks the next one. Dismiss a resolved issue so a recurrence can open a new investigation.
-
-Auto-investigation starts enabled. Change it under **Vector Lab → Bug inbox**. Pausing stops new automatic investigations and keeps collecting issues. Use **Stop** in the thread to cancel a running investigation. Model work uses the selected provider plan. File, tool and command permissions still apply. Fixes require testing and a separate deployment.
+Captured errors and feedback reports become Backlog cards on the Vector Lab **Board**, so its scrum (or auto scrum) handles them like other work. Errors are grouped by operation, area and error category; a card holds only those labels, the count and the last-seen time, never raw errors, prompts, file contents or credentials. A repeat updates its card instead of adding one. After a card is merged or deleted, the next occurrence files a new card. A feedback card holds the report as the person wrote it, its sanitized context and a `Feedback #<id>` reference; screenshots stay in Your reports. Errors and reports recorded before a Lab exists are filed when it is set up. Model work uses the selected provider plan, and file, tool and command permissions still apply. Fixes require testing and a separate deployment.
 
 ## A tour of the code
 

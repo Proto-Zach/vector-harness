@@ -79,7 +79,6 @@ const sources = new Set([
   'feedbackImage',
   'feedbackStatus',
   'feedbackSeen',
-  'feedbackInvestigate',
   'feedbackCapture',
   'labSetup',
 ])
@@ -153,8 +152,8 @@ function classify(area: Area, source: string, error: unknown): string | undefine
 }
 
 // The Lab board card filed for an incident (lab-board.ts). filed is the
-// incident's last-seen time the card covers, so a merged or deleted card is
-// replaced only when the error happens again.
+// occurrence count the card covers, so a merged or deleted card is replaced
+// only when the error happens again.
 export type IncidentCard = { project: string; card: number; filed: number }
 
 export class Incidents {

@@ -1,5 +1,4 @@
 import type { UsageWindow } from './usage.js'
-import type { Incident } from './incidents.js'
 import type { FeedbackSummary } from './feedback-shared.js'
 export type Provider = 'codex' | 'claude' | 'ollama' | 'demo'
 // Most chats one project runs at once: delegated workers, scheduled tasks and
@@ -98,6 +97,7 @@ export type Project = {
   importKeys?: string[]
   importedDocs?: string[]
   lab?: boolean
+  // Old auto-investigate switch; still loads from stored data, now ignored.
   watch?: boolean
   id: string
   name: string
@@ -128,7 +128,6 @@ export type Approval = {
 }
 export type View = {
   defaultMode?: Mode
-  incidents?: Incident[]
   // Counts and unseen updates for the Feedback launcher. lab: a Vector Lab
   // project exists. queued: reports waiting for the Lab.
   feedback?: FeedbackSummary & { lab: boolean; queued: number }

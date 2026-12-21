@@ -4,6 +4,7 @@ import { needsReply, visibleProject } from './conversation.js'
 import { Meter } from './meter.js'
 import { Incidents } from './incidents.js'
 import { Feedback } from './feedback.js'
+import { fileLab } from './lab-board.js'
 import {
   defaults,
   isMode,
@@ -89,6 +90,19 @@ export class Engine {
     this.kanban = new Board(store.db)
     this.kanban.attach(this)
     this.chosen = this.all()[0]?.id || ''
+    // Errors and reports become Lab board cards (lab-board.ts), including
+    // ones recorded before this version or before a Lab project existed.
+    this.incidents.onRecord = () => this.fileLab()
+    this.feedback.onSubmit = () => this.fileLab()
+    this.fileLab()
+  }
+  fileLab() {
+    try {
+      fileLab(this)
+    } catch (e) {
+      // Filing must never turn an error report into a second failure.
+      console.error('Lab board filing failed:', (e as Error).message)
+    }
   }
   // The per-project kanban board (board.ts).
   kanban: Board
@@ -137,7 +151,6 @@ export class Engine {
     const selected = this.store.projects.get(this.chosen)
     return {
       defaultMode: this.store.defaultMode,
-      incidents: selected?.lab ? this.incidents.list() : undefined,
       feedback: {
         ...this.feedback.summary(),
         lab: this.all().some((p) => p.lab),
