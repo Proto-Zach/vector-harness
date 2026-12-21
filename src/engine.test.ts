@@ -187,7 +187,8 @@ test('disallowed workers, extra handoffs and malformed arguments are blocked', a
   p.team = ['claude']
   // Vary the assignments so duplicate-call protection does not fire first.
   let job = 0
-  app.infer = async (m) => (m.id === 'codex' ? action('delegate', { jobs: [{ ...jobs[0], task: 'job ' + ++job }] }) : 'ok')
+  app.infer = async (m) =>
+    m.id === 'codex' ? action('delegate', { jobs: [{ ...jobs[0], task: 'job ' + ++job }] }) : 'ok'
   assert.match(await app.run(p, lead, 'test'), /limit/)
   assert.equal(p.threads.length, 11)
   app.infer = async () => action('write', { file: 'test.md', text: 123 })
@@ -348,7 +349,12 @@ test('a follow-up after a step-limited run keeps the request it continues', asyn
   lead.messages.push({ role: 'user', text: 'ORIGINAL TASK', id: 'u0', at: 1 })
   for (let i = 0; i < 31; i++)
     lead.messages.push({ role: 'tool', text: 'step ' + i, id: 't' + i, at: 1, privateTo: 'codex' })
-  lead.messages.push({ role: 'notice', text: 'Reached the 16-step limit. Send another message to continue.', id: 'n0', at: 1 })
+  lead.messages.push({
+    role: 'notice',
+    text: 'Reached the 16-step limit. Send another message to continue.',
+    id: 'n0',
+    at: 1,
+  })
   let prompt = ''
   app.infer = async (_m, _s, text) => {
     prompt = text
@@ -360,4 +366,29 @@ test('a follow-up after a step-limited run keeps the request it continues', asyn
   const original = items.findIndex((x: any) => x.role === 'user' && x.content === 'ORIGINAL TASK')
   assert.ok(original >= 0, 'original request missing from prompt')
   assert.ok(original < items.length - 1)
+})
+
+test('command output streams apart from agent text and reaches the approval card tidied', async (t) => {
+  const { app, p, lead, tools, outputs } = fixture(t)
+  const warning = (f: string) =>
+    "warning: in the working copy of '" + f + "', LF will be replaced by CRLF the next time Git touches it\n"
+  tools.run = async (_p, _h, _c, _s, stream) => {
+    stream?.(warning('a.js'))
+    return warning('a.js') + warning('b.js') + warning('c.js') + 'done\n[exit 0]'
+  }
+  const events: { text: string; output?: boolean; replace?: boolean }[] = []
+  app.notify = (e) => {
+    if (e) events.push(e)
+  }
+  outputs.push(action('command', { cmd: 'git stash push -u' }))
+  const run = app.run(p, lead, 'stash')
+  app.approve((await pending(app)).id, 'allow')
+  const share = await pending(app)
+  assert.doesNotMatch(share.detail, /working copy of/)
+  assert.match(share.detail, /git: 3 files: "LF will be replaced by CRLF"/)
+  app.approve(share.id, 'allow')
+  await run
+  assert.ok(events.some((e) => e.output && e.text.includes('a.js')))
+  assert.ok(events.some((e) => e.output && e.replace))
+  assert.ok(!events.some((e) => !e.output && e.text.includes('working copy')))
 })

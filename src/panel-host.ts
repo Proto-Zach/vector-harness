@@ -10,18 +10,10 @@ import { WebContentsView, session, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import type { Live } from './shared.js'
 import type { PanelAsk, PanelReply, PanelRequest } from './panels/contract.js'
+import { isWeb, mayNavigate, mayShareText, normalize, resolveLoad } from './browser-address.js'
 
 type Rect = { x: number; y: number; width: number; height: number }
 type Entry = { view: WebContentsView; project: string; rect?: Rect; visible: boolean; host: BrowserWindow }
-
-const web = (url: string) => {
-  try {
-    const u = new URL(url)
-    return u.protocol === 'https:' || u.protocol === 'http:'
-  } catch {
-    return false
-  }
-}
 
 export class PanelHost {
   private views = new Map<string, Entry>()
@@ -34,6 +26,8 @@ export class PanelHost {
     private notify: (e: Live) => void,
     // The project shown in the window. Agents can only reach its panels.
     private selected: () => string,
+    // Vector's own guide (a file: URL), opened with the address vector:guide.
+    private guide = '',
   ) {}
 
   // One persistent profile per project, separate from Vector's own session
@@ -68,7 +62,14 @@ export class PanelHost {
 
   private create(id: string, project: string) {
     const view = new WebContentsView({
-      webPreferences: { session: this.session(project), sandbox: true, contextIsolation: true, nodeIntegration: false },
+      // plugins: Chromium's built-in PDF viewer, for PDFs on the web and on disk.
+      webPreferences: {
+        session: this.session(project),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        plugins: true,
+      },
     })
     const wc = view.webContents
     const report = () => {
@@ -85,13 +86,17 @@ export class PanelHost {
         replace: true,
       })
     }
-    // Pop-ups open in the same panel. Only web pages load.
+    // Pop-ups open in the same panel, web pages only: the opener may be a web
+    // frame inside a local page. Links may go from a local page to a local file.
     wc.setWindowOpenHandler(({ url }) => {
-      if (web(url)) void wc.loadURL(url)
+      if (isWeb(url)) void wc.loadURL(url)
       return { action: 'deny' }
     })
     wc.on('will-navigate', (e, url) => {
-      if (!web(url)) e.preventDefault()
+      if (!mayNavigate(wc.getURL(), url)) e.preventDefault()
+    })
+    wc.on('will-redirect', (e, url) => {
+      if (!isWeb(url)) e.preventDefault()
     })
     for (const event of ['did-navigate', 'did-navigate-in-page', 'page-title-updated', 'did-start-loading', 'did-stop-loading'] as const)
       wc.on(event as any, report)
@@ -142,10 +147,14 @@ export class PanelHost {
         return
       }
       case 'load': {
+        // Only the address bar and Vector itself may open local files.
         const raw = String(d.url || '').trim()
-        const url = /^[a-z]+:\/\//i.test(raw) ? raw : 'https://' + raw
-        if (!web(url)) throw Error('Only http and https pages open in a browser panel.')
-        await wc.loadURL(url).catch((e) => {
+        // The guide is Vector's own page, so anyone may open it (a restored
+        // panel reloads it by its file: URL).
+        const guide = this.guide && (raw === 'vector:guide' || normalize(raw) === this.guide)
+        const target = guide ? { url: this.guide } : resolveLoad(raw, d.source === 'user' ? 'user' : 'agent')
+        if ('error' in target) throw Error(target.error)
+        await wc.loadURL(target.url).catch((e) => {
           // An aborted load (the user navigated again) is not an error.
           if (!String(e?.message).includes('ERR_ABORTED')) throw e
         })
@@ -165,9 +174,16 @@ export class PanelHost {
         return
       case 'text':
         // Readable page text, for the browser panel's agent commands.
-        return String(
-          await wc.executeJavaScript('document.body ? document.body.innerText.slice(0, 20000) : ""', false),
+        // The page reports its own address with its text, so a local file that
+        // finished loading after the first check is still refused.
+        const local = 'This panel shows a local file. Use the read tool for project files.'
+        if (!mayShareText(wc.getURL())) throw Error(local)
+        const page = await wc.executeJavaScript(
+          '({ href: location.href, text: document.body ? document.body.innerText.slice(0, 20000) : "" })',
+          false,
         )
+        if (!mayShareText(String(page?.href || '')) || !mayShareText(wc.getURL())) throw Error(local)
+        return String(page?.text ?? '')
       default:
         throw Error('Unknown browser panel action.')
     }

@@ -17,6 +17,7 @@ import {
   Play,
   Plus,
   Square,
+  Navigation,
   Users,
   X,
 } from 'lucide-react'
@@ -30,7 +31,7 @@ import {
   type Message,
 } from './shared.js'
 import { effectiveMode, permitted, authorizedFolder } from './permissions.js'
-import { call, FileCard, IconBtn, ModelIcon, useRoom, when } from './ui-base.js'
+import { call, errorText, FileCard, IconBtn, ModelIcon, useRoom, when } from './ui-base.js'
 
 // Allow or deny a request where it was raised: on the thread card in the
 // coordinator chat and at the bottom of the waiting thread.
@@ -67,6 +68,26 @@ function ApprovalActions({ approval, detail = false }: { approval: Approval; det
           </button>
         ))}
       </div>
+    </div>
+  )
+}
+
+// A running command's output: a short box that follows the newest lines.
+// Only the end is kept, so a noisy command can't flood the chat.
+function CommandOutput({ text }: { text: string }) {
+  const box = useRef<HTMLPreElement>(null)
+  const start = text.length - 8000,
+    cut = start > 0 ? text.indexOf('\n', start) : -1
+  const shown = start > 0 ? '…\n' + text.slice(cut < 0 ? start : cut + 1) : text
+  useLayoutEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [shown])
+  return (
+    <div className="command-live">
+      <small className="dim">Command output</small>
+      <pre ref={box} className="mono">
+        {shown}
+      </pre>
     </div>
   )
 }
@@ -179,6 +200,13 @@ function Entry({ m }: { m: Message }) {
         )
       ) : m.role === 'notice' && m.text === 'Restricted path' ? (
         'Restricted path · Vector rejected the path in this earlier run. The project root (.) is now supported.'
+      ) : m.steered ? (
+        <>
+          <small className="steer-stamp">
+            <Navigation size={11} /> Sent while working
+          </small>
+          {m.text}
+        </>
       ) : (
         m.text
       )}
@@ -221,7 +249,7 @@ function ChatMode({ t }: { t: Thread }) {
           if (
             next === 'full' &&
             !window.confirm(
-              'Enable Full Access for this chat and its delegated work? Agents can read and change project files without asking. File contents can be shared with the selected models. Command and sensitive action checks still apply.',
+              'Enable Full Access for this chat and its delegated work? Agents can change project files, run commands as your account, use the signed-in browser and desktop, and update memory without asking. Results can be shared with the selected models. Restricted paths stay blocked.',
             )
           )
             return
@@ -239,7 +267,7 @@ function ChatMode({ t }: { t: Thread }) {
   )
 }
 export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
-  const { v, p, dialog, stream } = useRoom()
+  const { v, p, dialog, stream, notice } = useRoom()
   const [draft, set] = useState(drafts.get(t.id) || { text: '', image: undefined as string | undefined })
   const [submitting, busy] = useState(false)
   const change = (delta: Partial<typeof draft>) => {
@@ -252,14 +280,15 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
     stick = useRef(true)
   const model = v.models.find((m) => m.id === t.model)
   const active = v.active.includes(t.id),
-    live = active && stream[t.id]
+    live = active && stream[t.id],
+    output = active && stream['out:' + t.id]
   const pending = v.approvals.filter((a) => a.thread === t.id)
   const paused = resumePoint(t)
   const activity = lead ? p.threads.map((thread) => thread.state + thread.messages.length).join() : null
   useLayoutEffect(() => {
     const s = scroll.current
     if (stick.current && s) s.scrollTop = s.scrollHeight
-  }, [t.messages.length, t.state, live, activity, pending.length])
+  }, [t.messages.length, t.state, live, output, activity, pending.length])
   useLayoutEffect(() => {
     const el = input.current
     if (el) {
@@ -267,8 +296,24 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
       el.style.height = el.scrollHeight + 'px'
     }
   }, [draft.text])
+  // While the thread works, a message steers it instead of waiting: the agent
+  // reads it after its current step.
+  const steer = async () => {
+    if (!draft.text.trim() || submitting) return
+    busy(true)
+    try {
+      await call('steer', { project: p.id, thread: t.id, text: draft.text.trim() })
+      change({ text: '', image: undefined })
+    } catch (err) {
+      notice(errorText(err))
+    } finally {
+      busy(false)
+      input.current?.focus()
+    }
+  }
   const send = async () => {
-    if (!draft.text.trim() || active || submitting) return
+    if (active) return steer()
+    if (!draft.text.trim() || submitting) return
     const imported = !!t.imported && !t.imported.continued
     if (
       imported &&
@@ -367,6 +412,7 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
               <Entry key={m.id} m={m} />
             ))}
             {live && <Entry m={{ role: 'agent', model: t.model, id: 'live', at: Date.now(), text: live }} />}
+            {output && <CommandOutput text={output} />}
             {pending.map((a) => (
               <ApprovalActions key={a.id} approval={a} detail />
             ))}
@@ -428,6 +474,15 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
             </IconBtn>
           </div>
         )}
+        {active && !!t.steering?.length && (
+          <div className="steer-queue" role="status">
+            <Navigation size={13} />
+            <span className="grow">
+              {t.steering.length === 1 ? 'Your message is' : t.steering.length + ' messages are'} waiting for
+              the agent's next step: <q className="cut">{t.steering.at(-1)}</q>
+            </span>
+          </div>
+        )}
         <div className="inputbox">
           <IconBtn
             title={model?.vision ? 'Attach an image' : 'Select a vision model to attach an image'}
@@ -443,10 +498,26 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
             value={draft.text}
             onKeyDown={key}
             disabled={submitting}
-            placeholder={lead ? 'Ask a question or start a task…' : 'Reply in thread'}
+            placeholder={
+              active
+                ? 'Steer: tell the agent something while it works…'
+                : lead
+                  ? 'Ask a question or start a task…'
+                  : 'Reply in thread'
+            }
             onChange={(e) => change({ text: e.target.value })}
           />
-          {active ? (
+          {active && draft.text.trim() ? (
+            <button
+              title="Steer (Enter)"
+              aria-label="Steer"
+              className="ico send"
+              onClick={steer}
+              disabled={submitting || !!draft.image}
+            >
+              <Navigation size={16} />
+            </button>
+          ) : active ? (
             <button
               title="Stop"
               aria-label="Stop"

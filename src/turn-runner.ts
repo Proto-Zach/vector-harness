@@ -363,6 +363,9 @@ export async function runTurn(
       signal.throwIfAborted()
       t.messages.push(msg('tool', clip(result, 33000), { privateTo: m.id, toolName: label }))
       progress.observe(request.name, about, result)
+      // The JSON loop rebuilds history each round, so the steering message
+      // only has to be in the thread.
+      engine.takeSteer(p, t)
       engine.changed(p)
     }
     throw limitPause(engine, t, limit)
@@ -416,7 +419,10 @@ async function nativeTurn(
         const result = clip(outputText(out), 33000)
         t.messages.push(msg('tool', result, { privateTo: m.id, toolName: label }))
         progress.observe(name, about, result)
-        return typeof out === 'string' ? result : { text: result, image: out.image }
+        // Steering rides on the next tool result, so the provider's own loop sees it.
+        const steer = engine.takeSteer(p, t)
+        const text = steer ? result + '\n\n' + steer : result
+        return typeof out === 'string' ? text : { text, image: out.image }
       } catch (e: any) {
         // A refused or failed tool is reported to the model, which can adapt,
         // unless the user stopped the run or Vector paused it.
@@ -431,7 +437,8 @@ async function nativeTurn(
             ? 'The user denied this action. Do not retry it. Continue without it, or explain what you need.'
             : 'Error: ' + cap(redact(String(e.message)), 1800)
         t.messages.push(msg('tool', error, { privateTo: m.id }))
-        return error
+        const steer = engine.takeSteer(p, t)
+        return steer ? error + '\n\n' + steer : error
       } finally {
         active.operation = undefined
         engine.changed(p)
