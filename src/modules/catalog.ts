@@ -11,7 +11,7 @@
 // This file is shared by the main process and the window, so it must not
 // import React, Electron or Node modules.
 
-export type ModuleId = 'plot' | 'browser' | 'cad' | 'pcb' | 'slicer' | 'printer' | 'latex'
+export type ModuleId = 'plot' | 'browser' | 'cad' | 'pcb' | 'slicer' | 'printer' | 'latex' | 'dictation'
 
 export type ModuleInfo = {
   id: ModuleId
@@ -95,6 +95,19 @@ export const MODULES: ModuleInfo[] = [
       label: 'TeX engine (Tectonic)',
       megabytes: 60,
       note: 'Not needed when TeX Live or MiKTeX is installed. Tectonic fetches packages as documents need them.',
+    },
+  },
+  {
+    // No panel: it adds the mic button to the composer (desktop only).
+    id: 'dictation',
+    title: 'Voice dictation',
+    description: 'Speak into the message box with the mic button. Speech is turned into text on this computer.',
+    panels: [],
+    engine: {
+      service: 'dictation',
+      label: 'Speech engine (whisper.cpp) and base.en model',
+      megabytes: 175,
+      note: 'A 157 MB download checked against pinned SHA-256 values. Saved on drive D: in D:\\Vector\\Modules\\whisper, never on C:.',
     },
   },
 ]

@@ -5,7 +5,7 @@
 // or off later and downloads or deletes engines.
 
 import { useEffect, useState } from 'react'
-import { Check, CircleAlert, Download, LoaderCircle, Puzzle, Trash2 } from 'lucide-react'
+import { Check, CircleAlert, Download, LoaderCircle, Mic, Puzzle, Trash2 } from 'lucide-react'
 import { panelKind } from './panels/registry.js'
 import { type ModuleId, type ModuleInfo, type ModuleState } from './modules/catalog.js'
 import { availableModules, changeModules, megabytes, useModules } from './modules/client.js'
@@ -14,7 +14,7 @@ import { APP_NAME } from './brand.js'
 import './modules.css'
 
 function ModuleIcon({ m }: { m: ModuleInfo }) {
-  const Icon = panelKind(m.panels[0])?.icon ?? Puzzle
+  const Icon = m.id === 'dictation' ? Mic : (panelKind(m.panels[0])?.icon ?? Puzzle)
   return (
     <span className="module-icon">
       <Icon size={18} />

@@ -30,6 +30,8 @@ import { appPaths, packaged, unpacked } from './app-paths.js'
 import { setLatexDataDir } from './services/latex.js'
 import './services/printer.js'
 import './services/slicer.js'
+import './services/dictation.js'
+import { allowMicrophone } from './media-permission.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
 // The window loads the app from vector://app/ instead of file://. A real
@@ -646,7 +648,21 @@ async function dispatch(op: string, d: any, remote = false) {
 
 async function open() {
   serveApp()
-  session.defaultSession.setPermissionRequestHandler((_w, _p, done) => done(false))
+  // Only the microphone, only for the main window's app page (voice dictation).
+  session.defaultSession.setPermissionRequestHandler((w, permission, done, details) =>
+    done(
+      allowMicrophone(
+        {
+          mainWindow: !!win && w === win.webContents,
+          mainFrame: details.isMainFrame,
+          url: details.requestingUrl,
+          permission,
+          mediaTypes: 'mediaTypes' in details ? details.mediaTypes : undefined,
+        },
+        appPage,
+      ),
+    ),
+  )
   session.defaultSession.setPermissionCheckHandler(() => false)
   modules = new Modules(
     path.join(dataDir, 'modules.json'),
