@@ -3,6 +3,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { isMode, type Mode, type Project, type Thread, type Message } from './shared.js'
+import { defaultGeneral } from './general.js'
 
 export const id = () => randomUUID()
 export const hash = (b: Buffer | string) => createHash('sha256').update(b).digest('hex')
@@ -186,6 +187,8 @@ type Saved = { count: number; last?: string }
 export class Store {
   db: DatabaseSync
   defaultMode: Mode = 'auto'
+  // Instructions for every project. Unset means the built-in defaults.
+  general = defaultGeneral
   projects = new Map<string, Project>()
   // Messages already on disk, by thread id.
   private saved = new Map<string, Saved>()
@@ -197,6 +200,8 @@ export class Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS preferences(name TEXT PRIMARY KEY, value TEXT NOT NULL)')
     const mode = this.db.prepare("SELECT value FROM preferences WHERE name='defaultMode'").get()?.value
     if (isMode(mode) && mode !== 'full') this.defaultMode = mode
+    const general = this.db.prepare("SELECT value FROM preferences WHERE name='general'").get()?.value
+    if (typeof general === 'string') this.general = general
     const load = this.db.prepare('SELECT data FROM messages WHERE thread=? ORDER BY seq')
     const legacy: Project[] = []
     for (const r of this.db.prepare('SELECT data FROM projects').all()) {
@@ -224,6 +229,12 @@ export class Store {
     if (!isMode(mode) || mode === 'full') throw Error('Full Access requires confirmation in each chat.')
     this.db.prepare("INSERT OR REPLACE INTO preferences VALUES ('defaultMode', ?)").run(mode)
     this.defaultMode = mode
+  }
+  setGeneral(text: unknown) {
+    if (typeof text !== 'string') throw Error('General instructions must be text.')
+    const value = text.trim().slice(0, 32000)
+    this.db.prepare("INSERT OR REPLACE INTO preferences VALUES ('general', ?)").run(value)
+    this.general = value
   }
   save(p: Project, touch = true) {
     for (const t of p.threads) t.mode ??= this.defaultMode

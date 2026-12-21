@@ -424,6 +424,10 @@ async function dispatch(op: string, d: any, remote = false) {
       engine.store.setDefaultMode(d.mode)
       engine.notify(null)
       return
+    case 'general':
+      engine.store.setGeneral(d.text)
+      engine.notify(null)
+      return
     case 'refresh':
       return engine.refresh()
     case 'guide':
