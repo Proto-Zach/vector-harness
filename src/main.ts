@@ -711,6 +711,7 @@ async function open() {
       if (!closing && !win.isDestroyed()) win.webContents.send('activity', e)
     },
     () => engine.chosen,
+    pathToFileURL(path.join(home, 'GUIDE.html')).href,
   )
   engine.panels = panels.ask
   win.webContents.on('render-process-gone', (_, details) => {
