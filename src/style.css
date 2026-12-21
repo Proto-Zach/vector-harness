@@ -287,6 +287,56 @@ small,
   border-bottom: 1px solid var(--line);
   padding-right: 150px;
 }
+.project-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.project-tab {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 31px;
+  min-width: 0;
+  max-width: 200px;
+  flex-shrink: 1;
+  padding: 0 6px 0 9px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: default;
+}
+.project-tab:hover {
+  background: #ffffff0d;
+}
+.project-tab.active {
+  background: #ffffff17;
+  color: #eeeeee;
+}
+.project-tab:focus-visible {
+  outline: 1px solid #b5a7ff;
+}
+.project-tab .tab-close {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  opacity: 0;
+}
+.project-tab:hover .tab-close,
+.project-tab.active .tab-close,
+.project-tab .tab-close:focus-visible {
+  opacity: 1;
+}
+.project-tab .tab-close:hover {
+  background: #ffffff1f;
+}
 .sidebar nav {
   margin: 9px 0 15px;
 }
