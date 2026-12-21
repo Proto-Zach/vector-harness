@@ -103,6 +103,8 @@ export type Project = {
   memory: string
   threads: Thread[]
   team: string[]
+  // When workers' changes get a review job. Unset means 'risky'.
+  review?: 'off' | 'risky' | 'always'
   auto: boolean
   trusted: boolean
   hosts: string[]

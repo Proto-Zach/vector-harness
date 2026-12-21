@@ -519,6 +519,7 @@ async function dispatch(op: string, d: any, remote = false) {
         if (typeof a[key] === 'string') p[key] = a[key].trim().slice(0, key === 'name' ? 100 : 32000)
       for (const key of ['auto', 'trusted', 'pinned'] as const)
         if (typeof a[key] === 'boolean') p[key] = a[key]
+      if (['off', 'risky', 'always'].includes(a.review)) p.review = a.review
       if (Array.isArray(a.team))
         p.team = a.team.filter((id: string) => engine.models.some((m) => m.id === id))
       if (previousTrust !== p.trusted) {

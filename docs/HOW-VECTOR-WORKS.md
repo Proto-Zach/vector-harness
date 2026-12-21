@@ -62,7 +62,8 @@ When team mode is on, the first thread is the coordinator. Its tools work like t
 - **`delegate`** starts 1 to 3 workers, each a normal thread with its own model. It waits until every worker has finished or one of them asks a question.
 - A worker can post **`progress`** notes, which show on its card, and can ask the coordinator a question with **`ask_lead`**. The coordinator answers with **`team reply`**, then calls **`team wait`** to collect the rest.
 - When the coordinator's turn ends, Vector answers any open questions with "continue with your best judgment" and waits for the remaining workers, so none is left orphaned.
-- A worker's result lists the files it changed. When the team spans more than one provider, the coordinator is told to have a teammate from a different provider review those changes in a read-only review job.
+- A worker's result lists the files it changed. Whether those changes get a read-only review job is a project setting in the team dialog (`Project.review`, `team-models.ts`): by default only risky or large changes (security, data deletion or migration, payments, concurrency, public interfaces, roughly 200+ lines) are reviewed; "Every change" restores the old always-review behavior and "Only when I ask" turns it off. When the team spans more than one provider, the review goes to a teammate from the other provider.
+- Worker model defaults (`team-models.ts`): each teammate is labelled small, standard or large from its name (Haiku, mini, nano, flash and local Ollama models are small; Opus, max and pro are large). The coordinator is told to pick the smallest teammate that can do a job, and a delegate job that omits `model` goes to the team's smallest model.
 
 The code for all of this is in `Engine.delegate`, `teamWait`, `askLead` and `settleCrew` in `engine.ts`.
 

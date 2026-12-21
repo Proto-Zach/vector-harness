@@ -131,5 +131,25 @@ test('worker results list changed files and review jobs run read-only', async (t
   assert.equal(reviewer?.mode, 'plan')
   // The reviewer's attempt to edit was blocked; the worker's edit stands.
   assert.equal(read(p, 'notes.md').text, 'hello')
-  assert.match(systemSeen, /different provider review them/)
+  // Codex lead, Claude worker, default policy: review only risky or large
+  // changes, and then by the other provider.
+  assert.match(systemSeen, /review job only for risky or large changes.*different provider/)
+})
+
+test('a job without a model goes to the smallest teammate', async (t) => {
+  const { app, p, lead } = fixture(t)
+  p.team = ['claude:opus', 'claude', 'claude:haiku']
+  const seen: string[] = []
+  app.infer = async (m, system, prompt) => {
+    if (m.id !== lead.model) {
+      seen.push(m.id)
+      return 'done'
+    }
+    if (prompt.includes('done')) return 'all done'
+    assert.match(system, /claude:haiku \(small\)/)
+    assert.match(system, /claude:opus \(large\)/)
+    return action('delegate', { jobs: [{ title: 'Look', task: 'List the files.' }] })
+  }
+  assert.equal(await app.run(p, lead, 'list files'), 'all done')
+  assert.deepEqual(seen, ['claude:haiku'])
 })

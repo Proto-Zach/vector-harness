@@ -22,6 +22,7 @@ import { runTurn } from './turn-runner.js'
 
 import { effectiveMode, permitted, policy } from './permissions.js'
 import { Pause } from './turn.js'
+import { smallest } from './team-models.js'
 import { tidyShellOutput } from './shell-output.js'
 import type { PanelBridge } from './panels/contract.js'
 
@@ -275,11 +276,14 @@ export class Engine {
   async delegate(
     p: Project,
     t: Thread,
-    jobs: { title: string; model: string; task: string; review?: boolean }[],
+    asked: { title: string; model?: string; task: string; review?: boolean }[],
     signal: AbortSignal,
     demo = false,
   ) {
     if (p.threads[0] !== t || !p.auto) throw Error('Only the coordinator may delegate in team mode.')
+    // A job without a model goes to the team's smallest one.
+    const fallback = demo ? 'demo' : smallest(p.team)
+    const jobs = asked.map((j) => ({ ...j, model: j.model || fallback || '' }))
     if (jobs.some((j) => (demo ? j.model !== 'demo' : !p.team.includes(j.model))))
       throw Error('Choose a teammate from the project team.')
     if ([...this.active.values()].filter((r) => r.project === p.id && r.parent).length + jobs.length > 3)
