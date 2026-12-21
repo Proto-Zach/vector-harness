@@ -3,7 +3,9 @@ import https from 'node:https'
 import { randomBytes, randomInt, createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { Passkeys } from './passkeys.js'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs'
+import { gzip, brotliCompress, constants as zlib } from 'node:zlib'
+import { promisify } from 'node:util'
 import path from 'node:path'
 import { networkInterfaces } from 'node:os'
 import type { Live } from './shared.js'
@@ -74,6 +76,37 @@ type Endpoint = { ip: string; host: string; port: number; tls?: { key: Buffer; c
 const day = 86_400_000
 const lifetime = 365 * day
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
+const gzipAsync = promisify(gzip)
+const brotliAsync = promisify(brotliCompress)
+// Phones reach the desktop over Tailscale, often through a relay on cellular.
+// A project view can be several megabytes of JSON, so compress anything worth it.
+type Encoding = 'br' | 'gzip' | ''
+export function pickEncoding(header: string | string[] | undefined): Encoding {
+  const accepted = String(header || '')
+    .toLowerCase()
+    .split(',')
+    .map((x) => x.trim().split(';'))
+    .filter(([, q]) => !q || !/^q=0(\.0*)?$/.test(q.trim()))
+    .map(([name]) => name)
+  return accepted.includes('br') ? 'br' : accepted.includes('gzip') ? 'gzip' : ''
+}
+export function compress(body: Buffer, encoding: Encoding, quality: 'fast' | 'small' = 'fast') {
+  if (encoding === 'br')
+    return brotliAsync(body, {
+      params: {
+        [zlib.BROTLI_PARAM_QUALITY]: quality === 'fast' ? 4 : 9,
+        [zlib.BROTLI_PARAM_SIZE_HINT]: body.length,
+      },
+    })
+  if (encoding === 'gzip') return gzipAsync(body, { level: quality === 'fast' ? 5 : 9 })
+  return Promise.resolve(body)
+}
+// Live text is batched briefly; full refresh signals are throttled because each
+// one makes every browser download the whole project view.
+const textDelay = 40
+const refreshGap = 400
+// The packaged page forbids network access; the browser build talks back to this server.
+const allowConnect = (s: string) => s.replace("connect-src 'none'", "connect-src 'self'")
 export class Web {
   private forward?: Tailnet
   private passkeys: Passkeys
@@ -85,6 +118,11 @@ export class Web {
   private attempts = 0
   private heartbeat?: NodeJS.Timeout
   private server?: http.Server
+  private pending = ''
+  private textTimer?: NodeJS.Timeout
+  private refreshTimer?: NodeJS.Timeout
+  private lastRefresh = 0
+  private assets = new Map<string, { mtime: number; raw: Buffer; packed: Map<Encoding, Promise<Buffer>> }>()
   origin = ''
   error = ''
   async checkForward() {
@@ -136,11 +174,67 @@ export class Web {
       }
   }
   send(event: Live | null) {
+    if (!this.streams.size) return
+    if (event) {
+      this.pending += 'data: ' + JSON.stringify(event) + '\n\n'
+      this.textTimer ??= setTimeout(() => this.flushText(), textDelay)
+    } else
+      this.refreshTimer ??= setTimeout(
+        () => this.flushRefresh(),
+        Math.max(0, this.lastRefresh + refreshGap - Date.now()),
+      )
+  }
+  private flushText() {
+    clearTimeout(this.textTimer)
+    this.textTimer = undefined
+    const out = this.pending
+    this.pending = ''
+    if (out) this.write(out)
+  }
+  private flushRefresh() {
+    this.refreshTimer = undefined
+    // Text queued before the refresh must arrive first.
+    this.flushText()
+    this.lastRefresh = Date.now()
+    this.write('data: null\n\n')
+  }
+  private write(chunk: string) {
     for (const [res, key] of this.streams) {
       if (!this.session(key)) this.disconnect(key)
       else if (res.writableLength > 1_000_000) res.destroy()
-      else res.write('data: ' + JSON.stringify(event) + '\n\n')
+      else res.write(chunk)
     }
+  }
+  // Compress the app bundle ahead of the first visit so the phone's first load
+  // is not held up while the desktop packs a megabyte of JavaScript.
+  private warm() {
+    const dir = path.join(this.home, 'dist', 'assets')
+    let files: string[] = []
+    try {
+      files = readdirSync(dir).filter((f) => /^[a-z0-9_-]+\.(css|js)$/i.test(f))
+    } catch {
+      return
+    }
+    for (const encoding of ['br', 'gzip'] as const)
+      for (const f of files) void this.asset(path.join(dir, f), encoding).catch(() => {})
+  }
+  private asset(file: string, encoding: Encoding) {
+    const mtime = statSync(file).mtimeMs
+    let entry = this.assets.get(file)
+    if (!entry || entry.mtime !== mtime) {
+      const text = readFileSync(file, 'utf8')
+      entry = { mtime, raw: Buffer.from(allowConnect(text)), packed: new Map() }
+      this.assets.set(file, entry)
+    }
+    if (!encoding || entry.raw.length < 1024)
+      return Promise.resolve({ body: entry.raw, encoding: '' as Encoding })
+    let packed = entry.packed.get(encoding)
+    if (!packed) {
+      packed = compress(entry.raw, encoding, 'small')
+      entry.packed.set(encoding, packed)
+      packed.catch(() => entry!.packed.delete(encoding))
+    }
+    return packed.then((body) => ({ body, encoding }))
   }
   private sweep() {
     this.db.prepare('DELETE FROM web_sessions WHERE expires <= ?').run(Date.now())
@@ -161,6 +255,14 @@ export class Web {
       const json = (status: number, data: unknown) => {
         res.writeHead(status, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify(data))
+      }
+      const encoding = pickEncoding(req.headers['accept-encoding'])
+      const packed = async (status: number, type: string, body: Buffer, as: Encoding) => {
+        const headers: Record<string, string | number> = { 'Content-Type': type, Vary: 'Accept-Encoding' }
+        if (as) headers['Content-Encoding'] = as
+        headers['Content-Length'] = body.length
+        res.writeHead(status, headers)
+        res.end(body)
       }
       const deny = (error = 'Access denied') => json(403, { error })
       const remote = req.socket.remoteAddress || ''
@@ -216,10 +318,11 @@ export class Web {
             ? path.join(this.home, 'GUIDE.html')
             : path.join(this.home, 'dist', asset ? url.slice(1) : 'index.html')
         const type = url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html'
-        const body = readFileSync(file, 'utf8').replace("connect-src 'none'", "connect-src 'self'")
-        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' })
-        res.end(body)
-        return
+        // Built assets carry a content hash, so the phone can keep them. The page
+        // itself stays uncached so a desktop update reaches the browser.
+        if (asset) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+        const out = await this.asset(file, encoding)
+        return packed(200, type + '; charset=utf-8', out.body, out.encoding)
       }
       if (
         req.method !== 'POST' ||
@@ -300,7 +403,9 @@ export class Web {
       }
       if (url !== '/rpc' || !allowed.has(payload.op)) return deny()
       const result = await this.route(payload.op, payload.data || {})
-      json(200, { result })
+      const body = Buffer.from(JSON.stringify({ result }))
+      if (!encoding || body.length < 2048) return packed(200, 'application/json', body, '')
+      return packed(200, 'application/json', await compress(body, encoding), encoding)
     }
     const handler = (req: IncomingMessage, res: ServerResponse) =>
       void request(req, res).catch((e) => {
@@ -318,6 +423,10 @@ export class Web {
     const server = (this.server = tls
       ? https.createServer({ ...tls, minVersion: 'TLSv1.2' }, handler)
       : http.createServer(handler))
+    // Reuse connections across a slow tailnet path instead of paying a new TLS
+    // handshake for each request after five idle seconds.
+    server.keepAliveTimeout = 65_000
+    server.headersTimeout = 70_000
     if (server instanceof https.Server) {
       this.forward = new Tailnet(server, (reason) => {
         this.error = reason
@@ -341,9 +450,14 @@ export class Web {
       this.origin = new URL('http://' + host + ':' + addr.port).origin
     }
     this.heartbeat = setInterval(() => this.sweep(), 18000).unref()
+    this.warm()
     return this.origin
   }
   close() {
+    clearTimeout(this.textTimer)
+    clearTimeout(this.refreshTimer)
+    this.textTimer = this.refreshTimer = undefined
+    this.pending = ''
     this.generation++
     this.code = ''
     this.disconnect()

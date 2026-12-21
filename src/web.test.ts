@@ -122,6 +122,69 @@ test('web authentication restricts RPC, origins, pairing attempts and logout', a
   assert.equal((await post('/logout', {})).status, 200)
   assert.equal((await post('/rpc', { op: 'view' })).status, 401)
 })
+test('web compresses large replies, caches hashed assets and coalesces refresh signals', async (t) => {
+  const big = 'x'.repeat(200_000)
+  const web = new Web(process.cwd(), async (op) => (op === 'view' ? { big } : op))
+  t.after(() => web.close())
+  const origin = await web.listen(localhost)
+  const headers = { 'Content-Type': 'application/json', 'X-Vector': '1', Origin: origin }
+  const paired = await fetch(origin + '/pair', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ code: web.issue() }),
+  })
+  const cookie = paired.headers.get('set-cookie')!.split(';')[0]
+  const view = await fetch(origin + '/rpc', {
+    method: 'POST',
+    headers: { ...headers, Cookie: cookie, 'Accept-Encoding': 'gzip, br' },
+    body: JSON.stringify({ op: 'view' }),
+  })
+  assert.equal(view.headers.get('content-encoding'), 'br')
+  assert.ok(Number(view.headers.get('content-length')) < 10_000)
+  assert.deepEqual(await view.json(), { result: { big } })
+  const plain = await fetch(origin + '/rpc', {
+    method: 'POST',
+    headers: { ...headers, Cookie: cookie, 'Accept-Encoding': 'identity' },
+    body: JSON.stringify({ op: 'view' }),
+  })
+  assert.equal(plain.headers.get('content-encoding'), null)
+  assert.deepEqual(await plain.json(), { result: { big } })
+  const page = await fetch(origin + '/')
+  assert.equal(page.headers.get('cache-control'), 'no-store')
+  const script = (await page.text()).match(/assets\/[\w-]+\.js/)
+  if (script) {
+    const asset = await fetch(origin + '/' + script[0], { headers: { 'Accept-Encoding': 'gzip' } })
+    assert.equal(asset.status, 200)
+    assert.equal(asset.headers.get('content-encoding'), 'gzip')
+    assert.match(asset.headers.get('cache-control')!, /immutable/)
+    await asset.arrayBuffer()
+  }
+  const stream = await fetch(origin + '/events', { headers: { Cookie: cookie } })
+  const reader = stream.body!.getReader()
+  const decoder = new TextDecoder()
+  let received = ''
+  void (async () => {
+    for (;;) {
+      const chunk = await reader.read().catch(() => null)
+      if (!chunk || chunk.done) return
+      received += decoder.decode(chunk.value)
+    }
+  })()
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  await wait(100)
+  received = ''
+  web.send({ thread: 'a', text: 'one' })
+  for (let i = 0; i < 20; i++) web.send(null)
+  web.send({ thread: 'a', text: 'two' })
+  await wait(300)
+  const events = received.split('\n\n').filter(Boolean)
+  assert.deepEqual(events, [
+    'data: ' + JSON.stringify({ thread: 'a', text: 'one' }),
+    'data: ' + JSON.stringify({ thread: 'a', text: 'two' }),
+    'data: null',
+  ])
+  void reader.cancel()
+})
 for (const kind of ['Edge', 'WebKit']) {
   test(
     kind + ' mobile pairs, displays projects and receives live thread events',

@@ -18,12 +18,13 @@ async function signedIn() {
   return (await res.json()).ok === true
 }
 
-function post(path: string, body: unknown) {
+function post(path: string, body: unknown, signal?: AbortSignal) {
   return fetch(path, {
     ...sameOrigin,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Vector': '1' },
     body: JSON.stringify(body),
+    signal,
   })
 }
 
@@ -238,7 +239,10 @@ export async function connectBrowser(): Promise<void> {
         return
       }
       const logout = op === 'logout'
-      const res = await post(logout ? '/logout' : '/rpc', logout ? {} : { op, data }).catch(() => {
+      // A view read is safe to repeat, so a request stuck on a dropped tailnet
+      // path is abandoned and retried instead of freezing the screen.
+      const signal = op === 'view' ? AbortSignal.timeout(30000) : undefined
+      const res = await post(logout ? '/logout' : '/rpc', logout ? {} : { op, data }, signal).catch(() => {
         throw Error('Connection to Vector lost. Check the desktop before retrying this action.')
       })
       if (res.status === 401 || (logout && res.ok)) return endSession()
