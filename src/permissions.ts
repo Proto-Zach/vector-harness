@@ -42,7 +42,9 @@ export function policy(p: Project, t: Thread, action: Action, saved = false): 'a
   if (mode === 'plan') return 'deny'
   if (action === 'write' || action === 'edit')
     return mode !== 'manual' && authorizedFolder(p, t) ? 'allow' : 'ask'
-  if (action === 'command' && saved && mode !== 'manual') return 'allow'
+  // Full Access runs commands without asking. A worker only reaches full when
+  // its coordinator is in Full Access, because effectiveMode caps it.
+  if (action === 'command' && (mode === 'full' || (saved && mode !== 'manual'))) return 'allow'
   return 'ask'
 }
 

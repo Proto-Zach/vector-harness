@@ -226,9 +226,11 @@ export class Engine {
     let grant = p.grants.find((g) => g.host === host && g.cmd === cmd && canRemember(cmd))
     const access = policy(p, t, 'command', !!grant)
     if (access === 'deny') throw Error('Plan mode blocks commands.')
-    const manual = effectiveMode(p, t) === 'manual'
+    const mode = effectiveMode(p, t)
+    const manual = mode === 'manual'
     if (access !== 'allow') grant = undefined
-    if (!grant) {
+    const full = access === 'allow' && mode === 'full'
+    if (!grant && !full) {
       const answer = await this.ask(
         p,
         t,
@@ -253,7 +255,8 @@ export class Engine {
     signal.throwIfAborted()
     if (host && !p.hosts.includes(host)) throw Error('Host access was revoked.')
     if (grant && !p.grants.includes(grant)) grant = undefined
-    if (m.provider !== 'ollama' && !grant?.providers.includes(m.provider)) {
+    // Full Access shares command output without asking, like panel 'share' commands.
+    if (!full && m.provider !== 'ollama' && !grant?.providers.includes(m.provider)) {
       const answer = await this.ask(
         p,
         t,
