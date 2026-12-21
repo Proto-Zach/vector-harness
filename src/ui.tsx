@@ -36,6 +36,7 @@ import './style.css'
 import { UsageSummary } from './UsagePanel.js'
 import { FeedbackLauncher } from './FeedbackUI.js'
 import { recordView } from './feedback/capture.js'
+import { TABS_KEY, closeTab, liveTabs, openTab, parseTabs } from './project-tabs.js'
 
 // The workspace panel each old tab name opens.
 const tabKinds: Record<Tab, string> = {
@@ -70,6 +71,7 @@ function App() {
     () => Number(localStorage.getItem('sidebar')) || Math.min(292, Math.max(222, window.innerWidth * 0.164)),
   )
   const [ratio, fraction] = useState<number>(() => Number(localStorage.getItem('split')) || 0.37)
+  const [openTabs, setTabs] = useState<string[]>(() => parseTabs(localStorage.getItem(TABS_KEY)))
   const deck = useRef<HTMLDivElement>(null),
     plus = useRef<HTMLDivElement>(null),
     dock = useRef<WorkspaceHandle | null>(null),
@@ -127,6 +129,27 @@ function App() {
     expand(false)
     go('Threads')
     showWorkspace(false)
+  }
+  // Keep the open project in the tab strip and forget deleted projects.
+  useEffect(() => {
+    if (!v) return
+    setTabs((prev) => {
+      const next = openTab(
+        liveTabs(
+          prev,
+          v.projects.map((s) => s.id),
+        ),
+        p?.id || '',
+      )
+      if (next !== prev) localStorage.setItem(TABS_KEY, JSON.stringify(next))
+      return next
+    })
+  }, [v, p?.id])
+  const dropTab = (id: string) => {
+    const { tabs, next } = closeTab(openTabs, id, p?.id)
+    localStorage.setItem(TABS_KEY, JSON.stringify(tabs))
+    setTabs(tabs)
+    if (next) void select(next)
   }
   const attach = (h: WorkspaceHandle | null) => {
     dock.current = h
@@ -439,6 +462,53 @@ function App() {
                     <span className="identity">{APP_NAME}</span>
                   </>
                 )}
+                <div role="tablist" aria-label="Open projects" className="project-tabs">
+                  {openTabs.map((id) => {
+                    const s = v.projects.find((x) => x.id === id)
+                    if (!s) return null
+                    const active = id === p?.id
+                    return (
+                      <div
+                        key={id}
+                        role="tab"
+                        aria-selected={active}
+                        tabIndex={0}
+                        title={s.root}
+                        className={'project-tab' + (active ? ' active' : '')}
+                        onClick={() => !active && select(id)}
+                        onKeyDown={(e) => {
+                          if ((e.key === 'Enter' || e.key === ' ') && !active) {
+                            e.preventDefault()
+                            void select(id)
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1 && openTabs.length > 1) dropTab(id)
+                        }}
+                      >
+                        <ProjectIcon id={id} />
+                        <span className="cut">{s.name}</span>
+                        {s.waiting > 0 && <span className="badge">{s.waiting}</span>}
+                        {openTabs.length > 1 && (
+                          <button
+                            className="tab-close"
+                            title="Close tab"
+                            aria-label={'Close ' + s.name}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              dropTab(id)
+                            }}
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                  <IconBtn title="Open project in new tab" onClick={() => dialog('projects')}>
+                    <Plus size={15} />
+                  </IconBtn>
+                </div>
                 <span className="grow" />
               </>
             )}
