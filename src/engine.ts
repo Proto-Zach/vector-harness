@@ -171,6 +171,13 @@ export class Engine {
     const revision = run.revision
     const signal = run.controller.signal
     signal.throwIfAborted()
+    // Full Access is confirmed by the user per chat and approves every request.
+    // Hard blocks (Plan, restricted paths, disabled servers) are enforced elsewhere.
+    if (effectiveMode(p, t) === 'full') {
+      t.messages.push(msg('notice', title + ' · Allowed by Full Access'))
+      this.changed(p)
+      return Promise.resolve('allow')
+    }
     const data = { id: id(), project: p.id, thread: t.id, title, detail, save }
     t.state = 'Waiting on you'
     return new Promise<Decision>((resolve, reject) => {
