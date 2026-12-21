@@ -123,6 +123,8 @@ export type Approval = {
 }
 export type View = {
   defaultMode?: Mode
+  // Instructions for every project, before each project's own.
+  general?: string
   incidents?: Incident[]
   // Counts and unseen updates for the Feedback launcher. lab: a Vector Lab
   // project exists. queued: reports waiting for the Lab.

@@ -49,7 +49,7 @@ export function showGuide() {
 }
 
 export function ContextView() {
-  const { p, dialog } = useRoom()
+  const { v, p, dialog } = useRoom()
   const [files, setFiles] = useState<{ name: string; dir: boolean; path: string }[]>([]),
     [folder, setFolder] = useState(''),
     [query, setQuery] = useState(''),
@@ -99,6 +99,13 @@ export function ContextView() {
             <span className="cut">{p[k] || 'Add ' + k + ' shared across all threads'}</span>
           </button>
         ))}
+        <button className="memory-card" onClick={() => dialog('notes', 'general')}>
+          <span className="flex">
+            <BookOpen size={16} />
+            General instructions
+          </span>
+          <span className="cut">{v.general || 'Add instructions shared across every project'}</span>
+        </button>
         <div className="flex" style={{ marginTop: 22 }}>
           <IconBtn
             title="Parent folder"
@@ -213,7 +220,15 @@ function Editor({ file }: { file: string }) {
 export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
   const { v, p, dialog, select, go, notice } = useRoom()
   const [name, setName] = useState(
-    modal === 'settings' ? p.name : modal === 'notes' ? (id === 'memory' ? p.memory : p.instructions) : '',
+    modal === 'settings'
+      ? p.name
+      : modal === 'notes'
+        ? id === 'general'
+          ? v.general || ''
+          : id === 'memory'
+            ? p.memory
+            : p.instructions
+        : '',
   )
   const coordinator = p?.threads[0]
   const [model, setModel] = useState(id === 'demo' ? 'demo' : coordinator?.model || 'codex')
@@ -686,6 +701,26 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
           onClick={() => dialog('editor', (id ? id + '/' : '') + name.trim())}
         >
           Open editor
+        </button>
+      </ModalBox>
+    )
+  if (modal === 'notes' && id === 'general')
+    return (
+      <ModalBox title="General instructions" wide dirty={name !== (v.general || '')}>
+        <p className="desc">
+          Included with every thread in every project, before the project's own instructions. Vector starts
+          you with rules for managing git and keeping files organized. Leave out secrets and private
+          credentials.
+        </p>
+        <textarea className="edit" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+        <button
+          className="primary"
+          onClick={async () => {
+            await call('general', { text: name })
+            close()
+          }}
+        >
+          Save
         </button>
       </ModalBox>
     )

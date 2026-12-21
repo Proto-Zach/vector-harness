@@ -29,6 +29,7 @@ const allowed = new Set([
   'newThread',
   'chatMode',
   'defaultMode',
+  'general',
   'resume',
   'model',
   'settings',

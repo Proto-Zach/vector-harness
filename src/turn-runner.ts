@@ -263,6 +263,7 @@ export async function runTurn(
       memory,
       desktop: engine.desktop.owner === p.id,
       panels: !!engine.panels,
+      general: engine.store.general,
     })
   if (engine.agent && m.tools && nativeProviders.has(m.provider) && !engine.legacy.has(m.provider)) {
     try {

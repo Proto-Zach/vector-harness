@@ -18,9 +18,10 @@ import { complete, discover, nativeAgent, type AgentRunner } from './providers.j
 import { Tools, redact } from './tools.js'
 import { Desktop } from './desktop.js'
 import { canRemember } from './commands.js'
+import { autoGit } from './general.js'
 import { runTurn } from './turn-runner.js'
 
-import { effectiveMode, permitted, policy } from './permissions.js'
+import { authorizedFolder, effectiveMode, permitted, policy } from './permissions.js'
 import { Pause } from './turn.js'
 import { smallest } from './team-models.js'
 import { tidyShellOutput } from './shell-output.js'
@@ -126,6 +127,7 @@ export class Engine {
     const selected = this.store.projects.get(this.chosen)
     return {
       defaultMode: this.store.defaultMode,
+      general: this.store.general,
       incidents: selected?.lab ? this.incidents.list() : undefined,
       feedback: {
         ...this.feedback.summary(),
@@ -231,7 +233,10 @@ export class Engine {
     const manual = mode === 'manual'
     if (access !== 'allow') grant = undefined
     const full = access === 'allow' && mode === 'full'
-    if (!grant && !full) {
+    // Routine local git runs without asking in Auto, so the agent can keep
+    // the project under version control for the user.
+    const git = !host && (mode === 'auto' || mode === 'full') && authorizedFolder(p, t) && autoGit(cmd)
+    if (!grant && !full && !git) {
       const answer = await this.ask(
         p,
         t,
@@ -257,7 +262,7 @@ export class Engine {
     if (host && !p.hosts.includes(host)) throw Error('Host access was revoked.')
     if (grant && !p.grants.includes(grant)) grant = undefined
     // Full Access shares command output without asking, like panel 'share' commands.
-    if (!full && m.provider !== 'ollama' && !grant?.providers.includes(m.provider)) {
+    if (!full && !git && m.provider !== 'ollama' && !grant?.providers.includes(m.provider)) {
       const answer = await this.ask(
         p,
         t,
