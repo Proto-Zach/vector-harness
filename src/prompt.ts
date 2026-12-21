@@ -52,10 +52,10 @@ export function systemPrompt(o: {
           editing,
     team
       ? (native
-          ? 'For independent work use the delegate tool with 1-3 jobs in parallel, 10 total maximum. Teammate model IDs and sizes: '
+          ? 'For independent work use the delegate tool with 1-10 jobs in parallel, 10 total maximum. Teammate model IDs and sizes: '
           : 'For independent work use delegate ' +
             signatures.delegate +
-            ' with 1-3 jobs in parallel, 10 total maximum. Teammate IDs and sizes: ') +
+            ' with 1-10 jobs in parallel, 10 total maximum. Teammate IDs and sizes: ') +
         describeTeam(p.team) +
         '. ' +
         modelGuidance +

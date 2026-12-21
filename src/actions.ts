@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { maxActiveChats } from './shared.js'
 
 const str = z.string().max(2000)
 export const specs = {
@@ -54,7 +55,7 @@ export const specs = {
         }),
       )
       .min(1)
-      .max(3),
+      .max(maxActiveChats),
   },
 }
 export type Action = keyof typeof specs
@@ -85,7 +86,7 @@ export const descriptions: Record<Action, string> = {
   panel:
     "Use the user's workspace panels (plots, chats, browsers, CAD, PCB, slicer and other tools). list shows the open panels, the kinds you can open and each kind's commands with their arguments. open takes kind and optional state, for example a plot with state {spec: a Vega-Lite spec with inline data values} or {file: relative path}. command takes panel (an id from list), name and args.",
   delegate:
-    "Hand independent work to teammates. jobs holds 1 to 3 standalone assignments that run in parallel, each with a short title and an exact teammate model ID (omit it for the smallest teammate). Set review to true for a read-only review of another worker's changes.",
+    "Hand independent work to teammates. jobs holds 1 to 10 standalone assignments that run in parallel, each with a short title and an exact teammate model ID (omit it for the smallest teammate). Set review to true for a read-only review of another worker's changes.",
 }
 // The same tools for the JSON loop, as compact signatures in the prompt.
 export const signatures: Record<Action, string> = {
