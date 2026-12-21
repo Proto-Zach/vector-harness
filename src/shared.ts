@@ -1,5 +1,6 @@
 import type { UsageWindow } from './usage.js'
 import type { Incident } from './incidents.js'
+import type { FeedbackSummary } from './feedback-shared.js'
 export type Provider = 'codex' | 'claude' | 'ollama' | 'demo'
 export type SubscriptionUsage = Partial<
   Record<
@@ -40,6 +41,8 @@ export type Message = {
   privateTo?: string
   toolName?: string
   checkpoint?: boolean
+  // Sent while the thread was working and handed to the agent mid-turn.
+  steered?: boolean
 }
 export const modes = ['plan', 'auto', 'manual', 'full'] as const
 export type Mode = (typeof modes)[number]
@@ -48,7 +51,7 @@ export const modeHelp = {
   plan: 'Inspect project files and propose changes. No edits, commands or app actions.',
   auto: 'Edit authorized project files directly. Review unsaved commands and sensitive actions.',
   manual: 'Review each edit and command, including saved commands.',
-  full: 'Authorize project files and run commands for this chat without asking. Protected paths and other sensitive actions still have safeguards.',
+  full: 'Approve everything for this chat without asking: files, commands, browser, desktop and memory. Restricted paths stay blocked.',
 }
 export function isMode(value: unknown): value is Mode {
   return modes.some((m) => m === value)
@@ -63,6 +66,10 @@ export type Thread = {
   question?: string
   imported?: { key: string; provider: 'claude' | 'codex'; continued?: boolean }
   incident?: number
+  // The feedback report this Lab thread investigates (feedback.ts).
+  feedback?: number
+  // Steering messages waiting for the agent's next step (Engine.steer).
+  steering?: string[]
   id: string
   title: string
   model: string
@@ -115,6 +122,9 @@ export type Approval = {
 export type View = {
   defaultMode?: Mode
   incidents?: Incident[]
+  // Counts and unseen updates for the Feedback launcher. lab: a Vector Lab
+  // project exists. queued: reports waiting for the Lab.
+  feedback?: FeedbackSummary & { lab: boolean; queued: number }
   usage?: SubscriptionUsage
   projects: Summary[]
   project?: Project
@@ -124,7 +134,8 @@ export type View = {
   approvals: Approval[]
   active: string[]
 }
-export type Live = { thread: string; text: string; replace?: boolean }
+// output: a running command's own output, shown apart from what the agent says.
+export type Live = { thread: string; text: string; replace?: boolean; output?: boolean }
 export type Bridge = {
   call: (op: string, data?: Record<string, unknown>) => Promise<any>
   subscribe: (callback: (event: Live | null) => void) => () => void

@@ -30,10 +30,13 @@ import { SetupWizard } from './ModulesUI.js'
 import type { View } from './shared.js'
 import { Ctx, call, errorText, Group, IconBtn, Logo, ProjectIcon, type Tab, type Modal } from './ui-base.js'
 import { Chat } from './ui-chat.js'
-import { Dialogs, browser, showGuide } from './ui-dialogs.js'
+import { Dialogs, browser, onGuide, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
 import './style.css'
 import { UsageSummary } from './UsagePanel.js'
+import { FeedbackLauncher } from './FeedbackUI.js'
+import { recordView } from './feedback/capture.js'
+import { TABS_KEY, closeTab, liveTabs, openTab, parseTabs } from './project-tabs.js'
 
 // The workspace panel each old tab name opens.
 const tabKinds: Record<Tab, string> = {
@@ -62,15 +65,17 @@ function App() {
     [expanded, expand] = useState(false)
   const [compact, setCompact] = useState(compactLayout.matches),
     [drawer, setDrawer] = useState(drawerLayout.matches),
-    [workspace, showWorkspace] = useState(false)
+    [workspace, showWorkspace] = useState(false),
+    [feedback, showFeedback] = useState(false)
   const [sw, sideWidth] = useState<number>(
     () => Number(localStorage.getItem('sidebar')) || Math.min(292, Math.max(222, window.innerWidth * 0.164)),
   )
   const [ratio, fraction] = useState<number>(() => Number(localStorage.getItem('split')) || 0.37)
+  const [openTabs, setTabs] = useState<string[]>(() => parseTabs(localStorage.getItem(TABS_KEY)))
   const deck = useRef<HTMLDivElement>(null),
     plus = useRef<HTMLDivElement>(null),
     dock = useRef<WorkspaceHandle | null>(null),
-    queued = useRef<string>('')
+    queued = useRef<{ kind: string; state?: { url: string } } | null>(null)
   const mods = useModules(),
     [wizard, setWizard] = useState<boolean>()
   useEffect(() => {
@@ -98,11 +103,26 @@ function App() {
     // The workspace may not be mounted yet (pane hidden or just switching
     // projects); it opens the queued panel when it is ready.
     if (dock.current) dock.current.open(tabKinds[next])
-    else queued.current = tabKinds[next]
+    else queued.current = { kind: tabKinds[next] }
     panel(true)
     setTab(next)
     setMenu(false)
   }
+  // The guide in a browser panel of the open project's workspace.
+  const openGuide = () => {
+    if (drawer) sidebar(false)
+    setMenu(false)
+    setModal({ name: '', id: '' })
+    showWorkspace(true)
+    const state = { url: 'vector:guide' }
+    if (dock.current) dock.current.open('browser', state)
+    else queued.current = { kind: 'browser', state }
+    panel(true)
+  }
+  useEffect(() => {
+    onGuide(!browser && p ? openGuide : undefined)
+    return () => onGuide(undefined)
+  })
   const select = async (id: string) => {
     await call('select', { project: id })
     setThread('')
@@ -110,10 +130,31 @@ function App() {
     go('Threads')
     showWorkspace(false)
   }
+  // Keep the open project in the tab strip and forget deleted projects.
+  useEffect(() => {
+    if (!v) return
+    setTabs((prev) => {
+      const next = openTab(
+        liveTabs(
+          prev,
+          v.projects.map((s) => s.id),
+        ),
+        p?.id || '',
+      )
+      if (next !== prev) localStorage.setItem(TABS_KEY, JSON.stringify(next))
+      return next
+    })
+  }, [v, p?.id])
+  const dropTab = (id: string) => {
+    const { tabs, next } = closeTab(openTabs, id, p?.id)
+    localStorage.setItem(TABS_KEY, JSON.stringify(tabs))
+    setTabs(tabs)
+    if (next) void select(next)
+  }
   const attach = (h: WorkspaceHandle | null) => {
     dock.current = h
-    if (h && queued.current) h.open(queued.current)
-    queued.current = ''
+    if (h && queued.current) h.open(queued.current.kind, queued.current.state)
+    queued.current = null
   }
   useEffect(() => {
     const resizeDrawer = () => {
@@ -163,10 +204,13 @@ function App() {
         return
       }
       if (!evt.thread.startsWith('tool:') && !evt.thread.startsWith('browser:'))
-        setStream((prev) => ({
-          ...prev,
-          [evt.thread]: (evt.replace ? '' : prev[evt.thread] || '') + evt.text,
-        }))
+        setStream((prev) => {
+          // A command's output streams under its own key so it never reads as the agent talking.
+          const key = (evt.output ? 'out:' : '') + evt.thread
+          const next = { ...prev, [key]: (evt.replace ? '' : prev[key] || '') + evt.text }
+          if (evt.replace && !evt.output) next['out:' + evt.thread] = ''
+          return next
+        })
     })
     const failure = (e: PromiseRejectionEvent) => {
       notice(errorText(e.reason))
@@ -210,8 +254,11 @@ function App() {
   // Browser panels are native views drawn above the page; hide them while a
   // dialog or menu would sit underneath.
   useEffect(() => {
-    suspendViews('dialog', !!mod.name)
-  }, [mod.name])
+    suspendViews('dialog', !!mod.name || feedback)
+  }, [mod.name, feedback])
+  useEffect(() => {
+    recordView({ tab, dialog: mod.name || undefined })
+  }, [tab, mod.name])
   useEffect(() => {
     suspendViews('menu', menu)
   }, [menu])
@@ -286,7 +333,7 @@ function App() {
     <Ctx.Provider value={{ v, p: p!, dialog, go, select, notice, stream }}>
       <div
         className={'board' + (browser ? ' web' : '') + (workspace ? ' workspace-active' : '')}
-        inert={!!mod.name}
+        inert={!!mod.name || feedback}
       >
         {drawer && side && (
           <button className="drawer-shade" aria-label="Close navigation" onClick={() => sidebar(false)} />
@@ -418,6 +465,53 @@ function App() {
                     <span className="identity">{APP_NAME}</span>
                   </>
                 )}
+                <div role="tablist" aria-label="Open projects" className="project-tabs">
+                  {openTabs.map((id) => {
+                    const s = v.projects.find((x) => x.id === id)
+                    if (!s) return null
+                    const active = id === p?.id
+                    return (
+                      <div
+                        key={id}
+                        role="tab"
+                        aria-selected={active}
+                        tabIndex={0}
+                        title={s.root}
+                        className={'project-tab' + (active ? ' active' : '')}
+                        onClick={() => !active && select(id)}
+                        onKeyDown={(e) => {
+                          if ((e.key === 'Enter' || e.key === ' ') && !active) {
+                            e.preventDefault()
+                            void select(id)
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1 && openTabs.length > 1) dropTab(id)
+                        }}
+                      >
+                        <ProjectIcon id={id} />
+                        <span className="cut">{s.name}</span>
+                        {s.waiting > 0 && <span className="badge">{s.waiting}</span>}
+                        {openTabs.length > 1 && (
+                          <button
+                            className="tab-close"
+                            title="Close tab"
+                            aria-label={'Close ' + s.name}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              dropTab(id)
+                            }}
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                  <IconBtn title="Open project in new tab" onClick={() => dialog('projects')}>
+                    <Plus size={15} />
+                  </IconBtn>
+                </div>
                 <span className="grow" />
               </>
             )}
@@ -564,6 +658,7 @@ function App() {
         </main>
       </div>
       <Dialogs key={mod.name + mod.id} modal={mod.name} id={mod.id} />
+      {p && !mod.name && <FeedbackLauncher onModal={showFeedback} />}
       {toast && (
         <div className="toast flex" role="alert">
           <span>{toast}</span>

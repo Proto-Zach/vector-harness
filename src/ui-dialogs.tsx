@@ -1,4 +1,5 @@
 import { desktop } from './panels/context.js'
+import { YourReports } from './FeedbackUI.js'
 import { useState, useEffect } from 'react'
 import { Usage } from './UsagePanel.js'
 import { ImportProjects } from './ImportProjects.js'
@@ -34,8 +35,15 @@ import { modeLabels, modes, type Project } from './shared.js'
 import { ModulesManager } from './ModulesUI.js'
 
 export const browser = !desktop
+// The desktop app opens the guide in a browser panel when a project is open
+// (the workspace registers the opener); otherwise in the default browser.
+let guidePanel: (() => void) | undefined
+export function onGuide(open: (() => void) | undefined) {
+  guidePanel = open
+}
 export function showGuide() {
   if (browser) window.open('/guide', '_blank', 'noopener,noreferrer')
+  else if (guidePanel) guidePanel()
   else void call('guide')
 }
 
@@ -221,6 +229,12 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
   if (!modal) return null
   if (modal === 'import' && !browser) return <ImportProjects />
   if (modal === 'editor') return <Editor file={id} />
+  if (modal === 'feedback')
+    return (
+      <ModalBox title="Your reports" wide>
+        <YourReports focus={Number(id) || undefined} />
+      </ModalBox>
+    )
   if (modal === 'modules')
     return (
       <ModalBox title="Modules" wide>

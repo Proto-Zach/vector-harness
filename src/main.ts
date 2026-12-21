@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, session, powerMonitor, protocol, net } from 'electron'
 import { createTray } from './tray.js'
-import { investigate, nextIncident } from './maintenance.js'
+import { investigate, investigateReport, nextIncident, nextReport, reportPrompt } from './maintenance.js'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fs from 'node:fs'
@@ -45,7 +45,8 @@ function serveApp() {
   protocol.handle('vector', (req) => {
     const url = new URL(req.url)
     const file = path.normalize(path.join(dist, decodeURIComponent(url.pathname)))
-    if (url.host !== 'app' || !file.startsWith(dist + path.sep)) return new Response('Not found', { status: 404 })
+    if (url.host !== 'app' || !file.startsWith(dist + path.sep))
+      return new Response('Not found', { status: 404 })
     return net.fetch(pathToFileURL(file).href)
   })
 }
@@ -223,6 +224,71 @@ function runInvestigation(p: Project, id: number) {
   if (!model.tools) throw Error('Select a coordinator with tools to investigate issues.')
   investigate(p, item, (t, prompt) => start(p, t.id, prompt))
 }
+function syncFeedback() {
+  const lab = engine.all().find((p) => p.lab)
+  if (lab) engine.feedback.sync((id) => lab.threads.find((t) => t.id === id))
+}
+// Starts a Lab thread for a feedback report. The first screenshot goes with
+// the message when the Lab's model can see images.
+function runReport(lab: Project, id: number) {
+  const item = engine.feedback.get(id)
+  if (!item) throw Error('That report is no longer available.')
+  if (item.thread) throw Error('Vector Lab is already on this report.')
+  const model = engine.model(lab.threads[0].model)
+  if (!model.tools) throw Error('Select a Lab coordinator with tools to investigate reports.')
+  const shot = item.images && model.vision ? engine.feedback.image(id, 0) : undefined
+  const image = shot && /^data:image\/(?:png|jpeg);/.test(shot) ? shot : undefined
+  const prompt = reportPrompt(item, !!image, engine.incidents.list())
+  investigateReport(
+    lab,
+    item,
+    (t, text) => {
+      start(lab, t.id, text, image)
+      engine.feedback.link(id, lab.id, t.id)
+    },
+    prompt,
+  )
+}
+// Creates the Vector Lab project from a Vector source folder, the same way
+// scripts/setup-lab.mjs does.
+async function setupLab() {
+  const existing = engine.all().find((p) => p.lab)
+  if (existing) return existing.id
+  const root = (
+    await dialog.showOpenDialog(win, {
+      title: 'Choose your Vector source folder',
+      properties: ['openDirectory'],
+    })
+  ).filePaths[0]
+  if (!root) return
+  const guide = path.join(root, 'VECTOR-LAB.md')
+  if (!fs.existsSync(guide) || !fs.existsSync(path.join(root, 'src', 'engine.ts')))
+    throw Error(
+      'That folder is not a Vector source folder. Choose the one with VECTOR-LAB.md, such as your vector-harness clone.',
+    )
+  const lab = project(root, 'Vector Lab', engine.models.find((m) => m.tools)?.id || 'codex')
+  if (engine.all().some((p) => p.root.toLowerCase() === lab.root.toLowerCase()))
+    throw Error('That folder already has a project. Choose another clone of Vector for the Lab.')
+  lab.lab = true
+  lab.watch = true
+  lab.instructions = fs.readFileSync(guide, 'utf8').trim()
+  engine.changed(lab)
+  return lab.id
+}
+// A JPEG of the window for a feedback report, longest edge at most 1920 px.
+async function captureWindow() {
+  if (!win || win.isDestroyed()) throw Error('Open the Vector window first.')
+  let image = await win.webContents.capturePage()
+  const { width, height } = image.getSize()
+  const scale = Math.min(1, 1920 / Math.max(width, height, 1))
+  if (scale < 1)
+    image = image.resize({
+      width: Math.round(width * scale),
+      height: Math.round(height * scale),
+      quality: 'good',
+    })
+  return 'data:image/jpeg;base64,' + image.toJPEG(85).toString('base64')
+}
 // Opens a console that signs the bundled Claude Code CLI in with a Claude
 // subscription. API keys in the environment are cleared so they are not used.
 async function loginClaude() {
@@ -283,7 +349,7 @@ async function dispatch(op: string, d: any, remote = false) {
       return result
     }
     case 'rendererFault':
-      rendererFault('error')
+      rendererFault(d?.source === 'panel' ? 'panel' : 'error')
       return
     case 'pair': {
       if (!web.origin) await checkWeb()
@@ -307,6 +373,43 @@ async function dispatch(op: string, d: any, remote = false) {
       if (result.response === 1) revokeBrowsers()
       return
     }
+    case 'feedbackSubmit': {
+      // Vector fills in its own version and where the report came from.
+      const context = {
+        ...(d?.context && typeof d.context === 'object' ? d.context : {}),
+        version: app.getVersion(),
+        web: remote,
+      }
+      const item = engine.feedback.submit({ ...d, context })
+      engine.notify(null)
+      return { id: item.id }
+    }
+    case 'feedbackList': {
+      const lab = engine.all().find((x) => x.lab)
+      return { items: engine.feedback.list(), lab: lab ? { id: lab.id, watch: !!lab.watch } : null }
+    }
+    case 'feedbackImage':
+      return engine.feedback.image(Number(d.id), Number(d.n))
+    case 'feedbackStatus':
+      engine.feedback.setStatus(Number(d.id), d.status)
+      engine.notify(null)
+      return
+    case 'feedbackSeen':
+      engine.feedback.seen(Array.isArray(d?.ids) ? d.ids.map(Number) : undefined)
+      engine.notify(null)
+      return
+    case 'feedbackInvestigate': {
+      const lab = engine.all().find((x) => x.lab)
+      if (!lab) throw Error('Set up Vector Lab first.')
+      runReport(lab, Number(d.id))
+      return { project: lab.id }
+    }
+    case 'feedbackCapture':
+      if (remote) throw Error('Capture the window from the Vector desktop app, or paste a screenshot.')
+      return captureWindow()
+    case 'labSetup':
+      if (remote) throw Error('Set up Vector Lab from the desktop app.')
+      return setupLab()
     case 'view':
       return engine.view()
     case 'modules':
@@ -458,6 +561,9 @@ async function dispatch(op: string, d: any, remote = false) {
       if (!engine.active.has(t.id)) t.model = m.id
       break
     }
+    case 'steer':
+      engine.steer(p, engine.find(p, d.thread), String(d.text ?? ''))
+      return
     case 'send': {
       const imported = engine.find(p, d.thread).imported
       if (imported && !imported.continued && !d.confirmed)
@@ -563,6 +669,8 @@ async function open() {
   )
   web = new Web(home, (op, data) => route(op, data, true), db.db)
   engine = new Engine(db, new Tools(path.join(dataDir, 'browser-profiles')), (e) => {
+    // Reports follow their Lab threads; any state change arrives as a refresh.
+    if (e === null && engine) syncFeedback()
     if (!closing) web.send(e)
     if (!closing && win && !win.isDestroyed()) win.webContents.send('activity', e)
   })
@@ -603,6 +711,7 @@ async function open() {
       if (!closing && !win.isDestroyed()) win.webContents.send('activity', e)
     },
     () => engine.chosen,
+    pathToFileURL(path.join(home, 'GUIDE.html')).href,
   )
   engine.panels = panels.ask
   win.webContents.on('render-process-gone', (_, details) => {
@@ -671,8 +780,8 @@ async function open() {
   win.on('close', (event) => {
     if (closing) return
     event.preventDefault()
-    if (process.platform === 'win32' && (!isolated || background)) win.hide()
-    else quit()
+    // Closing the window quits Vector. quit() asks first when work is running.
+    quit()
   })
   await win.loadURL(appPage)
   if (!background) show()
@@ -687,6 +796,16 @@ async function open() {
     scheduler.tick()
     const lab = engine.all().find((p) => p.lab && p.watch)
     if (!lab || manual.has(lab.id)) return
+    const report = nextReport(lab, engine.feedback.queue(), engine.incidents.list())
+    if (report) {
+      try {
+        runReport(lab, report.id)
+      } catch {
+        lab.watch = false
+        engine.changed(lab)
+      }
+      return
+    }
     const incident = nextIncident(lab, engine.incidents.list())
     if (incident) {
       try {

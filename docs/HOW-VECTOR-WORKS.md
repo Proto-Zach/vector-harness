@@ -7,6 +7,7 @@ This is a guided walk through what happens when you send a message, written for 
 The UI talks to the desktop process through a small request interface (`shared.ts`). The Electron window uses an isolated preload, and the browser client over Tailscale uses HTTPS requests plus an event stream (`web.ts`). Either way the request reaches `main.ts`, which calls `Engine.run` in `engine.ts`.
 
 `Engine.run` does four things:
+
 - It records the run in `active`, the map of threads that are working. Stop uses this map to abort a thread and every worker it started.
 - It appends your message to the thread.
 - It calls `work`, which hands the turn to `runTurn` in `turn-runner.ts`.
@@ -25,6 +26,7 @@ The UI talks to the desktop process through a small request interface (`shared.t
 ## 3. Tools are defined once
 
 `actions.ts` is the tool catalog:
+
 - `specs` is each tool's argument schema (zod). It validates calls on both loops and becomes the JSON Schema sent to Claude and Codex.
 - `descriptions` is what the native loop shows the model.
 - `signatures` is the compact form listed in the JSON loop's prompt.
@@ -56,6 +58,7 @@ The tests replace each provider with a script (`claudeRuntime`, `codexProcess`, 
 ## 6. Teams
 
 When team mode is on, the first thread is the coordinator. Its tools work like this:
+
 - **`delegate`** starts 1 to 3 workers, each a normal thread with its own model. It waits until every worker has finished or one of them asks a question.
 - A worker can post **`progress`** notes, which show on its card, and can ask the coordinator a question with **`ask_lead`**. The coordinator answers with **`team reply`**, then calls **`team wait`** to collect the rest.
 - When the coordinator's turn ends, Vector answers any open questions with "continue with your best judgment" and waits for the remaining workers, so none is left orphaned.
@@ -66,6 +69,7 @@ The code for all of this is in `Engine.delegate`, `teamWait`, `askLead` and `set
 ## 7. Storage
 
 `store.ts` keeps everything in one local SQLite file, `%APPDATA%\Vector\workspace.sqlite`:
+
 - `projects` holds settings and thread metadata, one row per project.
 - `messages` holds each thread's messages, one row per message. New messages are appended, so a save only writes what changed. The schema version is in `PRAGMA user_version` (now 2). Older databases are migrated when they are opened.
 - `versions` keeps the previous content of every file Vector edits.
@@ -92,3 +96,12 @@ The right side of the window is a dockable workspace (`panels/workspace.tsx`, bu
 4. `permissions.ts` and `turn.ts`.
 5. `providers.ts`: `ClaudeSession`, then `codexAgent`.
 6. The tests that match each file. `agent-loop.test.ts`, `team.test.ts` and `permissions.test.ts` read like specifications.
+
+## 7. Steering a working thread
+
+While a thread works, the composer turns into a steering box. A message sent there doesn't wait for the turn to end (`Engine.steer`):
+
+- It waits in the run's `steer` queue and shows above the composer.
+- After the agent's current tool call, `takeSteer` moves it into the thread as a user message marked "Sent while working". On the native loop it is also appended to that tool result, so the provider's own loop reads it at once. The JSON loop rebuilds history each round, so the message just has to be in the thread.
+- A coordinator blocked in `team wait` or `delegate` wakes up, so it can act on the message or pass it to a worker with `team reply`.
+- If the turn ends before another tool call, the waiting messages start the next turn. If you press Stop, they stay in the thread for your next message.

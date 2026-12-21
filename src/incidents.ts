@@ -41,6 +41,7 @@ const sources = new Set([
   'newThread',
   'model',
   'send',
+  'steer',
   'history',
   'version',
   'host',
@@ -64,6 +65,15 @@ const sources = new Set([
   'render-process-gone',
   'unresponsive',
   'did-fail-load',
+  'panel',
+  'feedbackSubmit',
+  'feedbackList',
+  'feedbackImage',
+  'feedbackStatus',
+  'feedbackSeen',
+  'feedbackInvestigate',
+  'feedbackCapture',
+  'labSetup',
 ])
 
 function classify(area: Area, source: string, error: unknown): string | undefined {

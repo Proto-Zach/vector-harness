@@ -24,7 +24,7 @@ Double-click **Vector.cmd** for subsequent launches. Rebuild after editing sourc
 
 ## Windows startup
 
-The first normal launch enables **Start with Windows** for your account. Vector starts in the system tray after Windows sign-in. **X** hides the window and leaves tasks and remote access running. Click the tray icon or launch **Vector.cmd** to reopen it. Right-click the icon to change **Start with Windows**, **Pair browser**, **Disconnect all browsers**, or **Quit Vector**. Isolated tests skip tray setup and startup registration.
+The first normal launch enables **Start with Windows** for your account. Vector starts in the system tray after Windows sign-in. **X** quits Vector, after asking first if tasks are still running. When Vector started in the background, click the tray icon or launch **Vector.cmd** to open the window. Right-click the icon to change **Start with Windows**, **Pair browser**, **Disconnect all browsers**, or **Quit Vector**. Isolated tests skip tray setup and startup registration.
 
 ## Import projects
 
@@ -41,7 +41,7 @@ Choose a mode next to the model in each chat. Under **Project settings**, the de
 | Plan | Inspect permitted project files and delegate planning. Blocks edits, memory changes, commands, browsing and desktop actions. |
 | Auto | Edit authorized files directly. In untrusted projects review once or grant folder access to the chat and its workers. |
 | Manual | Review each edit and command, including commands saved for the project. |
-| Full Access | After explicit confirmation, authorize project files and run commands without asking for this chat and its workers. Requires confirmation per chat, so unavailable as a global default. |
+| Full Access | After explicit confirmation, approve files, commands, browser, desktop and memory without asking for this chat and its workers. Restricted paths stay blocked. Requires confirmation per chat, so unavailable as a global default. |
 
 Workers inherit a ceiling from their coordinator. Switching modes expires pending approvals. Started operations can finish. Switch away from Auto to clear a chat folder grant. Existing path protections, provider sandbox restrictions, sensitive sharing checks and host permissions always apply. Command grants are project-wide. The chat policy controls agent actions. Direct user tools such as the file editor and Terminal remain independent.
 
@@ -49,7 +49,7 @@ Vector pauses direct chats after 40 model rounds and delegated workers after 24.
 
 ## Vector Lab
 
-The pinned maintenance project uses [the maintenance prompt](VECTOR-LAB.md) as its project instructions. To initialize it on another installation, quit Vector, build it and run `node scripts/setup-lab.mjs` once. The setup script preserves an existing Lab and its preferences.
+The pinned maintenance project uses [the maintenance prompt](VECTOR-LAB.md) as its project instructions. To initialize it, choose Set up Vector Lab… in the Feedback form or Your reports and pick your Vector source folder, or quit Vector, build it and run `node scripts/setup-lab.mjs` once. The setup script preserves an existing Lab and its preferences.
 
 The bug inbox groups failures by operation, area and error category. It stores counts and occurrence times. The report excludes raw errors, prompts, file contents and credentials. Vector checks the inbox every 15 seconds. Automatic investigations start at most once every five minutes, one thread per new issue. An open investigation waiting for approval blocks the next one. Dismiss a resolved issue so a recurrence can open a new investigation.
 
@@ -57,7 +57,7 @@ Auto-investigation starts enabled. Change it under **Vector Lab → Bug inbox**.
 
 ## A tour of the code
 
-For a guided walk through a message's path, read [docs/HOW-VECTOR-WORKS.md](docs/HOW-VECTOR-WORKS.md).
+For a guided walk through a message's path, read [docs/HOW-VECTOR-WORKS.md](docs/HOW-VECTOR-WORKS.md). Every addition follows [docs/DESIGN-STANDARD.md](docs/DESIGN-STANDARD.md): tool-call shapes, UI pieces, error handling, and the built-in Feedback system that sends reports to Vector Lab.
 
 - **UI** — React calls a small request and event interface in shared.ts. Electron exposes it from an isolated preload. The browser client uses same-origin requests and an event stream.
 - **Engine** — engine.ts owns threads, approvals, permission modes, teams and the run lifecycle. turn-runner.ts runs one model turn: tool handlers plus the native loop (provider tool calling) and the JSON fallback loop. Tools are defined once in actions.ts, and prompt.ts builds the system prompt from them.
