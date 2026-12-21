@@ -34,6 +34,8 @@ export function policy(p: Project, t: Thread, action: Action, saved = false): 'a
   if (action === 'delegate') return 'allow' // The child inherits the ceiling.
   // Talking within the team changes nothing outside Vector.
   if (action === 'team' || action === 'ask_lead' || action === 'progress') return 'allow'
+  // The board applies its own Plan-mode rules per action (Board.tool).
+  if (action === 'board') return 'allow'
   if (action === 'list' || action === 'read' || action === 'search')
     return authorizedFolder(p, t) ? 'allow' : 'ask'
   // Opening and arranging panels changes only the screen. Panel commands that

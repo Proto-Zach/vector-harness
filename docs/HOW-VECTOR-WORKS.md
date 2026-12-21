@@ -67,6 +67,12 @@ When team mode is on, the first thread is the coordinator. Its tools work like t
 
 The code for all of this is in `Engine.delegate`, `teamWait`, `askLead` and `settleCrew` in `engine.ts`.
 
+### Board
+
+Each project has a kanban board (`board.ts`, the Board tab, and the `board` tool). Cards are numbered K-1, K-2, ... and move through **Backlog → In progress → Review → PR open → Merged**. A delegate job with `card` set links the worker to that card and moves it to In progress. When the worker finishes, the card moves to Review, or is marked blocked if the worker paused or was interrupted. A card reaches PR open only through `board pr` with a GitHub pull request URL. In Plan mode agents can only list cards and add them to the Backlog.
+
+A **scrum** gives the coordinator the ready cards (up to the free worker slots). The coordinator picks a teammate model for each card and delegates it. **Auto scrum** runs a scrum on a timer (`Board.tick`, every 15 seconds from `main.ts`, together with the scheduler). It records the coordinator's mode when it is switched on, and its workers never run above that mode or the coordinator's current mode. Switching it on in Full Access needs confirmation. Scrum skips a card after 2 failed attempts until you unblock it.
+
 ## 7. Storage
 
 `store.ts` keeps everything in one local SQLite file, `%APPDATA%\Vector\workspace.sqlite`:

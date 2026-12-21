@@ -52,10 +52,21 @@ export const specs = {
           task: z.string().min(1).max(8000),
           // A review job runs read-only (Plan mode) whatever the coordinator's mode.
           review: z.boolean().optional(),
+          // A board card the worker takes on, as 12 or 'K-12'.
+          card: z.union([z.number().int().positive(), z.string().max(20)]).optional(),
         }),
       )
       .min(1)
       .max(maxActiveChats),
+  },
+  board: {
+    action: z.enum(['list', 'add', 'update', 'move', 'note', 'pr']),
+    id: z.union([z.number().int().positive(), z.string().max(20)]).optional(),
+    title: z.string().max(200).optional(),
+    description: z.string().max(8000).optional(),
+    column: z.enum(['backlog', 'progress', 'review', 'pr', 'merged']).optional(),
+    note: z.string().max(500).optional(),
+    pr: z.string().max(500).optional(),
   },
 }
 export type Action = keyof typeof specs
@@ -86,7 +97,9 @@ export const descriptions: Record<Action, string> = {
   panel:
     "Use the user's workspace panels (plots, chats, browsers, CAD, PCB, slicer and other tools). list shows the open panels, the kinds you can open and each kind's commands with their arguments. open takes kind and optional state, for example a plot with state {spec: a Vega-Lite spec with inline data values} or {file: relative path}. command takes panel (an id from list), name and args.",
   delegate:
-    "Hand independent work to teammates. jobs holds 1 to 10 standalone assignments that run in parallel, each with a short title and an exact teammate model ID (omit it for the smallest teammate). Set review to true for a read-only review of another worker's changes.",
+    "Hand independent work to teammates. jobs holds 1 to 10 standalone assignments that run in parallel, each with a short title and an exact teammate model ID (omit it for the smallest teammate). Set review to true for a read-only review of another worker's changes. Set card to a board card number to link the worker to that card.",
+  board:
+    'Use the project kanban board. Card IDs look like K-12. list shows the cards (give id for one card in detail); add takes title and optional description and column; update changes title or description; move takes column (backlog, progress, review, merged; merged only once the card has a PR); note adds a history line; pr records the GitHub pull request URL and moves the card to PR open. In Plan mode only list and add work, and add goes to the backlog.',
 }
 // The same tools for the JSON loop, as compact signatures in the prompt.
 export const signatures: Record<Action, string> = {
@@ -104,7 +117,9 @@ export const signatures: Record<Action, string> = {
   progress: '{note}',
   panel: '{action:"list"|"open"|"command",kind?,state?:object,panel?:panel id,name?:command,args?:object}',
   delegate:
-    '{"jobs":[{"title":"short title","task":"standalone assignment","model?":"exact ID, default smallest","review?":true for read-only review}]}',
+    '{"jobs":[{"title":"short title","task":"standalone assignment","model?":"exact ID, default smallest","review?":true for read-only review,"card?":board card number}]}',
+  board:
+    '{action:"list"|"add"|"update"|"move"|"note"|"pr",id?:"K-12",title?,description?,column?:"backlog"|"progress"|"review"|"merged",note?,pr?:GitHub pull request URL}',
 }
 // Which tools a turn is offered. Delegation is for a team coordinator and the
 // desktop only while a window is shared with this project.
@@ -116,7 +131,7 @@ export function offered(o: {
   worker?: boolean
   panels?: boolean
 }): Action[] {
-  const names: Action[] = ['list', 'read', 'search', 'edit', 'write', 'memory', 'command', 'browse']
+  const names: Action[] = ['list', 'read', 'search', 'edit', 'write', 'memory', 'command', 'browse', 'board']
   // Panels live in the desktop window, so they are offered only while it is open.
   if (o.panels) names.push('panel')
   if (o.desktop) names.push('desktop')
@@ -130,6 +145,10 @@ export function subject(name: Action, args: Record<string, unknown>) {
   if (name === 'search') return String(args.pattern) + (args.folder ? ' in ' + args.folder : '')
   if (name === 'list') return String(args.folder || '.')
   if (name === 'panel') return [args.action, args.kind || args.panel, args.name].filter(Boolean).join(' ')
+  if (name === 'board') {
+    const id = args.id === undefined ? '' : String(args.id).replace(/^(?:K-)?/i, 'K-')
+    return [args.action, id].filter(Boolean).join(' ')
+  }
   return ''
 }
 export function parseAction(s: string) {

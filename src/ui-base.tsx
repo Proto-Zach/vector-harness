@@ -54,6 +54,7 @@ export type Tab =
   | 'Terminal'
   | 'Servers'
   | 'Scheduled'
+  | 'Board'
   | 'Desktop'
   | 'Environments'
   | 'Custom view'

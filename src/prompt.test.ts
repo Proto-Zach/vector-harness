@@ -22,6 +22,7 @@ test('the JSON loop lists every basic tool, the native loop only gives guidance'
 
 test('delegate and desktop are offered only when they apply', () => {
   assert.deepEqual(offered({ delegate: false, desktop: false }).sort(), [
+    'board',
     'browse',
     'command',
     'edit',
