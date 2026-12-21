@@ -24,7 +24,7 @@ Double-click **Vector.cmd** for subsequent launches. Rebuild after editing sourc
 
 ## Windows startup
 
-The first normal launch enables **Start with Windows** for your account. Vector starts in the system tray after Windows sign-in. **X** hides the window and leaves tasks and remote access running. Click the tray icon or launch **Vector.cmd** to reopen it. Right-click the icon to change **Start with Windows**, **Pair browser**, **Disconnect all browsers**, or **Quit Vector**. Isolated tests skip tray setup and startup registration.
+The first normal launch enables **Start with Windows** for your account. Vector starts in the system tray after Windows sign-in. **X** quits Vector, after asking first if tasks are still running. When Vector started in the background, click the tray icon or launch **Vector.cmd** to open the window. Right-click the icon to change **Start with Windows**, **Pair browser**, **Disconnect all browsers**, or **Quit Vector**. Isolated tests skip tray setup and startup registration.
 
 ## Import projects
 
