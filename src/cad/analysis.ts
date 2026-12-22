@@ -124,3 +124,73 @@ export function printability(
     notes,
   }
 }
+
+// The thinnest wall, found by looking straight in from points on the surface to
+// the opposite side. A sample, not a proof: tiny features between points can be
+// missed. Fillets and sharp edges, where the far side is not a wall, are left out.
+export function thinnest(m: Mesh, samples = 500): { mm: number; at: [number, number, number] } | undefined {
+  const v = m.vertices
+  const t = m.triangles
+  const count = t.length / 3
+  if (!count) return
+  const corner = (k: number) => [v[t[k] * 3], v[t[k] * 3 + 1], v[t[k] * 3 + 2]]
+  const sub = (a: number[], b: number[]) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+  const cross = (a: number[], b: number[]) => [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ]
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  // Spread the points by area, so large faces get more of them.
+  const areas = new Float64Array(count)
+  const normals: number[][] = []
+  let total = 0
+  for (let k = 0; k < count; k++) {
+    const a = corner(k * 3)
+    const n = cross(sub(corner(k * 3 + 1), a), sub(corner(k * 3 + 2), a))
+    const l = Math.hypot(...n)
+    normals.push(l ? n.map((x) => x / l) : n)
+    total += areas[k] = l / 2
+  }
+  const step = total / samples
+  let best: { mm: number; at: [number, number, number] } | undefined
+  let owed = 0
+  for (let k = 0; k < count; k++) {
+    if (!areas[k]) continue
+    // Every triangle is tried at least once while there are few of them.
+    owed += areas[k] / step
+    const tries = Math.min(12, count < 4000 ? Math.max(1, Math.floor(owed)) : Math.floor(owed))
+    owed -= Math.floor(owed)
+    const [a, b, c] = [corner(k * 3), corner(k * 3 + 1), corner(k * 3 + 2)]
+    for (let s = 0; s < tries; s++) {
+      // A fixed spread inside the triangle, so results do not change by chance.
+      const u = tries === 1 ? 1 / 3 : (0.5 + s) / tries
+      const w = tries === 1 ? 1 / 3 : ((s * 0.618034) % 1) * (1 - u)
+      const p = [0, 1, 2].map((q) => a[q] + (b[q] - a[q]) * u + (c[q] - a[q]) * w)
+      const d = normals[k].map((x) => -x)
+      let near = Infinity
+      let far = -1
+      for (let j = 0; j < count; j++) {
+        if (j === k) continue
+        const o = corner(j * 3)
+        const e1 = sub(corner(j * 3 + 1), o)
+        const e2 = sub(corner(j * 3 + 2), o)
+        const h = cross(d, e2)
+        const det = dot(e1, h)
+        if (Math.abs(det) < 1e-12) continue
+        const q = sub(p, o)
+        const x = dot(q, h) / det
+        if (x < 0 || x > 1) continue
+        const r = cross(q, e1)
+        const y = dot(d, r) / det
+        if (y < 0 || x + y > 1) continue
+        const at = dot(e2, r) / det
+        if (at > 1e-4 && at < near) ((near = at), (far = j))
+      }
+      // The other side of a wall faces the other way.
+      if (far >= 0 && dot(normals[k], normals[far]) < -0.7 && (!best || near < best.mm))
+        best = { mm: near, at: p as [number, number, number] }
+    }
+  }
+  return best && { mm: Math.round(best.mm * 1000) / 1000, at: best.at }
+}

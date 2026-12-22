@@ -2,6 +2,7 @@
 // that drive them. The native loop hands the provider real tools; the JSON
 // loop parses a Vector action out of each reply. Both share `perform`, so
 // approvals, path checks, modes and loop detection are identical.
+import { z } from 'zod'
 import { msg, listFiles, read, projectPath, searchFiles } from './store.js'
 import { streamProse } from './conversation.js'
 import type { Model, Project, Thread } from './shared.js'
@@ -19,7 +20,8 @@ import { capability, effectiveMode, policy } from './permissions.js'
 import { historyFor, Pause, Progress, turnSteps, workerSteps } from './turn.js'
 import { systemPrompt } from './prompt.js'
 import type { Engine } from './engine.js'
-import type { CommandCheck } from './panels/contract.js'
+import { describeCommands, type CommandCheck } from './panels/contract.js'
+import { agentCommands, agentKinds } from './services.js'
 
 const cap = (s: string, n = 16000) => (s.length > n ? s.slice(0, n) + '\n[truncated]' : s)
 
@@ -268,7 +270,7 @@ export async function runTurn(
       native,
       memory,
       desktop: engine.desktop.owner === p.id,
-      panels: !!engine.panels,
+      panels: !!engine.panels || agentKinds().length > 0,
     })
   if (engine.agent && m.tools && nativeProviders.has(m.provider) && !engine.legacy.has(m.provider)) {
     try {
@@ -407,7 +409,7 @@ async function nativeTurn(
     delegate: lead && p.team.length > 0,
     desktop: engine.desktop.owner === p.id,
     worker: !!t.parentId,
-    panels: !!engine.panels,
+    panels: !!engine.panels || agentKinds().length > 0,
   })
   const live = (text: string, replace?: boolean) => engine.notify({ thread: t.id, text, replace })
   const tools: AgentTool[] = names.map((name) => ({
@@ -487,6 +489,20 @@ function limitPause(engine: Engine, t: Thread, limit: number) {
   )
 }
 
+const fail = (message: string): never => {
+  throw Error(message)
+}
+function checkBackground(p: Project, kind: string, name: string, args: unknown): CommandCheck {
+  const { agent } = agentCommands(p, kind)
+  const command = agent.commands[name]
+  if (!command) throw Error(`${kind} has no command ${name}. Commands: ${Object.keys(agent.commands).join(', ')}`)
+  if (!command.main && name !== 'new')
+    throw Error(`${name} changes what the panel shows. Open the ${kind} panel first and use its id.`)
+  const parsed = command.args.safeParse(args)
+  if (!parsed.success) throw Error('Invalid arguments: ' + z.prettifyError(parsed.error))
+  return { effect: command.effect, title: agent.title, main: { kind, args: parsed.data as Record<string, unknown> } }
+}
+
 // The panel tool. Listing, opening and view commands only change the screen.
 // A command that edits files or runs a process follows the write rules.
 async function panelAction(
@@ -498,17 +514,43 @@ async function panelAction(
   check: () => void,
 ): Promise<ToolOutput> {
   const bridge = engine.panels
-  if (!bridge) throw Error('Panels need the Vector desktop window.')
+  const background = agentKinds()
+  if (!bridge && !background.length) throw Error('Panels need the Vector desktop window.')
   const text = (value: unknown) =>
     typeof value === 'string' ? value : (JSON.stringify(value, null, 1) ?? 'Done.')
-  if (a.action === 'list') return text(await bridge(p.id, { op: 'list' }))
+  const needWindow = () => bridge ?? fail('Opening panels needs the Vector desktop window.')
+  if (a.action === 'list') {
+    // Commands that need no window are listed even when it is closed or shows
+    // another project.
+    const shown: any = bridge
+      ? await bridge(p.id, { op: 'list' }).catch((e: Error) => ({ panels: [], note: e.message }))
+      : { panels: [] }
+    if (!background.length) return text(shown)
+    if (shown.kinds)
+      return text({ ...shown, without_a_panel: background.map((k) => k.kind + ': use it as the panel id and pass file') })
+    return text({
+      ...shown,
+      kinds: background.map(({ kind, agent }) => ({
+        kind,
+        title: agent.title,
+        description: agent.description + ' Use the kind as the panel id and pass file.',
+        commands: describeCommands(
+          Object.fromEntries(Object.entries(agent.commands).filter(([name, c]) => c.main || name === 'new')),
+        ),
+      })),
+    })
+  }
   if (a.action === 'open') {
     if (!a.kind) throw Error('open needs kind. Call panel list for the kinds.')
-    return text(await bridge(p.id, { op: 'open', kind: a.kind, state: a.state }))
+    return text(await needWindow()(p.id, { op: 'open', kind: a.kind, state: a.state }))
   }
   if (!a.panel || !a.name) throw Error('command needs panel and name. Call panel list first.')
   const request = { op: 'command' as const, panel: a.panel, name: a.name, args: a.args ?? {} }
-  const plan = (await bridge(p.id, { ...request, check: true })) as CommandCheck
+  const plan = background.some((k) => k.kind === a.panel)
+    ? checkBackground(p, a.panel, a.name, request.args)
+    : ((await needWindow()(p.id, { ...request, check: true })) as CommandCheck)
+  const run = plan.main && agentCommands(p, plan.main.kind)
+  const caller = { id: t.id, name: t.title }
   if (plan.effect !== 'view') {
     const mode = effectiveMode(p, t)
     const access =
@@ -524,7 +566,7 @@ async function panelAction(
         'Plan mode blocked panel ' + a.name + '. Continue with a plan or choose an editing mode.',
       )
     if (access === 'ask') {
-      await engine.ask(
+      const decision = engine.ask(
         p,
         t,
         plan.title + ' · ' + a.name + '?',
@@ -533,11 +575,25 @@ async function panelAction(
             ? '\n\nWhat this panel shows will be shared with the model provider.'
             : ''),
       )
+      // The panel can show the waiting edit as a preview with its own Accept.
+      const waiting = [...engine.pending.values()].find((x) => x.data.thread === t.id)?.data.id
+      const shown =
+        run && plan.main && waiting && run.agent.waiting
+          ? run.agent.waiting(a.name, plan.main.args, run.ctx, caller, waiting).catch(() => undefined)
+          : undefined
+      try {
+        await decision
+      } finally {
+        void shown?.then((close) => close?.())
+      }
       check()
     }
     if (plan.effect === 'share') t.sensitive = true
   }
-  const value: any = await bridge(p.id, request)
+  const value: any =
+    run && plan.main
+      ? await run.agent.run(a.name, plan.main.args, run.ctx, caller)
+      : await needWindow()(p.id, request)
   // A command may answer {text, image} with a data URL, such as a CAD view.
   if (value && typeof value === 'object' && typeof value.image === 'string') {
     const note = typeof value.text === 'string' ? value.text : 'Image of panel ' + a.panel + '.'

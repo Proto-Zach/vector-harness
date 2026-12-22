@@ -3,6 +3,7 @@ import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {
   ArrowUp,
+  Box as BoxIcon,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -21,6 +22,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import { selectionLabel, selectionText, useCadSelection } from './panels/cad/selection.js'
 import {
   modeLabels,
   modes,
@@ -273,6 +275,11 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
   const { v, p, dialog, stream, notice } = useRoom()
   const [draft, set] = useState(drafts.get(t.id) || { text: '', image: undefined as string | undefined })
   const [submitting, busy] = useState(false)
+  // What the person has selected in the CAD panel goes along with the message.
+  const picked = useCadSelection(p.id)
+  const [dropped, setDropped] = useState<typeof picked>()
+  const selection = picked === dropped ? undefined : picked
+  const words = () => draft.text.trim() + (selection ? '\n\n' + selectionText(selection) : '')
   const change = (delta: Partial<typeof draft>) => {
     const d = { ...draft, ...delta }
     drafts.set(t.id, d)
@@ -322,7 +329,7 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
     if (!draft.text.trim() || submitting) return
     busy(true)
     try {
-      await call('steer', { project: p.id, thread: t.id, text: draft.text.trim() })
+      await call('steer', { project: p.id, thread: t.id, text: words() })
       change({ text: '', image: undefined })
     } catch (err) {
       notice(errorText(err))
@@ -350,7 +357,7 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
       await call('send', {
         project: p.id,
         thread: t.id,
-        text: draft.text.trim(),
+        text: words(),
         image: draft.image,
         confirmed: imported,
       })
@@ -489,6 +496,17 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
             <img src={draft.image} alt="Image attachment" />
             <small>Image attached</small>
             <IconBtn title="Remove image" onClick={() => change({ image: undefined })}>
+              <X size={14} />
+            </IconBtn>
+          </div>
+        )}
+        {selection && (
+          <div className="attached flex">
+            <BoxIcon size={14} />
+            <small className="grow cut" title={selection.file}>
+              Selected in CAD: {selectionLabel(selection)}
+            </small>
+            <IconBtn title="Leave the selection out" onClick={() => setDropped(picked)}>
               <X size={14} />
             </IconBtn>
           </div>

@@ -18,6 +18,7 @@
 import path from 'node:path'
 import type { Project } from './shared.js'
 import type { EngineState } from './modules/catalog.js'
+import type { PanelCommand } from './panels/contract.js'
 
 export type ServiceContext = {
   project: Project
@@ -27,10 +28,31 @@ export type ServiceContext = {
 export type Service = {
   handle: (op: string, data: Record<string, unknown>, ctx: ServiceContext) => Promise<unknown> | unknown
   dispose?: () => void | Promise<void>
+  // Agent commands that run here rather than in the panel's view (the ones
+  // marked main in the panel kind). They work without an open window.
+  agent?: AgentCommands
   // A large download the service needs (a toolchain, a slicing engine). The
   // module manager (src/modules.ts) installs and removes it through these
   // hooks, from the setup wizard and Settings > Modules. See modules/catalog.ts.
   engine?: EngineHooks
+}
+// Who runs a command: the agent's chat.
+export type Caller = { id: string; name: string }
+export type AgentCommands = {
+  title: string
+  description: string
+  commands: Record<string, PanelCommand>
+  run: (name: string, args: Record<string, unknown>, ctx: ServiceContext, caller: Caller) => Promise<unknown>
+  // Shows an edit that is waiting for the person's approval, for example as a
+  // preview in the panel. approval is the id of the request. Returns a function
+  // that takes it down.
+  waiting?: (
+    name: string,
+    args: Record<string, unknown>,
+    ctx: ServiceContext,
+    caller: Caller,
+    approval: string,
+  ) => Promise<() => void>
 }
 export type EngineHooks = {
   // Cheap: called every second while the module list is open.
@@ -76,6 +98,26 @@ export async function callService(
   if (!project) throw Error('Select a project first.')
   gate(kind)
   return service.handle(op, data, { project, remote, resolve: (rel) => inside(project.root, rel) })
+}
+
+// Kinds whose commands agents can run without an open panel.
+export function agentKinds() {
+  return [...services].flatMap(([kind, s]) => {
+    if (!s.agent) return []
+    try {
+      gate(kind)
+    } catch {
+      // The module is turned off, so agents do not see it.
+      return []
+    }
+    return [{ kind, agent: s.agent }]
+  })
+}
+export function agentCommands(project: Project, kind: string) {
+  const agent = services.get(kind)?.agent
+  if (!agent) throw Error('No commands for panel kind ' + kind)
+  gate(kind)
+  return { agent, ctx: { project, remote: false, resolve: (rel: string) => inside(project.root, rel) } }
 }
 
 export async function disposeServices() {

@@ -195,7 +195,11 @@ test('CAD service builds, inspects, analyzes and exports a part', { timeout: 120
   // plate breaks the fillet step or empties the part, without touching the file.
   const before = fs.readFileSync(path.join(root, file), 'utf8')
   const flexed: any = await cad.handle('flex', { file, name: 'hole', values: [4, 12] }, ctx)
-  assert.deepEqual(flexed.map((r: any) => r.ok), [true, true], JSON.stringify(flexed))
+  assert.deepEqual(
+    flexed.map((r: any) => r.ok),
+    [true, true],
+    JSON.stringify(flexed),
+  )
   assert.ok(flexed[0].volume > flexed[1].volume)
   await assert.rejects(cad.handle('flex', { file, name: 'nope', values: [1] }, ctx), /No parameter nope/)
   assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), before)
