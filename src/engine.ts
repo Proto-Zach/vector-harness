@@ -341,23 +341,69 @@ export class Engine {
         .catch((e) => 'Worker failed: ' + e.message)
         .then((result) => {
           c.running.delete(job)
-          c.results.push({
-            text:
-              w.title +
-              ' [' +
-              w.id +
-              ']' +
-              (w.state === 'Needs reply' ? ' (needs a user reply in its thread)' : '') +
-              ': ' +
-              cap(result, 5000) +
-              changedFiles(w),
-            sensitive: !!w.sensitive,
-          })
-          c.wake?.()
+          this.report(c, w, result)
         })
       c.running.add(job)
     }
     return this.teamWait(p, t, signal)
+  }
+  private workerResult(w: Thread, result: string) {
+    return (
+      w.title +
+      ' [' +
+      w.id +
+      ']' +
+      (w.state === 'Needs reply' ? ' (needs a user reply in its thread)' : '') +
+      ': ' +
+      cap(result, 5000) +
+      changedFiles(w)
+    )
+  }
+  private report(c: Crew, w: Thread, result: string) {
+    c.results.push({ text: this.workerResult(w, result), sensitive: !!w.sensitive })
+    c.wake?.()
+  }
+  // The coordinator's crew while it is running and still taking results.
+  private liveCrew(w: Thread) {
+    const c = w.parentId ? this.crews.get(w.parentId) : undefined
+    return c && !c.closing && this.active.has(w.parentId!) ? c : undefined
+  }
+  // A worker the user continued in its own thread (after a pause, a question
+  // or a stop) runs outside delegate. While its coordinator runs, the run
+  // joins the crew so team wait waits for it and returns its result.
+  private joinCrew(w: Thread) {
+    const crew = this.liveCrew(w)
+    if (!crew) return
+    let done!: () => void
+    const job = new Promise<void>((resolve) => (done = resolve))
+    crew.running.add(job)
+    return { crew, job, done }
+  }
+  // Otherwise the result goes to the coordinator's live crew if it has one
+  // now, or into the coordinator thread for its next turn. Sensitive results
+  // are only shared through team wait, which asks first.
+  private reportContinued(p: Project, w: Thread, result: string, joined?: ReturnType<Engine['joinCrew']>) {
+    if (joined) {
+      joined.crew.running.delete(joined.job)
+      this.report(joined.crew, w, result)
+      joined.done()
+      return
+    }
+    const live = this.liveCrew(w)
+    if (live) return this.report(live, w, result)
+    const lead = p.threads.find((x) => x.id === w.parentId)
+    if (!lead) return
+    lead.messages.push(
+      msg(
+        'notice',
+        w.sensitive
+          ? w.title +
+              ' [' +
+              w.id +
+              '] finished after being continued in its own thread. Its result includes private data, so it was not copied here. Open that thread to read it.'
+          : 'A worker continued in its own thread has finished:\n\n' + this.workerResult(w, result),
+      ),
+    )
   }
   // Team coordination. Each coordinator thread has a crew: its running
   // workers, their finished results not yet reported, and open questions.
@@ -545,18 +591,22 @@ export class Engine {
     t.state = 'Working'
     t.messages.push(msg(parent ? 'handoff' : 'user', text, { image, thread: parent }))
     this.changed(p)
+    // Delegated runs report through delegate; any other worker run reports here.
+    const continued = !parent && !!t.parentId
+    const joined = continued ? this.joinCrew(t) : undefined
+    let result = ''
     try {
       const answer = await this.work(p, t, m, image, controller.signal)
       controller.signal.throwIfAborted()
       t.messages.push(msg('agent', answer, { model: m.id }))
       this.settled.set(t.id, t.messages.length)
       t.state = t !== p.threads[0] && needsReply(answer) ? 'Needs reply' : 'Idle'
-      return answer
+      return (result = answer)
     } catch (e: any) {
       if (e instanceof Pause && !controller.signal.aborted) {
         t.messages.push(msg('notice', e.message, { checkpoint: true }))
         t.state = 'Paused'
-        return 'Paused: ' + e.message + ' Do not retry this job automatically.'
+        return (result = 'Paused: ' + e.message + ' Do not retry this job automatically.')
       }
       const error = controller.signal.aborted ? 'Stopped by you.' : cap(redact(String(e.message)), 1800)
       if (!p.lab && !controller.signal.aborted && this.all().some((x) => x.lab)) {
@@ -564,9 +614,10 @@ export class Engine {
       }
       t.messages.push(msg('notice', error))
       t.state = 'Interrupted'
-      return 'Interrupted: ' + error
+      return (result = 'Interrupted: ' + error)
     } finally {
       await this.settleCrew(p, t)
+      if (continued) this.reportContinued(p, t, result, joined)
       // Steering that arrived after the agent's last step starts the next turn,
       // unless the person stopped the run.
       const left = this.active.get(t.id)?.steer?.splice(0) ?? []

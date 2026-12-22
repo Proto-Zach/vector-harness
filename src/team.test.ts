@@ -92,6 +92,113 @@ test('a worker without a running coordinator is told to continue', async (t) => 
   assert.equal(await app.run(p, worker, 'paint'), 'continued')
 })
 
+const until = async (ready: () => boolean) => {
+  for (let i = 0; !ready(); i++) {
+    if (i > 400) throw Error('Timed out')
+    await new Promise((r) => setTimeout(r, 5))
+  }
+}
+
+// K-2: a worker pauses, the user continues it in its own thread, and the
+// coordinator must still get the final result.
+test('a paused worker continued by the user reports to its running coordinator', async (t) => {
+  const { app, p, lead } = fixture(t)
+  let release!: () => void
+  const continued = new Promise<void>((r) => (release = r))
+  app.infer = async (m, _system, prompt) => {
+    if (m.id === 'claude')
+      // Three identical progress notes trip the loop detector: a pause.
+      return prompt.includes('finish the review') ? 'findings: the fence is loose' : action('progress', { note: 'checking' })
+    if (prompt.includes('findings: the fence is loose')) return 'all done'
+    if (prompt.includes('No workers are running')) return 'never heard back'
+    if (prompt.includes('Paused:')) {
+      await continued
+      return action('team', { action: 'wait' })
+    }
+    return action('delegate', { jobs })
+  }
+  const run = app.run(p, lead, 'review the fence')
+  await until(() => p.threads[1]?.state === 'Paused' && !app.active.has(p.threads[1].id))
+  const worker = p.threads[1]
+  assert.equal(await app.run(p, worker, 'finish the review'), 'findings: the fence is loose')
+  release()
+  assert.equal(await run, 'all done')
+  assert.equal(lead.state, 'Idle')
+})
+
+test('a coordinator waiting on its team also waits for a worker the user continued', async (t) => {
+  const { app, p, lead } = fixture(t)
+  let finish!: () => void
+  const user = new Promise<void>((r) => (finish = r))
+  let continuing = false
+  app.infer = async (m, _system, prompt) => {
+    if (m.id === 'claude') {
+      if (prompt.includes('finish the review')) {
+        continuing = true
+        await user
+        return 'findings: the fence is loose'
+      }
+      return action('progress', { note: 'checking' })
+    }
+    if (prompt.includes('findings: the fence is loose')) return 'all done'
+    if (prompt.includes('No workers are running')) return 'never heard back'
+    if (prompt.includes('Paused:')) {
+      await until(() => continuing)
+      return action('team', { action: 'wait' })
+    }
+    return action('delegate', { jobs })
+  }
+  const run = app.run(p, lead, 'review the fence')
+  await until(() => p.threads[1]?.state === 'Paused' && !app.active.has(p.threads[1].id))
+  const resumed = app.run(p, p.threads[1], 'finish the review')
+  await until(() => continuing)
+  // The coordinator's team wait must block on the continued worker.
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(lead.state, 'Working')
+  finish()
+  await resumed
+  assert.equal(await run, 'all done')
+})
+
+test('a worker continued after its coordinator finished leaves its result in the coordinator thread', async (t) => {
+  const { app, p, lead } = fixture(t)
+  app.infer = async (m, _system, prompt) => {
+    if (m.id === 'claude')
+      return prompt.includes('finish the review') ? 'findings: the fence is loose' : action('progress', { note: 'checking' })
+    return prompt.includes('Paused:') ? 'the worker paused' : action('delegate', { jobs })
+  }
+  assert.equal(await app.run(p, lead, 'review the fence'), 'the worker paused')
+  const worker = p.threads[1]
+  assert.equal(worker.state, 'Paused')
+  assert.equal(await app.run(p, worker, 'finish the review'), 'findings: the fence is loose')
+  const last = lead.messages.at(-1)!
+  assert.equal(last.role, 'notice')
+  assert.match(last.text, /continued in its own thread[\s\S]*Paint \[[0-9a-f-]{36}\]: findings: the fence is loose/)
+  assert.equal(lead.state, 'Idle')
+  // The coordinator's next turn sees it.
+  let seen = ''
+  app.infer = async (_m, _system, prompt) => ((seen = prompt), 'noted')
+  await app.run(p, lead, 'what did the review find?')
+  assert.match(seen, /findings: the fence is loose/)
+})
+
+test('a sensitive continued worker result is not copied into an idle coordinator thread', async (t) => {
+  const { app, p, lead } = fixture(t)
+  app.infer = async (m, _system, prompt) => {
+    if (m.id === 'claude')
+      return prompt.includes('finish the review') ? 'SECRET FINDINGS' : action('progress', { note: 'checking' })
+    return prompt.includes('Paused:') ? 'the worker paused' : action('delegate', { jobs })
+  }
+  await app.run(p, lead, 'review the fence')
+  const worker = p.threads[1]
+  worker.sensitive = true
+  await app.run(p, worker, 'finish the review')
+  const last = lead.messages.at(-1)!
+  assert.equal(last.role, 'notice')
+  assert.doesNotMatch(last.text, /SECRET/)
+  assert.match(last.text, /private data/)
+})
+
 test('team tools stay with their roles', async (t) => {
   const { app, p, lead } = fixture(t)
   app.infer = async () => action('ask_lead', { question: 'hello?' })
