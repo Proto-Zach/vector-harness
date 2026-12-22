@@ -124,7 +124,7 @@ const toItem = (r: Row): FeedbackItem => ({
   ...(r.outcome ? { outcome: r.outcome as FeedbackOutcome } : {}),
   ...(r.lab ? { lab: r.lab } : {}),
   ...(r.thread ? { thread: r.thread } : {}),
-  ...(r.card !== null && r.card !== undefined ? { card: r.card } : {}),
+  ...(r.card ? { card: r.card } : {}),
   created: r.created,
   updated: r.updated,
   seen: !!r.seen,
@@ -175,6 +175,24 @@ export class Feedback {
   }
   file(id: number, project: string, card: number) {
     this.db.prepare('UPDATE feedback SET card_project=?,card=? WHERE id=?').run(project, card, id)
+  }
+  cardOf(id: number): { project: string; card: number } | undefined {
+    const r = this.db.prepare('SELECT card_project,card FROM feedback WHERE id=?').get(id)
+    if (!r || r.card === null || r.card_project === null) return
+    return { project: String(r.card_project), card: Number(r.card) }
+  }
+  // The report a Lab board card was filed for.
+  byCard(project: string, card: number): FeedbackItem | undefined {
+    const r = this.db.prepare('SELECT * FROM feedback WHERE card_project=? AND card=?').get(project, card)
+    return r ? toItem(r as unknown as Row) : undefined
+  }
+  // The card was deleted. Card 0 marks the report as taken off the board, so
+  // it is not filed again until the person reopens it (refile).
+  unfile(project: string, card: number) {
+    this.db.prepare('UPDATE feedback SET card=0 WHERE card_project=? AND card=?').run(project, card)
+  }
+  refile(id: number) {
+    this.db.prepare('UPDATE feedback SET card_project=NULL,card=NULL WHERE id=? AND card=0').run(id)
   }
 
   submit(input: unknown): FeedbackItem {
@@ -276,7 +294,10 @@ export class Feedback {
     // Reopening a report that has a thread keeps the thread, so the Lab continues it.
     const next = status === 'new' && item.thread ? 'replied' : status
     this.write(id, { status: next, seen: 1 })
+    this.onStatus?.(this.get(id)!)
   }
+  // Runs after the person resolves, dismisses or reopens a report.
+  onStatus?: (item: FeedbackItem) => void
   link(id: number, lab: string, thread: string) {
     this.write(id, { lab, thread, status: 'investigating', seen: 1 })
   }

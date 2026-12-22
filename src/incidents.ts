@@ -202,8 +202,10 @@ export class Incidents {
           'ON CONFLICT(area,kind,source) DO UPDATE SET count=count+1,last=excluded.last,sequence=excluded.sequence',
       )
       .run(area, kind, operation, Date.now())
+    // Incidents filed as cards are kept, so a recurrence finds its card instead
+    // of filing a duplicate. Labels are fixed, so these rows stay few.
     this.db.exec(
-      'DELETE FROM incidents WHERE id IN (SELECT id FROM incidents ORDER BY sequence DESC LIMIT -1 OFFSET 40)',
+      'DELETE FROM incidents WHERE card IS NULL AND id IN (SELECT id FROM incidents WHERE card IS NULL ORDER BY sequence DESC LIMIT -1 OFFSET 40)',
     )
     this.onRecord?.()
   }

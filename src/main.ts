@@ -249,6 +249,8 @@ async function setupLab() {
   lab.lab = true
   lab.instructions = fs.readFileSync(guide, 'utf8').trim()
   engine.changed(lab)
+  // Errors and reports waiting for a Lab go on its board right away.
+  engine.fileLab()
   return lab.id
 }
 // A JPEG of the window for a feedback report, longest edge at most 1920 px.

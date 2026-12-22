@@ -4,7 +4,7 @@ import { needsReply, visibleProject } from './conversation.js'
 import { Meter } from './meter.js'
 import { Incidents } from './incidents.js'
 import { Feedback } from './feedback.js'
-import { fileLab } from './lab-board.js'
+import { fileLab, settleReport } from './lab-board.js'
 import {
   defaults,
   isMode,
@@ -94,11 +94,20 @@ export class Engine {
     // ones recorded before this version or before a Lab project existed.
     this.incidents.onRecord = () => this.fileLab()
     this.feedback.onSubmit = () => this.fileLab()
+    this.feedback.onStatus = (item) => this.fileLab(() => settleReport(this, item))
+    // A worker on a report's card takes over the report, so its status,
+    // answers and replies follow that chat.
+    this.kanban.onLink = (p, child, c) => {
+      if (!p.lab) return
+      const item = this.feedback.byCard(p.id, c.id)
+      if (item && item.status !== 'resolved' && item.status !== 'declined') this.feedback.link(item.id, p.id, child.id)
+    }
+    this.kanban.onRemove = (project, c) => this.feedback.unfile(project, c.id)
     this.fileLab()
   }
-  fileLab() {
+  fileLab(run: () => void = () => fileLab(this)) {
     try {
-      fileLab(this)
+      run()
     } catch (e) {
       // Filing must never turn an error report into a second failure.
       console.error('Lab board filing failed:', (e as Error).message)
