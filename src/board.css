@@ -200,7 +200,7 @@
   color: var(--muted);
   margin-right: 4px;
 }
-@media (max-width: 839px) {
+@media (max-width: 839px), (max-height: 500px) and (pointer: coarse) {
   .board-add {
     grid-template-columns: 1fr;
   }

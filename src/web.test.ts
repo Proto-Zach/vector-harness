@@ -122,6 +122,43 @@ test('web authentication restricts RPC, origins, pairing attempts and logout', a
   assert.equal((await post('/logout', {})).status, 200)
   assert.equal((await post('/rpc', { op: 'view' })).status, 401)
 })
+for (const [width, height] of [
+  [428, 926],
+  [926, 428],
+]) {
+  test(`iPhone ${width}x${height} uses one pane with the composer on screen`, async (t) => {
+    const db = new Store(':memory:')
+    db.save(project(process.cwd(), 'Phone layout', 'demo'))
+    const engine = new Engine(db, new Tools(os.tmpdir()), () => {}, undefined, null)
+    const web = new Web(process.cwd(), async (op) => {
+      if (op === 'view') return engine.view()
+      throw Error('Unexpected operation')
+    })
+    const origin = await web.listen(localhost)
+    t.after(() => {
+      web.close()
+      db.db.close()
+    })
+    const browser = await chromium.launch({ channel: 'msedge', headless: true })
+    t.after(() => browser.close())
+    const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true })
+    page.setDefaultTimeout(6500)
+    await page.goto(origin)
+    await page.locator('#web-code').fill(web.issue())
+    await page.getByText('Connect to desktop').click()
+    await page.getByText('What are we working on?').waitFor()
+    assert.ok(await page.locator('.pane-switch').isVisible(), 'pane switch visible')
+    const shown = async () =>
+      [await page.locator('.coordinator').isVisible(), await page.locator('.workpane').isVisible()]
+    assert.equal((await shown()).filter(Boolean).length, 1, 'exactly one pane shown')
+    const box = await page.locator('.composer').first().boundingBox()
+    assert.ok(box, 'composer rendered')
+    assert.ok(
+      box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height,
+      `composer ${JSON.stringify(box)} within ${width}x${height}`,
+    )
+  })
+}
 for (const kind of ['Edge', 'WebKit']) {
   test(
     kind + ' mobile pairs, displays projects and receives live thread events',
