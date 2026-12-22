@@ -3,7 +3,8 @@
 // toolbar are generated from this table.
 
 import { evaluate, type Expr, type Feature, type Part } from '../../cad/doc.js'
-import type { Frame } from '../../cad/kernel.js'
+import { screwSizes } from '../../cad/screws.js'
+import type { Frame } from '../../cad/place.js'
 import type { Picked } from '../../cad/session.js'
 import type { Vec } from '../../cad/selectors.js'
 import { constraintLabels } from './drawn.js'
@@ -14,7 +15,24 @@ export type Path = (string | number)[]
 export type Field = {
   path: Path
   label: string
-  kind: 'expr' | 'toggle' | 'choice' | 'edges' | 'faces' | 'feature' | 'body' | 'text' | 'plane' | 'until'
+  kind:
+    | 'expr'
+    | 'toggle'
+    | 'choice'
+    | 'edges'
+    | 'faces'
+    | 'feature'
+    | 'body'
+    | 'text'
+    | 'plane'
+    | 'until'
+    // One face, or one face or edge, by name.
+    | 'face'
+    | 'ref'
+    | 'points'
+    | 'bodies'
+    | 'component'
+    | 'file'
   options?: [value: string, label: string][]
   optional?: boolean
 }
@@ -113,6 +131,7 @@ export function fieldsFor(d: Draft): Field[] {
           ? []
           : [{ path: ['symmetric'], label: 'Both ways', kind: 'toggle' } as Field]),
         maybe('Draft angle', 'draft'),
+        maybe('Wall thickness', 'wall'),
         ...result,
         ...(d.operation === 'new' ? [] : [target]),
         ...sketchFields(d),
@@ -179,6 +198,145 @@ export function fieldsFor(d: Draft): Field[] {
           ? [e('Spacing', 'spacing'), choice('Direction', axes, 'direction')]
           : [maybe('Total angle', 'angle'), choice('Axis', axes, 'axis')]),
       ]
+    case 'hole': {
+      const plain = d.use === 'plain'
+      return [
+        { path: ['face'], label: 'Face', kind: 'face' },
+        { path: ['points'], label: 'Places', kind: 'points' },
+        choice(
+          'For',
+          [
+            ['clearance', 'A screw to pass'],
+            ['tapped', 'A thread'],
+            ['insert', 'A heat-set insert'],
+            ['plain', 'Any size'],
+          ],
+          'use',
+        ),
+        ...(plain
+          ? []
+          : [
+              choice(
+                'Screw',
+                screwSizes.map((x) => [x, x]),
+                'size',
+              ),
+            ]),
+        ...(d.use === 'clearance'
+          ? [
+              choice(
+                'Fit',
+                [
+                  ['close', 'Close'],
+                  ['normal', 'Normal'],
+                  ['loose', 'Loose'],
+                ],
+                'fit',
+              ),
+              choice(
+                'Head',
+                [
+                  ['none', 'On the surface'],
+                  ['socket', 'Sunk socket head'],
+                  ['countersunk', 'Countersunk'],
+                  ['hex', 'Hex head or nut'],
+                ],
+                'head',
+              ),
+            ]
+          : []),
+        plain ? e('Diameter', 'diameter') : maybe('Diameter', 'diameter'),
+        maybe('Depth', 'depth'),
+        ...(d.head === 'socket' || d.head === 'hex' ? [maybe('Head depth', 'headDepth')] : []),
+      ]
+    }
+    case 'loft':
+      return [
+        { path: ['ruled'], label: 'Straight sides', kind: 'toggle' },
+        ...result,
+        ...(d.operation === 'new' ? [] : [target]),
+        ...d.sections.flatMap((_: unknown, k: number): Field[] => [
+          { path: ['sections', k, 'plane'], label: `Section ${k + 1} on`, kind: 'plane' },
+          maybe(`Section ${k + 1} offset`, 'sections', k, 'offset'),
+        ]),
+      ]
+    case 'sweep':
+      return [
+        { path: ['path', 'plane'], label: 'Path on', kind: 'plane' },
+        maybe('Path offset', 'path', 'offset'),
+        ...result,
+        ...(d.operation === 'new' ? [] : [target]),
+        ...profileFields(d),
+        ...dimensionFields(d),
+      ]
+    case 'draft':
+      return [
+        e('Angle', 'angle'),
+        { path: ['faces'], label: 'Faces', kind: 'faces' },
+        { path: ['plane'], label: 'Tilt from', kind: 'plane' },
+        target,
+      ]
+    case 'text':
+      return [
+        { path: ['text'], label: 'Text', kind: 'text' },
+        e('Size', 'size'),
+        e(d.operation === 'cut' ? 'Engrave by' : 'Raise by', 'depth'),
+        { path: ['plane'], label: 'Place on', kind: 'plane' },
+        { ...e('Across', 'at', 0), optional: true },
+        { ...e('Up', 'at', 1), optional: true },
+        maybe('Turn', 'angle'),
+        { path: ['bold'], label: 'Bold', kind: 'toggle' },
+        choice(
+          'Result',
+          [
+            ['join', 'Raised'],
+            ['cut', 'Engraved'],
+            ['new', 'New body'],
+          ],
+          'operation',
+        ),
+        ...(d.operation === 'new' ? [] : [target]),
+      ]
+    case 'combine':
+      return [
+        choice(
+          'Do',
+          [
+            ['join', 'Join'],
+            ['cut', 'Cut away'],
+            ['intersect', 'Keep overlap'],
+          ],
+          'operation',
+        ),
+        target,
+        { path: ['with'], label: 'With', kind: 'bodies' },
+        { path: ['keep'], label: 'Keep tools', kind: 'toggle' },
+      ]
+    case 'component':
+      return [
+        { path: ['file'], label: 'File', kind: 'file' },
+        ...['X', 'Y', 'Z'].map((a, k): Field => ({ ...e('Place ' + a, 'at', k), optional: true })),
+        ...['X', 'Y', 'Z'].map((a, k): Field => ({ ...e('Turn ' + a, 'rotate', k), optional: true })),
+      ]
+    case 'joint':
+      return [
+        choice(
+          'Joint',
+          [
+            ['rigid', 'Fixed'],
+            ['revolute', 'Turns'],
+            ['slider', 'Slides'],
+          ],
+          'kind',
+        ),
+        { path: ['move'], label: 'Move', kind: 'component' },
+        { path: ['a'], label: 'Its face', kind: 'ref' },
+        { path: ['b'], label: 'Goes to', kind: 'ref' },
+        { path: ['flip'], label: 'Turn over', kind: 'toggle' },
+        e(d.kind === 'slider' ? 'Position' : 'Gap', 'offset'),
+        e('Angle', 'angle'),
+        ...(d.kind === 'rigid' ? [] : [maybe('From', 'min'), maybe('To', 'max')]),
+      ]
     case 'mirror':
       return [
         choice('Across', planes, 'plane'),
@@ -205,16 +363,14 @@ export type Tool = {
   on?: ('face' | 'edge' | 'body')[]
   make: (picks: Picked[], part: Part) => Draft
 }
+// Which bodies a component owns: its own, or component/body.
+export const ownerOf = (body: string) => body.split('/')[0]
 export const joined = (picks: Picked[], kind: Picked['kind']) =>
   picks
     .filter((p) => p.kind === kind && p.name)
     .map((p) => '@' + p.name)
     .join(' or ')
-const bodyOf = (picks: Picked[], part: Part) => {
-  const id = picks[0]?.body
-  // The latest body is the default, so leave it out where it adds nothing.
-  return id && part.features.some((f) => f.id === id) ? { body: id } : {}
-}
+const bodyOf = (picks: Picked[], _: Part) => (picks[0]?.body ? { body: picks[0].body } : {})
 export const tools: Record<string, Tool> = {
   sketch: {
     label: 'Sketch',
@@ -298,6 +454,109 @@ export const tools: Record<string, Tool> = {
       ...bodyOf(p, part),
     }),
   },
+  hole: {
+    label: 'Hole',
+    on: ['face'],
+    make: (p, part) => ({
+      type: 'hole',
+      face: p.find((x) => x.kind === 'face')?.name ?? '',
+      points: [],
+      use: 'clearance',
+      size: 'M3',
+      fit: 'normal',
+      head: 'none',
+      ...bodyOf(p, part),
+    }),
+  },
+  text: {
+    label: 'Text',
+    on: ['face'],
+    make: (p, part) => {
+      const face = p.find((x) => x.kind === 'face' && x.name)
+      return {
+        type: 'text',
+        text: 'Text',
+        size: 8,
+        depth: 1,
+        plane: face ? { face: face.name, body: face.body } : 'XY',
+        operation: part.features.length ? 'join' : 'new',
+        ...bodyOf(p, part),
+      }
+    },
+  },
+  sweep: {
+    label: 'Sweep',
+    make: () => ({
+      type: 'sweep',
+      sketch: { profiles: [{ type: 'circle', diameter: 6 }] },
+      path: {
+        plane: 'XZ',
+        profiles: [],
+        points: { p1: [0, 0], p2: [0, 20], p3: [10, 20], p4: [10, 30], p5: [30, 30] },
+        entities: [
+          { id: 'e1', type: 'line', a: 'p1', b: 'p2' },
+          { id: 'e2', type: 'arc', c: 'p3', a: 'p4', b: 'p2' },
+          { id: 'e3', type: 'line', a: 'p4', b: 'p5' },
+        ],
+        constraints: [
+          { id: 'c1', type: 'coincident', a: 'p1', b: 'origin' },
+          { id: 'c2', type: 'vertical', a: 'e1' },
+          { id: 'c3', type: 'horizontal', a: 'e3' },
+          { id: 'c4', type: 'tangent', a: 'e1', b: 'e2' },
+          { id: 'c5', type: 'tangent', a: 'e2', b: 'e3' },
+        ],
+      },
+      operation: 'new',
+    }),
+  },
+  loft: {
+    label: 'Loft',
+    make: () => ({
+      type: 'loft',
+      sections: [
+        { plane: 'XY', profiles: [{ type: 'rect', width: 30, height: 30 }] },
+        { plane: 'XY', offset: 20, profiles: [{ type: 'circle', diameter: 15 }] },
+      ],
+      operation: 'new',
+    }),
+  },
+  draft: {
+    label: 'Draft',
+    on: ['face'],
+    make: (p, part) => ({
+      type: 'draft',
+      faces: joined(p, 'face') || '|X',
+      angle: 3,
+      plane: 'XY',
+      ...bodyOf(p, part),
+    }),
+  },
+  combine: {
+    label: 'Combine',
+    on: ['body'],
+    make: (p) => ({
+      type: 'combine',
+      operation: 'cut',
+      ...(p[0] && { body: p[0].body }),
+      with: p.slice(1).map((x) => x.body),
+    }),
+  },
+  insert: {
+    label: 'Insert file',
+    make: () => ({ type: 'component', file: '' }),
+  },
+  joint: {
+    label: 'Joint',
+    make: (p) => ({
+      type: 'joint',
+      kind: 'rigid',
+      move: p[0] ? ownerOf(p[0].body) : '',
+      a: p[0]?.name ?? '',
+      b: p[1]?.name ?? '',
+      offset: 0,
+      angle: 0,
+    }),
+  },
   pattern: {
     label: 'Pattern',
     make: (_, part) => ({
@@ -325,6 +584,14 @@ export const tools: Record<string, Tool> = {
     }),
   },
 }
+// The order in the toolbar, in groups.
+export const toolbar = [
+  ['sketch', 'extrude', 'revolve', 'sweep', 'loft'],
+  ['box', 'cylinder', 'hole', 'text'],
+  ['fillet', 'chamfer', 'shell', 'draft'],
+  ['pattern', 'mirror', 'move', 'combine'],
+  ['insert', 'joint'],
+]
 export function freshId(part: Part, type: string) {
   const used = new Set(part.features.map((f) => f.id))
   for (let n = 1; ; n++) if (!used.has(type + n)) return type + n
@@ -416,6 +683,21 @@ export function handlesFor(
       const dir = (d.type === 'shell' && item.dir ? item.dir : out.map((x) => x / l)) as Vec
       return [bound([key], item.center, dir, 1, 0.1)]
     }
+    case 'component': {
+      const t = at([0, 0, 0])
+      return [0, 1, 2].map((k) => bound(['at', k], t, [0, 1, 2].map((i) => (i === k ? 1 : 0)) as Vec))
+    }
+    case 'text':
+      return frame
+        ? [bound(['at', 0], textAt(d, frame, n), frame.x), bound(['at', 1], textAt(d, frame, n), frame.y)]
+        : []
+    case 'joint': {
+      if (!frame || d.kind === 'rigid') return []
+      if (d.kind === 'slider') return [bound(['offset'], frame.origin, frame.z)]
+      // Pulling sideways on an arm of this length turns the joint.
+      const arm = 20
+      return [bound(['angle'], add(frame.origin, frame.x, arm), frame.y, 180 / (Math.PI * arm))]
+    }
     case 'move': {
       const m = d.body ? meshes.find((x) => x.id === d.body) : meshes.at(-1)
       if (!m) return []
@@ -430,6 +712,8 @@ export function handlesFor(
   }
   return []
 }
+const textAt = (d: Draft, f: Frame, n: (x: Expr | undefined) => number): Vec =>
+  add(add(f.origin, f.x, n(d.at?.[0])), f.y, n(d.at?.[1]))
 function bodyCenter(m: WireMesh): Vec {
   const lo = [Infinity, Infinity, Infinity]
   const hi = [-Infinity, -Infinity, -Infinity]

@@ -11,6 +11,10 @@ import {
   drawCircle,
   drawPolysides,
   drawRoundedRectangle,
+  cast,
+  drawText,
+  genericSweep,
+  iterTopo,
   makeBox,
   makeCompound,
   makeCylinder,
@@ -21,6 +25,7 @@ import {
   Plane,
   measureDistanceBetween,
   measureVolume,
+  type AnyShape,
   type Drawing,
   type Sketch as SingleSketch,
   type Shape3D,
@@ -46,7 +51,19 @@ import {
   type FaceInfo,
   type NamedFace,
 } from './names.js'
-import { isDrawn, loops, middle, solveSketch, type Curve, type Loop } from './sketch.js'
+import { along, carry, dot, frameAt, scaled, turned, turnedOver, type Frame } from './place.js'
+import { holeSizes } from './screws.js'
+import {
+  centre,
+  chain,
+  curveOf,
+  isDrawn,
+  loops,
+  middle,
+  solveSketch,
+  type Curve,
+  type Loop,
+} from './sketch.js'
 
 export type FeatureStatus = {
   id: string
@@ -62,10 +79,24 @@ export type FeatureStatus = {
   // How many ways its sketch can still move; 0 is fully defined.
   dof?: number
 }
-export type Frame = { origin: Vec; x: Vec; y: Vec; z: Vec }
+export type { Frame }
 // Bodies are never changed in place: every step makes new ones, so earlier
 // steps can be kept and reused. Face names are worked out on first use.
 export type Body = { id: string; shape: Shape3D; faces: () => NamedFace[] }
+// Files a part refers to, loaded by the caller. hash covers everything the
+// file itself refers to.
+export type Board = {
+  outline: [number, number][]
+  thickness: number
+  holes: { x: number; y: number; diameter: number }[]
+}
+export type FileContent = { hash: string } & (
+  | { kind: 'step'; shape: AnyShape }
+  | { kind: 'board'; board: Board }
+  | { kind: 'part'; part: Part }
+  | { kind: 'error'; message: string }
+)
+export type Files = Map<string, FileContent>
 export type Built = {
   bodies: Body[]
   status: FeatureStatus[]
@@ -83,6 +114,9 @@ const hints: Partial<Record<Feature['type'], string>> = {
   shell: 'the thickness may be too large, or a fillet is smaller than the wall',
   extrude: 'check that the profiles are closed and do not overlap themselves',
   revolve: 'the profile must not cross the axis',
+  draft: 'pick side faces, not ones parallel to the plane they are tilted from',
+  sweep: 'the path may turn more tightly than the profile is wide',
+  loft: 'neighbouring sections may be too different or in the same plane',
 }
 function explain(f: Feature, e: unknown) {
   if (e instanceof Error && e.message) return e.message
@@ -94,10 +128,12 @@ function explain(f: Feature, e: unknown) {
 // longest run of features it shares with one of them, so changing the last
 // feature of a long timeline only runs that feature.
 type Tool = { shape: Shape3D; faces: () => NamedFace[]; operation: string; body?: string }
-type Step = { key: string; bodies: Body[]; tools: Map<string, Tool>; status: FeatureStatus }
+// links: which component a joint tied to which.
+type Link = { child: string; parent: string }
+type Step = { key: string; bodies: Body[]; tools: Map<string, Tool>; links: Link[]; status: FeatureStatus }
 export class BuildCache {
   private lines: Step[][] = []
-  constructor(private keep = 4) {}
+  constructor(private keep = 12) {}
   start(keys: string[]): Step[] {
     let best: Step[] = []
     for (const line of this.lines) {
@@ -119,7 +155,7 @@ const once = <T>(make: () => T) => {
   return () => (value ??= make())
 }
 
-export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
+export function build(part: Part, upTo?: number, cache?: BuildCache, files: Files = new Map()): Built {
   let params: Record<string, number>
   try {
     params = resolveParams(part.params)
@@ -147,13 +183,15 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     const { name: _, ...fields } = f
     const text = JSON.stringify(fields)
     const used = [...new Set(text.match(/[A-Za-z_]\w*/g))].filter((w) => w in params)
-    return text + used.map((w) => `;${w}=${params[w]}`).join('')
+    const file = f.type === 'component' ? files.get(f.file)?.hash : ''
+    return text + file + used.map((w) => `;${w}=${params[w]}`).join('')
   })
   const line = cache?.start(keys) ?? []
   // The state the next feature starts from.
   let bodies: Body[] = [...(line.at(-1)?.bodies ?? [])]
   // Each solid feature's tool shape and operation, for pattern.
   const tools = new Map<string, Tool>(line.at(-1)?.tools)
+  let links: Link[] = [...(line.at(-1)?.links ?? [])]
   let warnings: string[] = []
   let frame: Frame | undefined
   let dof: number | undefined
@@ -287,7 +325,10 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     return c[0] || c[1] ? d.translate(c[0], c[1]) : d
   }
   // A sketch as one flat region, with the curves its sides come from.
-  const sketchDrawing = (s: Sketch): { drawing: Drawing; curves: Curve[]; found: Loop[] } => {
+  const sketchDrawing = (
+    s: Sketch,
+    wall?: number,
+  ): { drawing: Drawing; curves: Curve[]; found: Loop[]; pieces?: Drawing[] } => {
     let d: Drawing | undefined
     const cuts: Drawing[] = []
     let found: Loop[] = []
@@ -300,6 +341,11 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
       const solution = solveSketch(s, num)
       dof = solution.dof
       if (solution.problem) throw Error(solution.problem)
+      if (wall) {
+        const lines = (s.entities ?? []).filter((e) => !e.aux).map((e) => curveOf(e, solution))
+        const pieces = strokes(lines, wall)
+        return { drawing: pieces[0], curves: [], found: [], pieces }
+      }
       found = loops(s, solution)
       for (const l of found) {
         const one = loopDrawing(l.curves)
@@ -366,7 +412,10 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
       case 'extrude': {
         let distance = num(f.distance, 'distance')
         let pl = plane(f.sketch)
-        const { drawing, curves, found } = sketchDrawing(f.sketch)
+        const { drawing, curves, found, pieces } = sketchDrawing(
+          f.sketch,
+          f.wall === undefined ? undefined : pos(f.wall, 'wall'),
+        )
         let limit: { at: Vec; dir: Vec } | undefined
         if (f.until === 'all') distance = reach(frame!) * (distance < 0 ? -1 : 1) * (f.symmetric ? 2 : 1)
         else if (f.until) {
@@ -396,7 +445,13 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
           return straight.draft(taper * Math.sign(length) * (hole ? -1 : 1), (q) => q.inList(sides), pl)
         }
         let shape: Shape3D
-        if (!taper) shape = drawing.sketchOnPlane(pl).extrude(length) as Shape3D
+        if (pieces) {
+          if (taper) throw Error('A wall cannot have a draft angle. Add a draft feature after it.')
+          shape = pieces
+            .map((d) => d.sketchOnPlane(pl).extrude(length) as Shape3D)
+            .reduce((all, one) => all.fuse(one) as Shape3D)
+            .simplify() as Shape3D
+        } else if (!taper) shape = drawing.sketchOnPlane(pl).extrude(length) as Shape3D
         else if (!found.length || f.sketch.profiles.length) shape = lean(drawing)
         else
           // OpenCascade cannot tilt a full cylinder, so circles become cones.
@@ -582,6 +637,244 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
         bodies[k] = { id: before.id, shape, faces: carried(shape, before.faces) }
         return
       }
+      case 'hole': {
+        const k = targetIndex(f.body)
+        const at = planeOf({ face: f.face, body: bodies[k].id }, bodies)
+        frame = at
+        const table = holeSizes(f)
+        const d = f.diameter === undefined ? table.diameter : pos(f.diameter, 'diameter')
+        if (!d) throw Error('Choose a screw size or set the diameter.')
+        const deep = f.depth !== undefined ? pos(f.depth, 'depth') : (table.depth ?? reach(at))
+        const head = table.head && {
+          across: table.head.across,
+          depth: f.headDepth !== undefined ? pos(f.headDepth, 'headDepth') : table.head.depth,
+        }
+        if (f.head !== 'none' && !head) throw Error('A screw head needs a screw size.')
+        if (head && head.across <= d) throw Error('The hole is wider than the screw head.')
+        const one = ([u, v]: [number, number]) => {
+          const p = along(along(at.origin, at.x, u), at.y, v)
+          // Half the hole's section, turned about its axis: x is the radius and
+          // y goes into the part.
+          const side = new Plane(p, at.x, at.y)
+          const r = d / 2
+          const points: [number, number][] =
+            f.head === 'socket'
+              ? [
+                  [head!.across / 2, 0],
+                  [head!.across / 2, head!.depth],
+                  [r, head!.depth],
+                  [r, deep],
+                ]
+              : f.head === 'countersunk'
+                ? [
+                    [head!.across / 2, 0],
+                    [r, head!.across / 2 - r],
+                    [r, deep],
+                  ]
+                : [
+                    [r, 0],
+                    [r, deep],
+                  ]
+          if (points.at(-2)![1] >= deep) throw Error('The hole is not deep enough for the screw head.')
+          let pen = draw([0, 0])
+          for (const q of points) pen = pen.lineTo(q)
+          const section = pen.lineTo([0, deep]).close().sketchOnPlane(side)
+          let hole = section.revolve(scaled(at.z, -1), { origin: p }) as Shape3D
+          if (f.head === 'hex')
+            hole = hole.fuse(
+              drawPolysides(head!.across / Math.sqrt(3), 6)
+                .sketchOnPlane(new Plane(p, at.x, at.z))
+                .extrude(-head!.depth) as Shape3D,
+            ) as Shape3D
+          return hole
+        }
+        const holes = f.points.map((q, n) => one([num(q[0], `point ${n + 1}`), num(q[1], `point ${n + 1}`)]))
+        const named = holes.map((h, n) => {
+          let flat = 0
+          return nameTool(h, (info) => {
+            const what =
+              info.geom === 'CONE'
+                ? 'sink'
+                : info.geom === 'CYLINDRE'
+                  ? Math.abs((info.radius ?? 0) - d / 2) < 1e-6
+                    ? 'side'
+                    : 'head'
+                  : 'flat' + ++flat
+            return `${f.id}.${n + 1}-${what}`
+          })
+        })
+        const shape = (holes.length === 1 ? holes[0] : makeCompound(holes)) as Shape3D
+        const faces = once(() => named.flat())
+        tools.set(f.id, { shape, faces, operation: 'cut', body: bodies[k].id })
+        return combine(f.id, { shape, faces }, 'cut', bodies[k].id)
+      }
+      case 'loft': {
+        const wires = f.sections.map((s, n) => {
+          const pl = plane(s)
+          const { found, drawing } = sketchDrawing(s)
+          if (found.length > 1)
+            throw Error(`Section ${n + 1} has a hole or a second shape. Loft one outline at a time.`)
+          return drawing.sketchOnPlane(pl) as SingleSketch
+        })
+        const first = frame!
+        const shape = wires[0].loftWith(wires.slice(1), { ruled: !!f.ruled }) as Shape3D
+        let sides = 0
+        let ends = 0
+        return solid(f, shape, (info) =>
+          info.dir && Math.abs(dot(info.dir, first.z)) > 1 - 1e-6
+            ? (['start', 'end'][ends++] ?? 'end' + ends)
+            : 'side' + ++sides,
+        )
+      }
+      case 'sweep': {
+        const profile = sketchDrawing(f.sketch)
+        const pl = plane(f.path)
+        const solution = isDrawn(f.path) ? solveSketch(f.path, num) : undefined
+        if (!solution) throw Error('Draw the path as lines and arcs.')
+        if (solution.problem) throw Error('Path: ' + solution.problem)
+        const run = chain(f.path, solution)
+        const spine = () => {
+          if (run[0].type === 'circle') return (loopDrawing(run).sketchOnPlane(pl) as SingleSketch).wire
+          let pen = draw(run[0].from)
+          for (const c of run)
+            if (c.type !== 'circle')
+              pen = c.type === 'line' ? pen.lineTo(c.to) : pen.threePointsArcTo(c.to, c.mid)
+          return (pen.done().sketchOnPlane(pl) as SingleSketch).wire
+        }
+        // The profile stands square to the path with its Y along the path
+        // plane's normal.
+        const one = (d: Drawing) => {
+          const path = spine()
+          const t = toVec(path.tangentAt(1e-9))
+          const y = frame!.z
+          const x = [y[1] * t[2] - y[2] * t[1], y[2] * t[0] - y[0] * t[2], y[0] * t[1] - y[1] * t[0]] as Vec
+          const start = d.sketchOnPlane(new Plane(toVec(path.startPoint), x, t)) as SingleSketch
+          return genericSweep(start.wire, path, {
+            transitionMode: 'right',
+            forceProfileSpineOthogonality: true,
+          }) as Shape3D
+        }
+        // A tube is its outside less its inside: a sweep takes one outline.
+        const shape = profile.found.length
+          ? profile.found
+              .map((l) => ({ hole: l.hole, shape: one(loopDrawing(l.curves)) }))
+              .reduce((all, l) => ({
+                hole: false,
+                shape: (l.hole ? all.shape.cut(l.shape) : all.shape.fuse(l.shape)) as Shape3D,
+              })).shape
+          : one(profile.drawing)
+        let sides = 0
+        return solid(f, shape.simplify() as Shape3D, () => 'side' + ++sides)
+      }
+      case 'draft': {
+        const k = targetIndex(f.body)
+        const shape = bodies[k].shape
+        const picked = choose('faces', f.faces, faceEntities(bodies[k].faces())).map((i) => shape.faces[i])
+        const at = planeOf(f.plane, bodies)
+        if (picked.some((q) => (q.geomType as string) !== 'PLANE'))
+          throw Error(
+            'Only flat faces can be tilted. For a round part, set the draft angle on its extrusion.',
+          )
+        const next = shape.draft(
+          num(f.angle, 'angle'),
+          (q) => q.inList(picked),
+          new Plane(at.origin, at.x, at.z),
+        )
+        // Tilting keeps every face in its place, so the names carry over.
+        const before = bodies[k]
+        if (next.faces.length !== shape.faces.length) return modify(k, next, f.id)
+        bodies[k] = { id: before.id, shape: next, faces: carried(next, before.faces) }
+        return
+      }
+      case 'text': {
+        const at = planeOf(f.plane, bodies)
+        frame = at
+        let d = drawText(f.text, { fontSize: pos(f.size, 'size'), fontFamily: f.bold ? 'bold' : 'regular' })
+        // Centred on its place, like a stamp.
+        const [w, h] = d.boundingBox.center
+        d = d.translate(-w, -h)
+        if (f.angle !== undefined) d = d.rotate(num(f.angle, 'angle'), [0, 0])
+        if (f.at) d = d.translate(num(f.at[0], 'at'), num(f.at[1], 'at'))
+        const depth = pos(f.depth, 'depth')
+        const shape = d
+          .sketchOnPlane(new Plane(at.origin, at.x, at.z))
+          .extrude(f.operation === 'cut' ? -depth : depth) as Shape3D
+        const role = swept(f.operation === 'cut' ? scaled(at.z, -1) : at.z)
+        return solid(f, shape, role)
+      }
+      case 'combine': {
+        const k = targetIndex(f.body)
+        const main = bodies[k]
+        const others = f.with.map((id) => {
+          const b = bodies.find((x) => x.id === id)
+          if (!b) throw Error(`No body ${id}. Bodies: ${bodies.map((x) => x.id).join(', ')}`)
+          if (b === main) throw Error('A body cannot be combined with itself.')
+          return b
+        })
+        for (const o of others) combine(f.id, o, f.operation, main.id)
+        if (!f.keep) bodies = bodies.filter((b) => !others.some((o) => o.id === b.id))
+        return
+      }
+      case 'component': {
+        const file = files.get(f.file)
+        if (!file) throw Error(`The file ${f.file} is missing.`)
+        const parts = load(f.id, file, f.params, num, files)
+        if (!parts.length) throw Error(`${f.file} has no bodies.`)
+        const [rx, ry, rz] = f.rotate ? vec(f.rotate, 'rotate') : [0, 0, 0]
+        const at = vec(f.at, 'at')
+        for (const p of parts) {
+          let shape = p.shape.clone() as Shape3D
+          if (rx) shape = shape.rotate(rx, [0, 0, 0], [1, 0, 0])
+          if (ry) shape = shape.rotate(ry, [0, 0, 0], [0, 1, 0])
+          if (rz) shape = shape.rotate(rz, [0, 0, 0], [0, 0, 1])
+          if (f.at) shape = shape.translate(at)
+          bodies.push({ id: p.id, shape, faces: carried(shape, p.faces) })
+        }
+        frame = { origin: at, x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }
+        return
+      }
+      case 'joint': {
+        // Everything tied to the moving component goes along.
+        const moving = new Set([f.move])
+        for (let n = -1; n !== moving.size;) {
+          n = moving.size
+          for (const l of links) if (moving.has(l.parent)) moving.add(l.child)
+        }
+        const mine = (b: Body) => moving.has(owner(b.id))
+        if (!bodies.some((b) => owner(b.id) === f.move))
+          throw Error(
+            `No component ${f.move}. Components: ${[...new Set(bodies.map((b) => owner(b.id)))].join(', ')}`,
+          )
+        const a = connector(
+          f.a,
+          bodies.filter((b) => owner(b.id) === f.move),
+        )
+        const still = bodies.filter((b) => !mine(b))
+        const b = connector(f.b, still)
+        const offset = num(f.offset, 'offset')
+        const angle = num(f.angle, 'angle')
+        const drive = f.kind === 'revolute' ? angle : offset
+        for (const [limit, low] of [
+          [f.min, true],
+          [f.max, false],
+        ] as const) {
+          if (limit === undefined || f.kind === 'rigid') continue
+          const v = num(limit, low ? 'min' : 'max')
+          if (low ? drive < v - 1e-9 : drive > v + 1e-9) warnings.push(`It is past its limit of ${v}.`)
+        }
+        const goal = { ...turned(b.frame, angle), origin: along(b.frame.origin, b.frame.z, offset) }
+        const { axis, angle: turn, shift } = carry(a.frame, f.flip ? goal : turnedOver(goal))
+        bodies = bodies.map((q) => {
+          if (!mine(q)) return q
+          let shape = q.shape.clone() as Shape3D
+          if (turn > 1e-9) shape = shape.rotate(turn, [0, 0, 0], axis)
+          shape = shape.translate(shift)
+          return { id: q.id, shape, faces: carried(shape, q.faces) }
+        })
+        links = [...links, { child: f.move, parent: owner(b.body.id) }]
+        frame = goal
+        return
+      }
     }
   }
 
@@ -589,6 +882,7 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     const f = active[k]
     const t = performance.now()
     const before = [...bodies]
+    const tied = links
     warnings = []
     frame = undefined
     dof = undefined
@@ -600,6 +894,7 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     } catch (e) {
       // A pattern can fail halfway; leave the bodies as they were.
       bodies = before
+      links = tied
       status = {
         id: f.id,
         type: f.type,
@@ -610,7 +905,7 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     }
     if (frame) status.frame = frame
     if (dof !== undefined) status.dof = dof
-    line.push({ key: keys[k], bodies: [...bodies], tools: new Map(tools), status })
+    line.push({ key: keys[k], bodies: [...bodies], tools: new Map(tools), links, status })
   }
   cache?.save(line)
   const built = new Map(line.map((s) => [s.status.id, s.status]))
@@ -620,7 +915,144 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
   return { bodies, status, params }
 }
 
-const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+// The component a body belongs to; a component of several bodies names them
+// component/body.
+export const owner = (body: string) => body.split('/')[0]
+
+const imported = new WeakMap<AnyShape, Shape3D[]>()
+// The bodies of a file, at the origin, named after the component.
+function load(
+  id: string,
+  file: FileContent,
+  own: Record<string, Expr> | undefined,
+  num: (x: Expr, what: string) => number,
+  files: Files,
+): Body[] {
+  if (file.kind === 'error') throw Error(file.message)
+  if (file.kind === 'step') {
+    let solids = imported.get(file.shape)
+    if (!solids) {
+      solids = [...iterTopo(file.shape.wrapped, 'solid')].map((s) => cast(s as never) as Shape3D)
+      imported.set(file.shape, solids)
+    }
+    if (!solids.length) throw Error('This STEP file holds surfaces but no solid.')
+    return solids.map((shape, k) => ({
+      id: solids.length > 1 ? `${id}/${k + 1}` : id,
+      shape,
+      faces: once(() => nameTool(shape, (_, n) => `${id}.${solids.length > 1 ? k + 1 + '-' : ''}f${n + 1}`)),
+    }))
+  }
+  if (file.kind === 'board') {
+    const { outline, thickness, holes } = file.board
+    let pen = draw(outline[0])
+    for (const p of outline.slice(1)) pen = pen.lineTo(p)
+    let d: Drawing = pen.close()
+    for (const h of holes) d = d.cut(drawCircle(h.diameter / 2).translate(h.x, h.y))
+    const shape = (d.sketchOnPlane('XY').extrude(thickness) as Shape3D).simplify() as Shape3D
+    let sides = 0
+    let bores = 0
+    const faces = once(() =>
+      nameTool(shape, (info) =>
+        info.geom === 'CYLINDRE'
+          ? `${id}.hole${++bores}`
+          : info.dir && Math.abs(info.dir[2]) > 0.99
+            ? `${id}.${info.dir[2] > 0 ? 'top' : 'bottom'}`
+            : `${id}.side${++sides}`,
+      ),
+    )
+    return [{ id, shape, faces }]
+  }
+  const part = structuredClone(file.part)
+  for (const [name, value] of Object.entries(own ?? {})) {
+    if (!(name in part.params)) throw Error(`The part has no parameter ${name}.`)
+    part.params[name] = num(value, name)
+  }
+  const inner = build(part, undefined, partCache, files)
+  const bad = inner.error ?? inner.status.find((s) => !s.ok)?.error
+  if (bad) throw Error('The part has a problem: ' + bad)
+  return inner.bodies.map((b) => ({
+    id: inner.bodies.length > 1 ? `${id}/${b.id.replaceAll('/', '-')}` : id,
+    shape: b.shape,
+    faces: once(() => b.faces().map((q) => ({ ...q, name: `${id}.${q.name.replaceAll('.', '-')}` }))),
+  }))
+}
+const partCache = new BuildCache(20)
+
+// The place and direction a joint uses on a face or edge.
+function connector(name: string, bodies: Body[]): { frame: Frame; body: Body } {
+  const wanted = name.replace(/^@/, '')
+  if (!wanted.includes('|')) {
+    const { info, body } = findFace(wanted, bodies)
+    if (info.geom === 'PLANE' && info.dir) return { frame: frameAt(info.center, info.dir), body }
+    if (info.axis) {
+      const c = info.center
+      const by = dot([c[0] - info.axis.at[0], c[1] - info.axis.at[1], c[2] - info.axis.at[2]], info.axis.dir)
+      return { frame: frameAt(along(info.axis.at, info.axis.dir, by), info.axis.dir), body }
+    }
+    throw Error('A joint needs a flat face, a round face or an edge.')
+  }
+  for (const body of bodies) {
+    const faces = body.faces()
+    const items = edgeEntities(body.shape, faces)
+    const k = select('@' + wanted, items)[0]
+    if (k === undefined) continue
+    const e = items[k]
+    if (e.geom === 'LINE' && e.dir) return { frame: frameAt(e.center, e.dir), body }
+    // A round edge faces the way its flat side does.
+    const flat = faces.find((f) => e.between?.includes(f.name) && f.info.geom === 'PLANE' && f.info.dir)
+    if (e.geom === 'CIRCLE' && flat) return { frame: frameAt(e.center, flat.info.dir!), body }
+    throw Error('Pick a straight edge, or a round edge of a flat face.')
+  }
+  throw Error(`The edge ${wanted} is gone. Pick it again.`)
+}
+
+// Lines and arcs as walls of an even width, with round corners where they meet.
+function strokes(curves: Curve[], width: number): Drawing[] {
+  const half = width / 2
+  const key = (p: [number, number]) => Math.round(p[0] * 1e4) + ',' + Math.round(p[1] * 1e4)
+  const ends = new Map<string, { at: [number, number]; n: number }>()
+  const all: Drawing[] = []
+  const add = (d: Drawing) => void all.push(d)
+  for (const c of curves) {
+    if (c.type === 'circle') {
+      const [x, y] = c.center
+      const ring = drawCircle(c.radius + half)
+      add((c.radius > half ? ring.cut(drawCircle(c.radius - half)) : ring).translate(x, y))
+      continue
+    }
+    for (const at of [c.from, c.to]) ends.set(key(at), { at, n: (ends.get(key(at))?.n ?? 0) + 1 })
+    const out = (p: [number, number], n: [number, number], by: number): [number, number] => [
+      p[0] + n[0] * by,
+      p[1] + n[1] * by,
+    ]
+    if (c.type === 'line') {
+      const l = Math.hypot(c.to[0] - c.from[0], c.to[1] - c.from[1])
+      const n: [number, number] = [-(c.to[1] - c.from[1]) / l, (c.to[0] - c.from[0]) / l]
+      add(
+        draw(out(c.from, n, half))
+          .lineTo(out(c.to, n, half))
+          .lineTo(out(c.to, n, -half))
+          .lineTo(out(c.from, n, -half))
+          .close(),
+      )
+    } else {
+      const m = centre(c.from, c.mid, c.to)!
+      const r = Math.hypot(c.from[0] - m[0], c.from[1] - m[1])
+      if (r <= half) throw Error(`The arc ${c.id} is too tight for this wall.`)
+      const at = (p: [number, number], by: number) => out(p, [(p[0] - m[0]) / r, (p[1] - m[1]) / r], by)
+      add(
+        draw(at(c.from, half))
+          .threePointsArcTo(at(c.to, half), at(c.mid, half))
+          .lineTo(at(c.to, -half))
+          .threePointsArcTo(at(c.from, -half), at(c.mid, -half))
+          .close(),
+      )
+    }
+  }
+  for (const { at, n } of ends.values()) if (n > 1) add(drawCircle(half).translate(at[0], at[1]))
+  if (!all.length) throw Error('Draw at least one line for the wall.')
+  return all
+}
 
 function loopDrawing(curves: Curve[]): Drawing {
   const [first] = curves
@@ -646,7 +1078,12 @@ export function findFace(name: string, bodies: Body[], body?: string) {
     const k = items.findIndex((i) => i.name === wanted || (i.nth && `${i.name}#${i.nth}` === wanted))
     if (k >= 0) return { face: faces[k].face, info: faces[k].info, body: b }
   }
-  throw Error(`The face ${wanted} is gone. Pick it again.`)
+  // Guessing a name is easy to get slightly wrong, so say which ones exist.
+  const near = bodies
+    .flatMap((b) => faceEntities(b.faces()).map((i) => i.name))
+    .filter((n) => n?.split('.')[0] === wanted.split('.')[0])
+  const names = [...new Set(near)].slice(0, 8).join(', ')
+  throw Error(`There is no face ${wanted}. ${names ? `That feature has ${names}.` : 'Pick it again.'}`)
 }
 // Where a sketch is drawn. On a face, the sketch's origin is the point nearest
 // to the part's origin, so the drawing stays put when the face grows.
@@ -656,15 +1093,10 @@ export function planeOf(plane: Sketch['plane'], bodies: Body[]): Frame {
     return { origin: toVec(pl.origin), x: toVec(pl.xDir), y: toVec(pl.yDir), z: toVec(pl.zDir) }
   }
   const { info } = findFace(plane.face, bodies, plane.body)
-  if (info.geom !== 'PLANE' || !info.dir) throw Error('Sketch on a flat face.')
+  if (info.geom !== 'PLANE' || !info.dir) throw Error('This needs a flat face.')
   const z = info.dir
   const up = dot(info.on ?? info.center, z)
-  // X runs along the part's X where it can, so front views read left to right.
-  const along: Vec = Math.abs(z[0]) > 0.99 ? [0, z[0] > 0 ? 1 : -1, 0] : [1, 0, 0]
-  const flat = dot(along, z)
-  const x = unit([along[0] - z[0] * flat, along[1] - z[1] * flat, along[2] - z[2] * flat])!
-  const y: Vec = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
-  return { origin: [z[0] * up, z[1] * up, z[2] * up], x, y, z }
+  return frameAt(scaled(z, up), z)
 }
 // Cuts off what lies beyond a slanted face, seen from the sketch.
 function trim(shape: Shape3D, limit: { at: Vec; dir: Vec }, from: Frame): Shape3D {

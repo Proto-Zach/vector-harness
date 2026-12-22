@@ -54,6 +54,27 @@ function stats(cj) {
   }
 }
 
+// The board as a solid needs it: its edge, thickness and larger holes.
+// CAD places it in enclosures (src/cad/files.ts).
+function outline(cj) {
+  const b = cj.find((e) => e.type === 'pcb_board')
+  if (!b) return null
+  const { x, y } = b.center ?? { x: 0, y: 0 }
+  const [w, h] = [(b.width ?? 0) / 2, (b.height ?? 0) / 2]
+  const edge = b.outline?.length
+    ? b.outline.map((p) => [p.x, p.y])
+    : [
+        [x - w, y - h],
+        [x + w, y - h],
+        [x + w, y + h],
+        [x - w, y + h],
+      ]
+  const holes = cj
+    .filter((e) => (e.type === 'pcb_hole' || e.type === 'pcb_plated_hole') && e.hole_diameter >= 1.5)
+    .map((e) => ({ x: e.x, y: e.y, diameter: e.hole_diameter }))
+  return { outline: edge, thickness: b.thickness ?? 1.6, holes }
+}
+
 // Where each part sits on the board, so a model can reason about layout
 // without seeing the picture.
 function placements(cj) {
@@ -141,6 +162,7 @@ async function job({ op, entry, fsMap, format, svg, width }) {
       bom: await bomRows(circuitJson),
       stats: stats(circuitJson),
       placements: placements(circuitJson),
+      outline: outline(circuitJson),
       issues: issues(circuitJson),
     }
   }

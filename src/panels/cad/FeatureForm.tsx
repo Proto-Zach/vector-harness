@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { Code2 } from 'lucide-react'
 import { evaluate, type Expr, type Part } from '../../cad/doc.js'
 import { ErrorNote } from '../../ui-kit.js'
-import { fieldsFor, planes, getAt, setAt, type Field, type Path } from './features.js'
+import { fieldsFor, ownerOf, planes, getAt, setAt, type Field, type Path } from './features.js'
 
 export type Draft = Record<string, any>
 export type Editing = {
@@ -86,6 +86,26 @@ export function ExprInput({
   )
 }
 
+function PointList({ value, onChange }: { value: Expr[][]; onChange: (v: Expr[][]) => void }) {
+  return (
+    <input
+      key={JSON.stringify(value)}
+      aria-label="Places"
+      title="Centers on the face: x, y; x, y"
+      defaultValue={value.map((p) => p.join(', ')).join('; ')}
+      placeholder="x, y; x, y"
+      onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), e.currentTarget.blur())}
+      onBlur={(e) => {
+        const next = e.target.value
+          .split(';')
+          .map((p) => p.split(',').map((x) => number(x)))
+          .filter((p) => p.length === 2 && p.every((x) => x !== undefined)) as Expr[][]
+        if (JSON.stringify(next) !== JSON.stringify(value)) onChange(next)
+      }}
+    />
+  )
+}
+
 const count = (selector: string) => (selector.match(/@[^\s()]+/g) ?? []).length
 
 export function FeatureForm({
@@ -93,6 +113,7 @@ export function FeatureForm({
   part,
   params,
   error,
+  hint,
   warning,
   changes,
   picking,
@@ -101,11 +122,15 @@ export function FeatureForm({
   onApply,
   onCancel,
   extra,
+  files,
+  bodies,
 }: {
   editing: Editing
   part: Part
   params: Record<string, number>
   error?: string
+  // What still has to be chosen before the feature can be built.
+  hint?: string
   warning?: string
   changes: string[]
   picking?: string
@@ -114,6 +139,9 @@ export function FeatureForm({
   onApply: () => void
   onCancel: () => void
   extra?: React.ReactNode
+  // What can be placed as a component, and the bodies there are.
+  files: string[]
+  bodies: string[]
 }) {
   const [raw, setRaw] = useState<string>()
   const [rawError, setRawError] = useState('')
@@ -134,7 +162,7 @@ export function FeatureForm({
               // A place needs all three numbers once one is given.
               const list = f.path.slice(0, -1)
               if (f.optional && typeof f.path.at(-1) === 'number') {
-                const size = f.path[0] === 'at' ? 3 : 2
+                const size = (f.path[0] === 'at' && d.type !== 'text') || f.path[0] === 'rotate' ? 3 : 2
                 const now = getAt(d, list) ?? []
                 const next = Array.from({ length: size }, (_, k) => now[k] ?? 0)
                 next[f.path.at(-1) as number] = v ?? 0
@@ -173,7 +201,7 @@ export function FeatureForm({
       case 'feature':
       case 'body': {
         const list = part.features.slice(0, editing.index).filter((x) => 'operation' in x)
-        const ids = f.kind === 'body' ? list.filter((x) => (x as any).operation === 'new') : list
+        const ids = f.kind === 'body' ? bodies.map((id) => ({ id, name: undefined })) : list
         return (
           <select
             aria-label={f.label}
@@ -187,6 +215,78 @@ export function FeatureForm({
               </option>
             ))}
           </select>
+        )
+      }
+      case 'face':
+      case 'ref':
+        return (
+          <button
+            type="button"
+            className={picking === key ? 'chosen' : ''}
+            aria-pressed={picking === key}
+            title={value || undefined}
+            onClick={() => setPicking(picking === key ? undefined : key)}
+          >
+            <span className="cut">
+              {picking === key
+                ? f.kind === 'face'
+                  ? 'Click a flat face'
+                  : 'Click a face or edge'
+                : value || 'Pick…'}
+            </span>
+          </button>
+        )
+      case 'points':
+        return (
+          <span className="cad-expr">
+            <PointList value={value ?? []} onChange={(v) => set(f.path, v)} />
+            <button
+              type="button"
+              className={picking === key ? 'chosen' : ''}
+              aria-pressed={picking === key}
+              title="Click the face to add places"
+              onClick={() => setPicking(picking === key ? undefined : key)}
+            >
+              {picking === key ? 'Done' : 'Click'}
+            </button>
+          </span>
+        )
+      case 'file':
+        return (
+          <select aria-label={f.label} value={value ?? ''} onChange={(e) => set(f.path, e.target.value)}>
+            <option value="">Choose a part, STEP file or circuit…</option>
+            {[...new Set([...(value ? [value] : []), ...files])].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        )
+      case 'component':
+        return (
+          <select aria-label={f.label} value={value ?? ''} onChange={(e) => set(f.path, e.target.value)}>
+            <option value="">Choose…</option>
+            {[...new Set(bodies.map(ownerOf))].map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </select>
+        )
+      case 'bodies': {
+        const on: string[] = value ?? []
+        return (
+          <span className="cad-checks">
+            {bodies
+              .filter((x) => x !== d.body)
+              .map((x) => (
+                <span key={x}>
+                  <input
+                    type="checkbox"
+                    aria-label={x}
+                    checked={on.includes(x)}
+                    onChange={(e) => set(f.path, e.target.checked ? [...on, x] : on.filter((y) => y !== x))}
+                  />{' '}
+                  {x}
+                </span>
+              ))}
+          </span>
         )
       }
       case 'plane':
@@ -302,7 +402,7 @@ export function FeatureForm({
           ))}
         </>
       )}
-      {error && <ErrorNote>{error}</ErrorNote>}
+      {hint ? <p className="cad-hint">{hint}</p> : error && <ErrorNote>{error}</ErrorNote>}
       {!error && warning && <p className="cad-warn">{warning}</p>}
       {!error && changes.length > 0 && (
         <ul className="cad-changes">
@@ -315,7 +415,7 @@ export function FeatureForm({
         <button type="button" className="secondary" onClick={onCancel}>
           Cancel
         </button>
-        <button type="submit" className="primary" disabled={!!error || !!rawError}>
+        <button type="submit" className="primary" disabled={!!hint || !!error || !!rawError}>
           {editing.isNew ? 'Add' : 'Apply'}
         </button>
       </div>

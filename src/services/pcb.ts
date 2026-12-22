@@ -48,6 +48,11 @@ export type BuildResult = {
   }
   issues: Issue[]
   placements: Placement[]
+  outline?: {
+    outline: [number, number][]
+    thickness: number
+    holes: { x: number; y: number; diameter: number }[]
+  } | null
   ms: number
 }
 export type Placement = {

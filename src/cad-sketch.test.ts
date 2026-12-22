@@ -10,7 +10,9 @@ const params = { w: 40, h: 20 }
 const kernel = new Kernel()
 test.after(() => kernel.dispose())
 const solve = (sketch: unknown, drag?: unknown) =>
-  kernel.request('sketch', '{}', { sketch, drag, params }) as Promise<Solution & { open?: string; shapes: number }>
+  kernel.request('sketch', '{}', { sketch, drag, params }) as Promise<
+    Solution & { open?: string; shapes: number }
+  >
 const drawn = (profiles: unknown[]) => toDrawn(Sketch.parse({ profiles }), (x) => evaluate(x, params))
 
 test('profiles become fully defined drawings of the same size', async () => {
@@ -49,12 +51,24 @@ test('dragging follows the constraints and conflicts are named', async () => {
   })
   assert.match(bad.problem!, /contradict/)
   assert.ok(bad.conflicts.includes('x2'))
-  const again = await solve({ ...s, constraints: [...s.constraints, { id: 'x1', type: 'parallel', a: s.entities[0].id, b: top }] })
+  const again = await solve({
+    ...s,
+    constraints: [...s.constraints, { id: 'x1', type: 'parallel', a: s.entities[0].id, b: top }],
+  })
   assert.deepEqual(again.redundant, ['x1'])
 })
 
 test('open and branching sketches say where', () => {
-  const s = drawn([{ type: 'polygon', points: [[0, 0], [10, 0], [10, 10]] }])
+  const s = drawn([
+    {
+      type: 'polygon',
+      points: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+      ],
+    },
+  ])
   const solution = { points: s.points, radii: {}, dof: 0, conflicts: [], redundant: [] }
   assert.equal(loops(s, solution).length, 1)
   assert.throws(() => loops({ ...s, entities: s.entities.slice(1) }, solution), /open at \(/)
@@ -63,13 +77,21 @@ test('open and branching sketches say where', () => {
   // A hole inside an island inside a plate.
   const nested = drawn([30, 20, 10].map((diameter) => ({ type: 'circle', diameter })))
   const found = loops(nested, { ...solution, radii: {} })
-  assert.deepEqual(found.map((l) => l.hole), [false, true, false])
+  assert.deepEqual(
+    found.map((l) => l.hole),
+    [false, true, false],
+  )
 })
 
 test('a selection offers what fits it', () => {
   const s = drawn([{ type: 'rect', width: 30, height: 20 }])
   const [a, b] = s.entities.map((e) => e.id)
-  assert.deepEqual(offers(s, [a]).map((o) => o.type).slice(0, 2), ['distance', 'distance_x'])
+  assert.deepEqual(
+    offers(s, [a])
+      .map((o) => o.type)
+      .slice(0, 2),
+    ['distance', 'distance_x'],
+  )
   assert.equal(measured(s, offers(s, [a])[0]), 30)
   assert.equal(measured(s, { type: 'angle', a, b }), 90)
   assert.ok(offers(s, [a, b]).some((o) => o.type === 'perpendicular'))

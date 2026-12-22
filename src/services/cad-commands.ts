@@ -16,6 +16,7 @@ const fmt = (x: number) => (Math.round(x * 100) / 100).toString()
 
 export function summarize(r: { error?: string; status: FeatureStatus[]; stats: any }) {
   const bad = r.status.filter((s) => !s.ok)
+  const free = r.status.filter((s) => s.dof)
   const warn = r.status.filter((s) => s.warn)
   return [
     r.error ? 'Error: ' + r.error : '',
@@ -23,6 +24,10 @@ export function summarize(r: { error?: string; status: FeatureStatus[]; stats: a
       ? 'Failing features: ' + bad.map((s) => `${s.id}: ${s.error}`).join('; ')
       : 'All features built.',
     warn.length ? 'Check: ' + warn.map((s) => `${s.id}: ${s.warn}`).join('; ') : '',
+    free.length
+      ? 'Sketches with sizes or places not fixed yet: ' +
+        free.map((s) => `${s.id} (${s.dof} free)`).join(', ')
+      : '',
     ...r.stats.bodies.map(
       (b: any) =>
         `Body ${b.id}: volume ${fmt(b.volume)} mm³, bounds [${b.bounds[0].map(fmt)}] to [${b.bounds[1].map(fmt)}]`,

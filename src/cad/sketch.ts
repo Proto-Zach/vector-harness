@@ -330,6 +330,16 @@ export function middle(c: Curve): P2 {
   if (c.type === 'line') return [(c.from[0] + c.to[0]) / 2, (c.from[1] + c.to[1]) / 2]
   return c.type === 'arc' ? c.mid : [c.center[0] - c.radius, c.center[1]]
 }
+// The centre of the circle through three points.
+export function centre(a: P2, b: P2, c: P2): P2 | undefined {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
+  if (Math.abs(d) < 1e-9) return
+  const [x, y, z] = [a, b, c].map((p) => p[0] ** 2 + p[1] ** 2)
+  return [
+    (x * (b[1] - c[1]) + y * (c[1] - a[1]) + z * (a[1] - b[1])) / d,
+    (x * (c[0] - b[0]) + y * (a[0] - c[0]) + z * (b[0] - a[0])) / d,
+  ]
+}
 export function trace(c: Curve, steps = 24): P2[] {
   if (c.type === 'line') return [c.from, c.to]
   if (c.type === 'circle')
@@ -337,21 +347,15 @@ export function trace(c: Curve, steps = 24): P2[] {
       const t = (k / steps) * Math.PI
       return [c.center[0] + c.radius * Math.cos(t), c.center[1] + c.radius * Math.sin(t)]
     })
-  // The circle through three points.
-  const [ax, ay] = c.from
-  const [bx, by] = [c.mid[0] - ax, c.mid[1] - ay]
-  const [cx, cy] = [c.to[0] - ax, c.to[1] - ay]
-  const d = 2 * (bx * cy - by * cx)
-  if (Math.abs(d) < 1e-12) return [c.from, c.mid, c.to]
-  const u: P2 = [
-    ax + (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d,
-    ay + (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d,
-  ]
+  const u = centre(c.from, c.mid, c.to)
+  if (!u) return [c.from, c.mid, c.to]
+  const left =
+    (c.mid[0] - c.from[0]) * (c.to[1] - c.from[1]) - (c.mid[1] - c.from[1]) * (c.to[0] - c.from[0]) > 0
   const r = dist(u, c.from)
   const from = angle(u, c.from)
   let to = angle(u, c.to)
-  if (d > 0 && to <= from) to += 2 * Math.PI
-  if (d < 0 && to >= from) to -= 2 * Math.PI
+  if (left && to <= from) to += 2 * Math.PI
+  if (!left && to >= from) to -= 2 * Math.PI
   return Array.from({ length: steps + 1 }, (_, k): P2 => {
     const t = from + ((to - from) * k) / steps
     return [u[0] + r * Math.cos(t), u[1] + r * Math.sin(t)]
@@ -365,6 +369,31 @@ const inside = ([x, y]: P2, path: P2[]) => {
     if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) odd = !odd
   }
   return odd
+}
+
+// The curves of an open sketch in order from one end to the other, for paths.
+export function chain(s: Sketch, solution: Solution): Curve[] {
+  const curves = (s.entities ?? []).filter((e) => !e.aux).map((e) => curveOf(e, solution))
+  if (curves.length === 1) return curves
+  const key = (p: P2) => Math.round(p[0] * 1e4) + ',' + Math.round(p[1] * 1e4)
+  const parts = curves.map((c) => {
+    if (c.type === 'circle') throw Error('A path is one run of lines and arcs, or a single circle.')
+    return c
+  })
+  const ends = parts.flatMap((c) => [key(c.from), key(c.to)])
+  const free = ends.filter((k) => ends.filter((x) => x === k).length === 1)
+  const left = new Set(parts)
+  let at = free[0] ?? ends[0]
+  const out: Curve[] = []
+  while (left.size) {
+    const next = [...left].find((c) => key(c.from) === at || key(c.to) === at)
+    if (!next) throw Error('The path is in pieces. Connect its lines end to end.')
+    left.delete(next)
+    const turned = key(next.from) === at ? next : (flip(next) as typeof next)
+    out.push(turned)
+    at = key(turned.to)
+  }
+  return out
 }
 
 // The closed loops of a sketch, outermost first. A loop inside another is a

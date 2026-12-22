@@ -81,6 +81,8 @@ type Body = {
   inside: THREE.Mesh
   lines: THREE.LineSegments
   points: Float32Array
+  // How far an exploded view moves it.
+  offset: THREE.Vector3
 }
 const v3 = (v: Vec) => new THREE.Vector3(...v)
 
@@ -96,6 +98,7 @@ export class Viewer {
   private grid?: THREE.GridHelper
   private axes = new THREE.AxesHelper(10)
   private bodies: Body[] = []
+  private explode = 0
   private observer?: ResizeObserver
   // The window the panel is in now. A popped-out panel moves its DOM into
   // another window, which has its own frames, pixel ratio and observers.
@@ -236,12 +239,13 @@ export class Viewer {
       lg.setAttribute('position', new THREE.BufferAttribute(points, 3))
       const lines = new THREE.LineSegments(lg, this.lineMaterial)
       this.model.add(mesh, inside, lines)
-      return { data: m, mesh, inside, lines, points }
+      return { data: m, mesh, inside, lines, points, offset: new THREE.Vector3() }
     })
     this.showBodies()
     const box = new THREE.Box3()
     for (const b of this.bodies) box.expandByObject(b.mesh)
     if (!box.isEmpty()) this.bounds = box
+    this.spread()
     this.setGrid()
     this.hovered = undefined
     this.selected = []
@@ -262,6 +266,29 @@ export class Viewer {
     this.hidden = new Set(ids)
     this.showBodies()
     this.paint()
+  }
+  // Moves bodies apart from the middle of the assembly, to see inside. Only
+  // the view changes: 0 is assembled, 1 twice as far out.
+  setExplode(by: number) {
+    this.explode = by
+    this.spread()
+    this.paint()
+  }
+  private spread() {
+    const middle = this.bounds.getCenter(new THREE.Vector3())
+    const size = this.bounds.getSize(new THREE.Vector3()).length()
+    for (const b of this.bodies) {
+      const g = b.mesh.geometry
+      if (!g.boundingBox) g.computeBoundingBox()
+      const out = g.boundingBox!.getCenter(new THREE.Vector3()).sub(middle)
+      // Parts stacked on the same centre still come apart, upward.
+      if (out.length() < size * 0.02) out.set(0, 0, size * 0.02 * (this.bodies.indexOf(b) + 1))
+      b.offset.copy(out).multiplyScalar(this.explode * 1.5)
+      for (const o of [b.mesh, b.inside, b.lines]) {
+        o.position.copy(b.offset)
+        o.updateMatrixWorld()
+      }
+    }
   }
   setEdges(on: boolean) {
     this.showEdges = on
@@ -309,7 +336,7 @@ export class Viewer {
     if (!b || this.hidden.has(p.body)) return
     if (p.kind === 'vertex') {
       if (!p.point) return
-      const g = new THREE.BufferGeometry().setFromPoints([v3(p.point)])
+      const g = new THREE.BufferGeometry().setFromPoints([v3(p.point).add(b.offset)])
       const m = new THREE.PointsMaterial({ color, size: 10, sizeAttenuation: false, depthTest: false })
       const dot = new THREE.Points(g, m)
       dot.renderOrder = 3
@@ -323,6 +350,7 @@ export class Viewer {
       const m = new LineMaterial({ color, linewidth: width, depthTest: false })
       const line = new LineSegments2(g, m)
       line.renderOrder = 2
+      line.position.copy(b.offset)
       return void this.marks.add(line)
     }
     const range =
@@ -341,7 +369,9 @@ export class Viewer {
       side: THREE.DoubleSide,
       clippingPlanes: this.planes,
     })
-    this.marks.add(new THREE.Mesh(g, m))
+    const patch = new THREE.Mesh(g, m)
+    patch.position.copy(b.offset)
+    this.marks.add(patch)
   }
   private hover(p: Pick | undefined) {
     const same = (a?: Pick, b?: Pick) =>
@@ -398,7 +428,7 @@ export class Viewer {
           (p) => near.index! >= p.start && near.index! < p.start + p.count,
         )
         const ends = body.data.edgeInfo[index]?.ends ?? []
-        const corner = ends.find((q) => ray.ray.distanceToPoint(v3(q)) < reach)
+        const corner = ends.find((q) => ray.ray.distanceToPoint(v3(q).add(body.offset)) < reach)
         if (corner && filter !== 'edge') return { body: body.data.id, kind: 'vertex', index, point: corner }
         if (index >= 0 && filter !== 'vertex') return { body: body.data.id, kind: 'edge', index }
       }
@@ -411,7 +441,12 @@ export class Viewer {
     const index = body.data.faces.findIndex((f) => at >= f.start && at < f.start + f.count)
     return index < 0
       ? undefined
-      : { body: body.data.id, kind: 'face', index, point: hit.point.toArray() as Vec }
+      : {
+          body: body.data.id,
+          kind: 'face',
+          index,
+          point: hit.point.clone().sub(body.offset).toArray() as Vec,
+        }
   }
   private press(e: PointerEvent) {
     if (e.button !== 0) return

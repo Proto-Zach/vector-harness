@@ -583,3 +583,34 @@
   padding: 3px 6px;
   text-align: center;
 }
+
+.cad-group {
+  display: inline-flex;
+}
+.cad-group:not(:last-child) {
+  padding-right: 4px;
+  border-right: 1px solid var(--line);
+}
+.cad-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cad-motion label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+}
+.cad-motion label > span {
+  flex: 0 0 70px;
+}
+.cad-motion input {
+  flex: 1;
+  min-width: 0;
+}
+.cad-hint {
+  margin: 6px 0;
+  color: var(--accent);
+  font-size: 12px;
+}

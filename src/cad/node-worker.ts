@@ -5,7 +5,8 @@
 import { parentPort } from 'node:worker_threads'
 import { createRequire } from 'node:module'
 import opencascade from 'replicad-opencascadejs'
-import { setOC } from 'replicad'
+import fs from 'node:fs'
+import { importSTEP, loadFont, setOC } from 'replicad'
 import { GcsWrapper, init_planegcs_module } from '@salusoft89/planegcs'
 import { evaluate, parsePart, Sketch, type Part } from './doc.js'
 import { loops, setSketchSolver, solveSketch, type P2 } from './sketch.js'
@@ -23,11 +24,13 @@ import {
   stepBytes,
   stlBytes,
   type Built,
+  type Files,
   type GhostMesh,
   type Target,
 } from './kernel.js'
 import { printability, weld } from './analysis.js'
 import { checkRules } from './rules.js'
+import type { WireFile } from './files.js'
 import { threeMF } from './threemf.js'
 import { fullName, select } from './selectors.js'
 import { edgeEntities, faceEntities, type EdgeInfo, type FaceInfo } from './names.js'
@@ -54,26 +57,68 @@ const ready = (async () => {
     solver.debug_mode = 0
     return solver
   })
+  for (const [family, file] of [
+    ['regular', 'LiberationSans-Regular.ttf'],
+    ['bold', 'LiberationSans-Bold.ttf'],
+  ]) {
+    const bytes = fs.readFileSync(new URL('../../fonts/' + file, import.meta.url))
+    await loadFont(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      family,
+    )
+  }
 })()
 
 // Recent builds. The panel and agents often ask for a build, then stats, then
 // an export of the same text; an edited text reuses the features before the edit.
 const cache = new BuildCache()
 let recent: { key: string; built: Built }[] = []
-function built(text: string, upTo?: number) {
-  const key = (upTo ?? '') + '\n' + text
+function built(text: string, upTo?: number, files?: Files) {
+  const key = (upTo ?? '') + '\n' + [...(files?.values() ?? [])].map((f) => f.hash).join() + '\n' + text
   let hit = recent.find((r) => r.key === key)
-  if (!hit) hit = { key, built: build(parsePart(text), upTo, cache) }
+  if (!hit) hit = { key, built: build(parsePart(text), upTo, cache, files) }
   recent = [hit, ...recent.filter((r) => r !== hit)].slice(0, 4)
   return hit.built
+}
+// Files placed as components, kept by hash. The main process sends a STEP
+// file's bytes the first time only.
+const steps = new Map<string, Awaited<ReturnType<typeof importSTEP>>>()
+async function unpack(wire: Record<string, WireFile> | undefined): Promise<Files> {
+  const files: Files = new Map()
+  for (const [name, f] of Object.entries(wire ?? {})) {
+    if (f.kind === 'part') {
+      try {
+        files.set(name, { kind: 'part', hash: f.hash, part: parsePart(f.text) })
+      } catch (e) {
+        files.set(name, { kind: 'error', hash: f.hash, message: `${name}: ${(e as Error).message}` })
+      }
+    } else if (f.kind === 'step') {
+      let shape = steps.get(f.hash)
+      if (!shape && f.data)
+        try {
+          shape = await importSTEP(new Blob([f.data as BlobPart]))
+          steps.set(f.hash, shape)
+        } catch {
+          // OpenCascade throws bare numbers for files it cannot read.
+        }
+      files.set(
+        name,
+        shape
+          ? { kind: 'step', hash: f.hash, shape }
+          : { kind: 'error', hash: f.hash, message: `${name} is not a STEP file OpenCascade can read.` },
+      )
+    } else files.set(name, f)
+  }
+  return files
 }
 const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64')
 
 async function handle(r: WorkerRequest): Promise<unknown> {
   await ready
-  if (r.op === 'flex') return flex(parsePart(r.text), String(r.name), r.values as (number | string)[])
+  const files = await unpack(r.files as Record<string, WireFile> | undefined)
+  if (r.op === 'flex') return flex(parsePart(r.text), String(r.name), r.values as (number | string)[], files)
   const upTo = typeof r.upTo === 'number' ? r.upTo : undefined
-  const b = built(r.text, upTo)
+  const b = built(r.text, upTo, files)
   switch (r.op) {
     case 'build': {
       const meshes = meshBodies(b.bodies).map((m) => ({
@@ -121,7 +166,7 @@ async function handle(r: WorkerRequest): Promise<unknown> {
       return measure(b, r.targets as Target[])
     // What changed between text (before) and next (after).
     case 'compare':
-      return compare(b, built(String(r.next)))
+      return compare(b, built(String(r.next), undefined, files))
     // A sketch being drawn, before it is part of the timeline. The part is
     // built up to the feature so a face it lies on can be found.
     case 'sketch': {
@@ -152,7 +197,7 @@ async function handle(r: WorkerRequest): Promise<unknown> {
     // upTo shows the part before a feature, nextUpTo the part with it, so the
     // preview is that feature's own effect.
     case 'preview': {
-      const after = built(String(r.next), typeof r.nextUpTo === 'number' ? r.nextUpTo : undefined)
+      const after = built(String(r.next), typeof r.nextUpTo === 'number' ? r.nextUpTo : undefined, files)
       const pack = (g: GhostMesh) => ({
         vertices: b64(g.vertices),
         normals: b64(g.normals),
@@ -198,12 +243,12 @@ async function handle(r: WorkerRequest): Promise<unknown> {
 // Rebuilds with one parameter set to each value in turn, so an agent can
 // prove a model reshapes cleanly across its range (a robustness check from
 // parametric CAD practice). The file is not changed.
-function flex(part: Part, name: string, values: (number | string)[]) {
+function flex(part: Part, name: string, values: (number | string)[], files: Files) {
   if (!(name in part.params)) throw Error('No parameter ' + name)
   if (!Array.isArray(values) || !values.length || values.length > 10)
     throw Error('values takes 1 to 10 values')
   return values.map((value) => {
-    const b = build({ ...part, params: { ...part.params, [name]: value } }, undefined, cache)
+    const b = build({ ...part, params: { ...part.params, [name]: value } }, undefined, cache, files)
     const s = stats(b.bodies)
     const failing = b.status.filter((x) => !x.ok).map((x) => `${x.id}: ${x.error}`)
     return {

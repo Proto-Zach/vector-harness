@@ -112,6 +112,28 @@ export function useCadModel(host: PanelHost, file: string | null) {
     if (session?.problem) return setError(session.problem)
     build(text, upTo).catch(() => {})
   }, [text, session?.problem, upTo, build])
+  // Shows another version of the part for a moment, such as a joint being
+  // moved. Only the latest one asked for is built.
+  const driven = useRef<string>(undefined)
+  const driving = useRef(false)
+  const drive = useCallback(
+    async (source: string) => {
+      driven.current = source
+      if (driving.current) return
+      driving.current = true
+      let done: string | undefined
+      while (driven.current !== undefined && driven.current !== done) {
+        done = driven.current
+        await build(done).catch(() => {})
+      }
+      driving.current = false
+    },
+    [build],
+  )
+  const settle = useCallback(() => {
+    driven.current = undefined
+    if (live.current && !live.current.problem) build(live.current.text, upTo).catch(() => {})
+  }, [build, upTo])
   useEffect(() => {
     if (!part?.rules?.length) return setRules([])
     let stop = false
@@ -158,7 +180,23 @@ export function useCadModel(host: PanelHost, file: string | null) {
       ),
     [run],
   )
-  return { session, text, part, result, rules, busy, error, setError, upTo, setUpTo, fresh, run, edit }
+  return {
+    session,
+    text,
+    part,
+    result,
+    rules,
+    busy,
+    error,
+    setError,
+    upTo,
+    setUpTo,
+    fresh,
+    run,
+    edit,
+    drive,
+    settle,
+  }
 }
 export type CadModel = ReturnType<typeof useCadModel>
 

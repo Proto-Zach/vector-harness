@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Circle, Minus, MousePointer2, Redo2, Spline, Square, Trash2, Undo2, X } from 'lucide-react'
 import { evaluate, type Expr, type Sketch, type SketchConstraint, type SketchEntity } from '../../cad/doc.js'
-import { axes, type P2, type Solution } from '../../cad/sketch.js'
+import { axes, centre, type P2, type Solution } from '../../cad/sketch.js'
 import { IconBtn } from '../../ui-base.js'
 import { ErrorNote } from '../../ui-kit.js'
 import {
@@ -65,16 +65,6 @@ function nearest(p: P2, path: P2[]) {
   }
   return best
 }
-// The centre of the circle through three points.
-function around(a: P2, b: P2, c: P2): P2 | undefined {
-  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]))
-  if (Math.abs(d) < 1e-9) return
-  const [x, y, z] = [a, b, c].map((p) => p[0] ** 2 + p[1] ** 2)
-  return [
-    (x * (b[1] - c[1]) + y * (c[1] - a[1]) + z * (a[1] - b[1])) / d,
-    (x * (c[0] - b[0]) + y * (a[0] - c[0]) + z * (b[0] - a[0])) / d,
-  ]
-}
 const settle = (s: Drawn, r: Solution): Drawn => ({
   ...s,
   points: r.points,
@@ -85,6 +75,7 @@ export function Sketcher({
   sketch,
   params,
   backdrop,
+  open,
   solve,
   onDone,
   onCancel,
@@ -92,6 +83,8 @@ export function Sketcher({
   sketch: Sketch
   params: Record<string, number>
   backdrop: Backdrop[]
+  // A path or a rib, which does not need to close.
+  open: boolean
   solve: SketchSolve
   onDone: (s: Drawn) => void
   onCancel: () => void
@@ -349,7 +342,7 @@ export function Sketcher({
       change(d.n)
     } else if (tool === 'arc') {
       if (list.length < 3) return setSpots(list)
-      const c = around(a.at, list[2].at, b.at)
+      const c = centre(a.at, list[2].at, b.at)
       if (!c) return setError('The three points of the arc are in a line.')
       const d = drafting()
       const [i, j] = [d.point(a), d.point(b)]
@@ -498,7 +491,7 @@ export function Sketcher({
       })
     if (tool === 'circle') return ring(a.at, dist(a.at, c))
     if (!b) return [a.at, c]
-    const m = around(a.at, c, b.at)
+    const m = centre(a.at, c, b.at)
     if (!m) return [a.at, c, b.at]
     const turn = (p: P2) => Math.atan2(p[1] - m[1], p[0] - m[0])
     const left = (b.at[0] - a.at[0]) * (c[1] - a.at[1]) - (b.at[1] - a.at[1]) * (c[0] - a.at[0]) < 0
@@ -510,10 +503,12 @@ export function Sketcher({
 
   const state = info?.problem
     ? info.problem
-    : (info?.open ??
+    : (!open && info?.open) ||
       (s.entities.length
-        ? `${info?.shapes ?? 0} closed ${info?.shapes === 1 ? 'shape' : 'shapes'}`
-        : 'Pick a tool and draw.'))
+        ? open
+          ? `${s.entities.filter((e) => !e.aux).length} lines and curves`
+          : `${info?.shapes ?? 0} closed ${info?.shapes === 1 ? 'shape' : 'shapes'}`
+        : 'Pick a tool and draw.')
   const free = info && s.entities.length > 0 ? info.dof : undefined
   // Marks sit in a row next to what they are about.
   const rows = new Map<string, number>()
