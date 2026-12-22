@@ -19,7 +19,7 @@
 
 import type { ComponentType } from 'react'
 import type { LucideIcon } from 'lucide-react'
-import type { ZodType } from 'zod'
+import { z, type ZodType } from 'zod'
 import type { Project, View } from '../shared.js'
 
 // A JSON-serializable value. Panel state is saved with the layout, so it must
@@ -39,6 +39,10 @@ export type PanelCommand = {
   // 'share' sends what the panel shows (a signed-in web page, say) to the
   // model provider: denied in Plan mode, asks each time below Full Access.
   effect: Effect
+  // Runs in the main process, in the kind's service (Service.command), so it
+  // works while the panel is hidden or another project is on screen. Agents may
+  // then use the kind itself as the panel id.
+  main?: boolean
 }
 
 export type PanelKind<S extends Json = Json> = {
@@ -62,6 +66,8 @@ export type PanelKind<S extends Json = Json> = {
   files?: string[]
   fileState?: (file: string) => S
   commands?: Record<string, PanelCommand>
+  // Arguments a panel adds to its main commands, such as the file it shows.
+  mainArgs?: (state: S) => Record<string, unknown>
 }
 
 export type PanelProps<S extends Json = Json> = {
@@ -105,4 +111,19 @@ export type PanelRequest = PanelAsk & { id: string; project: string }
 export type PanelReply = { id: string; ok: boolean; value?: unknown; error?: string }
 export type PanelBridge = (project: string, request: PanelAsk) => Promise<unknown>
 // The reply to a command check: what the command will do.
-export type CommandCheck = { effect: Effect; title: string }
+export type CommandCheck = {
+  effect: Effect
+  title: string
+  // Set for a main command: run it in this kind's service with these arguments.
+  main?: { kind: string; args: Record<string, unknown> }
+}
+
+// Commands as agents read them, with arguments as JSON Schema.
+export function describeCommands(commands: Record<string, PanelCommand>) {
+  return Object.fromEntries(
+    Object.entries(commands).map(([name, c]) => {
+      const { $schema: _, ...args } = z.toJSONSchema(c.args) as Record<string, unknown>
+      return [name, { description: c.description, effect: c.effect, args }]
+    }),
+  )
+}

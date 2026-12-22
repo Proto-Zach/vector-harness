@@ -5,8 +5,13 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { registerService, type ServiceContext } from '../services.js'
+import { z } from 'zod'
+import { registerService, type Caller, type ServiceContext } from '../services.js'
 import { blankPart, extension, guide, parsePart, stringify } from '../cad/doc.js'
+import { applyOps, CadOps } from '../cad/ops.js'
+import { CadSessions, person, type Author, type Picked, type Proposal } from '../cad/session.js'
+import { cadCommands, TargetArg } from '../cad/commands.js'
+import { editOps, runCommand, type CommandTools } from './cad-commands.js'
 import type { WorkerReply } from '../cad/node-worker.js'
 
 // Long enough for a heavy fillet on a detailed part; a hung kernel is restarted.
@@ -93,10 +98,75 @@ function exportPath(ctx: ServiceContext, file: string, format: string, out: unkn
 export function cadService(kernel = new Kernel()) {
   const source = async (ctx: ServiceContext, d: Record<string, unknown>) =>
     typeof d.text === 'string' ? d.text : await fs.readFile(partPath(ctx, d.file), 'utf8')
-  return {
+  const sessions = new CadSessions()
+  const session = (file: unknown, ctx: ServiceContext) => sessions.get(partPath(ctx, file))
+  const ops = (value: unknown) => {
+    const r = CadOps.safeParse(value)
+    if (!r.success) throw Error('Not valid edits: ' + z.prettifyError(r.error))
+    return r.data
+  }
+  const number = (v: unknown) => (typeof v === 'number' ? v : undefined)
+  const service = {
     kernel,
-    async handle(op: string, d: Record<string, unknown>, ctx: ServiceContext) {
+    async handle(op: string, d: Record<string, unknown>, ctx: ServiceContext): Promise<unknown> {
       switch (op) {
+        // ---- The shared session, for the panel
+        // Answers when the part, a proposal, the selection or a highlight
+        // changed since tick, or after a few seconds.
+        case 'watch':
+          return (await session(d.file, ctx)).watch(
+            typeof d.epoch === 'string' ? d.epoch : undefined,
+            number(d.tick),
+            Math.min(10_000, number(d.wait) ?? 8000),
+          )
+        case 'edit':
+          return (await session(d.file, ctx)).edit(ops(d.ops), person, {
+            base: number(d.base),
+            label: typeof d.label === 'string' ? d.label : undefined,
+          })
+        case 'undo':
+        case 'redo':
+          return (await session(d.file, ctx))[op](person, number(d.rev))
+        case 'select': {
+          const s = await session(d.file, ctx)
+          const picks = z.array(TargetArg).max(200).parse(d.items) as Picked[]
+          if (JSON.stringify(picks) !== JSON.stringify(s.selection)) {
+            s.selection = picks
+            s.touch()
+          }
+          return
+        }
+        case 'clearHighlight': {
+          const s = await session(d.file, ctx)
+          s.highlight = undefined
+          s.touch()
+          return
+        }
+        // The see-through difference between the part and a proposal or edits.
+        case 'preview': {
+          const s = await session(d.file, ctx)
+          const before = parsePart(s.text)
+          const next =
+            d.proposal && !d.ops
+              ? s.preview(String(d.proposal))
+              : Array.isArray(d.ops) && !d.ops.length
+                ? before
+                : applyOps(before, ops(d.ops))
+          return kernel.request('preview', s.text, {
+            next: JSON.stringify(next),
+            upTo: number(d.upTo),
+            nextUpTo: number(d.nextUpTo),
+          })
+        }
+        case 'accept':
+          return (await session(d.file, ctx)).accept(String(d.proposal), d.ops ? ops(d.ops) : undefined)
+        case 'reject':
+          return (await session(d.file, ctx)).close(String(d.proposal))
+        case 'measure':
+          return kernel.request('measure', await source(ctx, d), {
+            targets: z.array(TargetArg).min(1).max(2).parse(d.targets),
+          })
+        // ---- Files and the kernel
         case 'guide':
           return guide
         case 'list':
@@ -127,6 +197,8 @@ export function cadService(kernel = new Kernel()) {
             selector: d.selector,
             body: d.body,
           })
+        case 'rules':
+          return kernel.request(op, await source(ctx, d))
         case 'interference':
           return kernel.request(op, await source(ctx, d))
         case 'flex':
@@ -149,7 +221,37 @@ export function cadService(kernel = new Kernel()) {
       throw Error('Unknown CAD request ' + op)
     },
     dispose: () => kernel.dispose(),
+    agent: {
+      title: 'CAD',
+      description: 'Parametric 3D parts (.vcad.json) shared with the person: read their selection, edit, propose, measure and check.',
+      commands: cadCommands,
+      run: (name: string, args: Record<string, unknown>, ctx: ServiceContext, caller: Caller) =>
+        runCommand(tools, name, args, ctx, author(caller)),
+      // An edit waiting for approval shows in the panel as a preview.
+      async waiting(
+        name: string,
+        args: Record<string, any>,
+        ctx: ServiceContext,
+        caller: Caller,
+        approval: string,
+      ) {
+        const edits = editOps(name, args)
+        if (!edits || !args.file) return () => {}
+        const s = await session(args.file, ctx)
+        const p: Proposal = await s.propose(edits, author(caller), String(args.why ?? ''))
+        p.approval = approval
+        s.touch()
+        return () => s.close(p.id)
+      },
+    },
   }
+  const author = (c: Caller): Author => ({ id: c.id, name: c.name, kind: 'agent' })
+  const tools: CommandTools = {
+    session,
+    request: (op, text, extra) => kernel.request(op, text, extra),
+    handle: (op, d, ctx) => service.handle(op, d, ctx),
+  }
+  return service
 }
 
 registerService('cad', cadService())

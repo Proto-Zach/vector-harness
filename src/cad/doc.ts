@@ -132,14 +132,14 @@ export const Feature = z.discriminatedUnion('type', [
     ...target,
     type: z.literal('fillet'),
     radius: Expr,
-    edges: z.string().max(400).default('all'),
+    edges: z.string().max(4000).default('all'),
   }),
   z.object({
     ...base,
     ...target,
     type: z.literal('chamfer'),
     distance: Expr,
-    edges: z.string().max(400).default('all'),
+    edges: z.string().max(4000).default('all'),
   }),
   z.object({
     ...base,
@@ -147,7 +147,7 @@ export const Feature = z.discriminatedUnion('type', [
     type: z.literal('shell'),
     thickness: Expr,
     // Faces removed to open the shell, e.g. ">Z" for the top.
-    faces: z.string().max(400),
+    faces: z.string().max(4000),
   }),
   z.object({
     ...base,
@@ -184,6 +184,36 @@ export const Feature = z.discriminatedUnion('type', [
 export type Feature = z.infer<typeof Feature>
 export type FeatureType = Feature['type']
 
+// A remark pinned to the model, by a person or an agent.
+export const Note = z.object({
+  id: z.string().min(1).max(64),
+  text: z.string().min(1).max(1000),
+  author: z.string().max(120).optional(),
+  // Where it sits, and the face or edge it is about.
+  at: z.tuple([z.number(), z.number(), z.number()]).optional(),
+  body: z.string().max(200).optional(),
+  ref: z.string().max(400).optional(),
+})
+export type Note = z.infer<typeof Note>
+// A requirement checked after every change, whoever made it.
+const ruleBase = { id: z.string().min(1).max(64), label: z.string().max(200).optional() }
+export const Rule = z.discriminatedUnion('type', [
+  z.object({ ...ruleBase, type: z.literal('min_wall'), value: Expr }),
+  // Outer size limits in mm; leave out an axis that does not matter.
+  z.object({ ...ruleBase, type: z.literal('max_size'), x: Expr.optional(), y: Expr.optional(), z: Expr.optional() }),
+  z.object({ ...ruleBase, type: z.literal('max_volume'), value: Expr }),
+  z.object({ ...ruleBase, type: z.literal('no_interference') }),
+  // Two expressions over parameters, such as gap >= 0.2.
+  z.object({
+    ...ruleBase,
+    type: z.literal('compare'),
+    left: Expr,
+    is: z.enum(['<', '<=', '=', '>=', '>']),
+    right: Expr,
+  }),
+])
+export type Rule = z.infer<typeof Rule>
+
 export const Part = z.object({
   format: z.literal('vector-part').default('vector-part'),
   version: z.literal(1).default(1),
@@ -191,6 +221,8 @@ export const Part = z.object({
   // name -> value or expression over earlier names.
   params: z.record(z.string().regex(/^[A-Za-z_]\w{0,63}$/), Expr).default({}),
   features: z.array(Feature).max(500).default([]),
+  notes: z.array(Note).max(200).optional(),
+  rules: z.array(Rule).max(100).optional(),
 })
 export type Part = z.infer<typeof Part>
 export const extension = '.vcad.json'

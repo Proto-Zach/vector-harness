@@ -5,22 +5,29 @@
 import { parentPort } from 'node:worker_threads'
 import { createRequire } from 'node:module'
 import opencascade from 'replicad-opencascadejs'
-import { measureVolume, setOC } from 'replicad'
+import { setOC } from 'replicad'
 import { parsePart, type Part } from './doc.js'
 import {
   build,
-  describeEdge,
-  describeFace,
+  BuildCache,
+  compare,
+  difference,
   exportQuality,
+  interference,
+  measure,
   meshBodies,
   stats,
   stepBytes,
   stlBytes,
   type Built,
+  type GhostMesh,
+  type Target,
 } from './kernel.js'
 import { printability, weld } from './analysis.js'
+import { checkRules } from './rules.js'
 import { threeMF } from './threemf.js'
-import { select } from './selectors.js'
+import { fullName, select } from './selectors.js'
+import { edgeEntities, faceEntities, type EdgeInfo, type FaceInfo } from './names.js'
 
 export type WorkerRequest = { id: number; op: string; text: string; [key: string]: unknown }
 export type WorkerReply = { id: number; ok: boolean; value?: unknown; error?: string }
@@ -36,13 +43,16 @@ const ready = (async () => {
   setOC(oc as never)
 })()
 
-// The last build, reused while the document text is unchanged (the panel and
-// an agent often ask for a build, then stats, then an export of the same text).
-let last: { key: string; built: Built } | undefined
+// Recent builds. The panel and agents often ask for a build, then stats, then
+// an export of the same text; an edited text reuses the features before the edit.
+const cache = new BuildCache()
+let recent: { key: string; built: Built }[] = []
 function built(text: string, upTo?: number) {
   const key = (upTo ?? '') + '\n' + text
-  if (last?.key !== key) last = { key, built: build(parsePart(text), upTo) }
-  return last.built
+  let hit = recent.find((r) => r.key === key)
+  if (!hit) hit = { key, built: build(parsePart(text), upTo, cache) }
+  recent = [hit, ...recent.filter((r) => r !== hit)].slice(0, 4)
+  return hit.built
 }
 const b64 = (a: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64')
 
@@ -61,6 +71,8 @@ async function handle(r: WorkerRequest): Promise<unknown> {
         edges: b64(m.edges),
         faces: m.faces,
         faceInfo: m.faceInfo,
+        edgeParts: m.edgeParts,
+        edgeInfo: m.edgeInfo,
       }))
       return { status: b.status, error: b.error, params: b.params, stats: stats(b.bodies), meshes }
     }
@@ -72,8 +84,8 @@ async function handle(r: WorkerRequest): Promise<unknown> {
       const body = b.bodies.find((x) => x.id === r.body) ?? b.bodies.at(-1)
       if (!body) throw Error('The part has no bodies.')
       const kind = r.kind === 'edges' ? 'edges' : 'faces'
-      const shapes = kind === 'edges' ? body.shape.edges : body.shape.faces
-      const items = shapes.map(kind === 'edges' ? describeEdge : describeFace)
+      const items: (FaceInfo & Partial<EdgeInfo>)[] =
+        kind === 'edges' ? edgeEntities(body.shape, body.faces()) : faceEntities(body.faces())
       const picked =
         typeof r.selector === 'string' && r.selector ? select(r.selector, items) : items.map((_, k) => k)
       const round = (v: number[]) => v.map((x) => Math.round(x * 1000) / 1000)
@@ -82,28 +94,44 @@ async function handle(r: WorkerRequest): Promise<unknown> {
         kind,
         total: items.length,
         items: picked.slice(0, 200).map((k) => ({
-          index: k,
+          name: fullName(items[k]),
           geom: items[k].geom,
           center: round(items[k].center),
           dir: items[k].dir && round(items[k].dir!),
+          diameter: items[k].radius && Math.round(items[k].radius! * 2000) / 1000,
+          hole: items[k].hole || undefined,
+          length: items[k].length && Math.round(items[k].length! * 1000) / 1000,
         })),
       }
     }
-    case 'interference': {
-      // Overlap between every pair of bodies; parts that should fit together
-      // must not share volume.
-      const pairs: { a: string; b: string; volume: number }[] = []
-      for (let i = 0; i < b.bodies.length; i++)
-        for (let j = i + 1; j < b.bodies.length; j++) {
-          let volume = 0
-          try {
-            volume = measureVolume(b.bodies[i].shape.intersect(b.bodies[j].shape) as never)
-          } catch {}
-          if (volume > 1e-6)
-            pairs.push({ a: b.bodies[i].id, b: b.bodies[j].id, volume: Math.round(volume * 1000) / 1000 })
-        }
-      return { bodies: b.bodies.length, clashes: pairs }
+    case 'measure':
+      return measure(b, r.targets as Target[])
+    // What changed between text (before) and next (after).
+    case 'compare':
+      return compare(b, built(String(r.next)))
+    // Requirements stated in the part, checked against the build.
+    case 'rules':
+      return checkRules(parsePart(r.text), b)
+    // upTo shows the part before a feature, nextUpTo the part with it, so the
+    // preview is that feature's own effect.
+    case 'preview': {
+      const after = built(String(r.next), typeof r.nextUpTo === 'number' ? r.nextUpTo : undefined)
+      const pack = (g: GhostMesh) => ({
+        vertices: b64(g.vertices),
+        normals: b64(g.normals),
+        triangles: b64(g.triangles),
+      })
+      const { added, removed } = difference(b, after)
+      return {
+        status: after.status,
+        error: after.error,
+        added: added.map(pack),
+        removed: removed.map(pack),
+        changes: compare(b, after),
+      }
     }
+    case 'interference':
+      return { bodies: b.bodies.length, clashes: interference(b) }
     case 'analyze': {
       const meshes = meshBodies(b.bodies, exportQuality)
       const bed = Array.isArray(r.bed) ? (r.bed as [number, number, number]) : undefined
@@ -138,7 +166,7 @@ function flex(part: Part, name: string, values: (number | string)[]) {
   if (!Array.isArray(values) || !values.length || values.length > 10)
     throw Error('values takes 1 to 10 values')
   return values.map((value) => {
-    const b = build({ ...part, params: { ...part.params, [name]: value } })
+    const b = build({ ...part, params: { ...part.params, [name]: value } }, undefined, cache)
     const s = stats(b.bodies)
     const failing = b.status.filter((x) => !x.ok).map((x) => `${x.id}: ${x.error}`)
     return {

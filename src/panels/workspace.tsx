@@ -17,9 +17,10 @@ import {
 import { AppWindow, PanelTopClose } from 'lucide-react'
 import { z } from 'zod'
 import type { Project, View } from '../shared.js'
-import { call } from '../ui-base.js'
+import { call, errorText } from '../ui-base.js'
 import { PanelBoundary } from '../ui-kit.js'
 import type { Json, PanelHost, PanelReply, PanelRequest } from './contract.js'
+import { describeCommands } from './contract.js'
 import { kindEnabled, panelKind, panelKinds } from './registry.js'
 import { moduleForPanel } from '../modules/catalog.js'
 import { showModules, useModules } from '../modules/client.js'
@@ -123,7 +124,9 @@ function Frame(props: IDockviewPanelProps<Params>) {
   const host = useMemo<PanelHost>(
     () => ({
       call: (op, data) => call(op, data),
-      service: (op, data = {}) => call('service', { project: project.p.id, kind, op, data }),
+      service: (op, data = {}) => call('service', { project: project.p.id, kind, op, data }).catch((e) => {
+          throw Error(errorText(e))
+        }),
       open: (next, s) => openPanel(props.containerApi, next, s),
       onCommand: (handler) => {
         commands.set(props.api.id, handler)
@@ -302,14 +305,7 @@ function describe() {
     description: k.description,
     ...(k.files ? { opens: k.files } : {}),
     ...(k.singleton ? { singleton: true } : {}),
-    ...(k.commands && {
-      commands: Object.fromEntries(
-        Object.entries(k.commands).map(([name, c]) => {
-          const { $schema: _, ...args } = z.toJSONSchema(c.args) as Record<string, unknown>
-          return [name, { description: c.description, effect: c.effect, args }]
-        }),
-      ),
-    }),
+    ...(k.commands && { commands: describeCommands(k.commands) }),
   }))
 }
 
@@ -344,7 +340,17 @@ async function answer(request: PanelRequest, api: DockviewApi | null): Promise<P
       )
     const parsed = command.args.safeParse(request.args ?? {})
     if (!parsed.success) throw Error('Invalid arguments: ' + z.prettifyError(parsed.error))
-    if (request.check) return reply({ effect: command.effect, title: k.title })
+    if (request.check)
+      return reply({
+        effect: command.effect,
+        title: k.title,
+        ...(command.main && {
+          main: {
+            kind: k.kind,
+            args: { ...k.mainArgs?.((panel.params as Params).state), ...(parsed.data as object) },
+          },
+        }),
+      })
     let handler = commands.get(panel.id)
     if (!handler) {
       panel.api.setActive()

@@ -1,4 +1,5 @@
-// CadQuery-style selectors for edges and faces (">Z", "|Z and >X", "%CIRCLE").
+// CadQuery-style selectors for edges and faces (">Z", "|Z and >X", "%CIRCLE"),
+// plus lasting names ("@lid.end", "@bore.side|lid.end", see names.ts).
 // Agents already know this syntax from CadQuery, and it reads well in a
 // timeline. Pure: the kernel describes each edge or face as an Entity and this
 // module picks indices.
@@ -10,6 +11,9 @@ export type Entity = {
   geom: string
   // Edges: unit direction of a straight edge. Faces: unit normal of a planar face.
   dir?: Vec
+  // The lasting name (names.ts), and which one it is when several share it.
+  name?: string
+  nth?: number
 }
 
 const axes: Record<string, Vec> = { X: [1, 0, 0], Y: [0, 1, 0], Z: [0, 0, 1] }
@@ -23,10 +27,11 @@ type Node =
   | { op: 'all' }
   | { op: '>' | '<' | '|' | '#' | '+' | '-'; axis: Vec }
   | { op: '%'; geom: string }
+  | { op: '@'; name: string; nth?: number }
 
 function tokenize(src: string) {
   const out: string[] = []
-  const re = /\s*(\(|\)|and\b|or\b|not\b|all\b|[<>|#+-][XYZ]\b|%[A-Z_]+|\S+)/giy
+  const re = /\s*(\(|\)|and\b|or\b|not\b|all\b|[<>|#+-][XYZ]\b|%[A-Z_]+|@[^\s()]+|\S+)/giy
   let m: RegExpExecArray | null
   while ((m = re.exec(src)) && m[1]) out.push(m[1])
   return out
@@ -54,6 +59,11 @@ export function parseSelector(src: string): Node {
     if (t[0] === '%') {
       const g = t.slice(1).toUpperCase()
       return { op: '%', geom: geomAlias[g] || g }
+    }
+    if (t[0] === '@' && t.length > 1) {
+      const m = /^@(.+?)(?:#(\d+))?$/.exec(t)!
+      // Edges are named by two faces, in either order.
+      return { op: '@', name: m[1].split('|').sort().join('|'), nth: m[2] ? Number(m[2]) : undefined }
     }
     return fail('unknown term ' + t)
   }
@@ -89,6 +99,8 @@ function run(n: Node, items: Entity[], pool: number[]): number[] {
       const s = new Set(run(n.a, items, pool))
       return pool.filter((k) => !s.has(k))
     }
+    case '@':
+      return pool.filter((k) => items[k].name === n.name && (n.nth === undefined || (items[k].nth ?? 1) === n.nth))
     case '%':
       return pool.filter((k) => items[k].geom === n.geom)
     case '|':
@@ -121,3 +133,20 @@ export function select(selector: string, items: Entity[]): number[] {
     items.map((_, k) => k),
   )
 }
+
+// Lasting names in a selector that no longer match anything, so a feature can
+// say so instead of quietly working on less.
+export function missingNames(selector: string, items: Entity[]): string[] {
+  const out: string[] = []
+  const walk = (n: Node) => {
+    if (n.op === '@') {
+      if (!run(n, items, items.map((_, k) => k)).length) out.push(n.name + (n.nth ? '#' + n.nth : ''))
+    } else if (n.op === 'and' || n.op === 'or') (walk(n.a), walk(n.b))
+    else if (n.op === 'not') walk(n.a)
+  }
+  walk(parseSelector(selector))
+  return out
+}
+
+// The name that picks exactly this entity.
+export const fullName = (e: Entity) => (e.name ?? '') + (e.nth ? '#' + e.nth : '')

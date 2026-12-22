@@ -1,0 +1,366 @@
+// What a person can add and edit by hand: the starting values, the form fields
+// and the drag arrows of each feature type. The form (FeatureForm.tsx) and the
+// toolbar are generated from this table.
+
+import { evaluate, type Expr, type Feature, type Part } from '../../cad/doc.js'
+import type { Frame } from '../../cad/kernel.js'
+import type { Picked } from '../../cad/session.js'
+import type { Vec } from '../../cad/selectors.js'
+import type { Handle, WireMesh } from './viewer.js'
+
+// A path into the feature, such as ['size', 0] or ['sketch', 'offset'].
+export type Path = (string | number)[]
+export type Field = {
+  path: Path
+  label: string
+  kind: 'expr' | 'toggle' | 'choice' | 'edges' | 'faces' | 'feature' | 'body' | 'text'
+  options?: [value: string, label: string][]
+  optional?: boolean
+}
+type Draft = Record<string, any>
+
+export function getAt(o: any, path: Path): any {
+  return path.reduce((v, k) => v?.[k], o)
+}
+export function setAt<T>(o: T, path: Path, value: unknown): T {
+  const next: any = structuredClone(o)
+  let at = next
+  path.slice(0, -1).forEach((k, i) => (at = at[k] ??= typeof path[i + 1] === 'number' ? [] : {}))
+  const last = path.at(-1)!
+  if (value === undefined) delete at[last]
+  else at[last] = value
+  return next
+}
+
+const e = (label: string, ...path: Path): Field => ({ path, label, kind: 'expr' })
+const maybe = (label: string, ...path: Path): Field => ({ path, label, kind: 'expr', optional: true })
+const choice = (label: string, options: [string, string][], ...path: Path): Field => ({
+  path,
+  label,
+  kind: 'choice',
+  options,
+})
+const axes: [string, string][] = ['X', 'Y', 'Z'].map((a) => [a, a])
+const planes: [string, string][] = [
+  ['XY', 'XY (top)'],
+  ['XZ', 'XZ (front)'],
+  ['YZ', 'YZ (side)'],
+]
+const result: Field[] = [
+  choice('Result', [
+    ['new', 'New body'],
+    ['join', 'Join'],
+    ['cut', 'Cut'],
+    ['intersect', 'Keep overlap'],
+  ], 'operation'),
+]
+const target: Field = { path: ['body'], label: 'Body', kind: 'body', optional: true }
+const place = (what: string): Field[] =>
+  ['X', 'Y', 'Z'].map((a, k) => ({ ...e(`${what} ${a}`, 'at', k), optional: true }))
+
+function profileFields(d: Draft): Field[] {
+  return (d.sketch?.profiles ?? []).flatMap((p: any, k: number): Field[] => {
+    const at = (label: string, ...path: Path) => e(label, 'sketch', 'profiles', k, ...path)
+    const pre = d.sketch.profiles.length > 1 ? `${k + 1}: ` : ''
+    const center = [
+      { ...at(pre + 'Center X', 'center', 0), optional: true },
+      { ...at(pre + 'Center Y', 'center', 1), optional: true },
+    ]
+    switch (p.type) {
+      case 'rect':
+        return [
+          at(pre + 'Width', 'width'),
+          at(pre + 'Height', 'height'),
+          { ...at(pre + 'Corner radius', 'radius'), optional: true },
+          ...center,
+        ]
+      case 'circle':
+        return [at(pre + 'Diameter', 'diameter'), ...center]
+      case 'slot':
+        return [at(pre + 'Length', 'length'), at(pre + 'Width', 'width'), ...center]
+      case 'regular':
+        return [at(pre + 'Sides', 'sides'), at(pre + 'Diameter', 'diameter'), ...center]
+    }
+    return []
+  })
+}
+const sketchFields = (d: Draft): Field[] => [
+  choice('Plane', planes, 'sketch', 'plane'),
+  maybe('Plane offset', 'sketch', 'offset'),
+  ...profileFields(d),
+]
+
+export function fieldsFor(d: Draft): Field[] {
+  switch (d.type as Feature['type']) {
+    case 'extrude':
+      return [
+        e('Distance', 'distance'),
+        { path: ['symmetric'], label: 'Both ways', kind: 'toggle' },
+        ...result,
+        ...(d.operation === 'new' ? [] : [target]),
+        ...sketchFields(d),
+      ]
+    case 'revolve':
+      return [
+        e('Angle', 'angle'),
+        choice('Around', [['x', 'Sketch X'], ['y', 'Sketch Y']], 'axis'),
+        ...result,
+        ...(d.operation === 'new' ? [] : [target]),
+        ...sketchFields(d),
+      ]
+    case 'box':
+      return [
+        e('Width (X)', 'size', 0),
+        e('Depth (Y)', 'size', 1),
+        e('Height (Z)', 'size', 2),
+        ...place('Center'),
+        ...result,
+        ...(d.operation === 'new' ? [] : [target]),
+      ]
+    case 'cylinder':
+      return [
+        e('Diameter', 'diameter'),
+        e('Height', 'height'),
+        choice('Direction', axes, 'direction'),
+        ...place('Base'),
+        ...result,
+        ...(d.operation === 'new' ? [] : [target]),
+      ]
+    case 'sphere':
+      return [e('Diameter', 'diameter'), ...place('Center'), ...result, ...(d.operation === 'new' ? [] : [target])]
+    case 'fillet':
+      return [e('Radius', 'radius'), { path: ['edges'], label: 'Edges', kind: 'edges' }, target]
+    case 'chamfer':
+      return [e('Distance', 'distance'), { path: ['edges'], label: 'Edges', kind: 'edges' }, target]
+    case 'shell':
+      return [e('Wall', 'thickness'), { path: ['faces'], label: 'Open faces', kind: 'faces' }, target]
+    case 'pattern':
+      return [
+        { path: ['feature'], label: 'Repeat', kind: 'feature' },
+        choice('Pattern', [['linear', 'In a line'], ['circular', 'Around an axis']], 'kind'),
+        e('Count', 'count'),
+        ...(d.kind === 'linear'
+          ? [e('Spacing', 'spacing'), choice('Direction', axes, 'direction')]
+          : [maybe('Total angle', 'angle'), choice('Axis', axes, 'axis')]),
+      ]
+    case 'mirror':
+      return [
+        choice('Across', planes, 'plane'),
+        { path: ['keep'], label: 'Keep original', kind: 'toggle' },
+        target,
+      ]
+    case 'move':
+      return [
+        e('Move X', 'translate', 0),
+        e('Move Y', 'translate', 1),
+        e('Move Z', 'translate', 2),
+        choice('Turn around', axes, 'rotate', 'axis'),
+        e('Turn by', 'rotate', 'angle'),
+        target,
+      ]
+  }
+}
+
+// ---- Tools ------------------------------------------------------------------
+
+export type Tool = {
+  label: string
+  // Which selection the tool starts from, for the buttons next to a selection.
+  on?: ('face' | 'edge' | 'body')[]
+  make: (picks: Picked[], part: Part) => Draft
+}
+export const joined = (picks: Picked[], kind: Picked['kind']) =>
+  picks
+    .filter((p) => p.kind === kind && p.name)
+    .map((p) => '@' + p.name)
+    .join(' or ')
+const bodyOf = (picks: Picked[], part: Part) => {
+  const id = picks[0]?.body
+  // The latest body is the default, so leave it out where it adds nothing.
+  return id && part.features.some((f) => f.id === id) ? { body: id } : {}
+}
+export const tools: Record<string, Tool> = {
+  extrude: {
+    label: 'Extrude',
+    make: () => ({
+      type: 'extrude',
+      sketch: { plane: 'XY', profiles: [{ type: 'rect', width: 30, height: 20 }] },
+      distance: 10,
+      operation: 'new',
+    }),
+  },
+  revolve: {
+    label: 'Revolve',
+    make: () => ({
+      type: 'revolve',
+      sketch: { plane: 'XZ', profiles: [{ type: 'rect', width: 6, height: 20, center: [10, 10] }] },
+      axis: 'y',
+      angle: 360,
+      operation: 'new',
+    }),
+  },
+  box: {
+    label: 'Box',
+    make: (_, part) => ({
+      type: 'box',
+      size: [20, 20, 20],
+      operation: part.features.length ? 'join' : 'new',
+    }),
+  },
+  cylinder: {
+    label: 'Cylinder',
+    make: (_, part) => ({
+      type: 'cylinder',
+      diameter: 10,
+      height: 20,
+      direction: 'Z',
+      operation: part.features.length ? 'join' : 'new',
+    }),
+  },
+  fillet: {
+    label: 'Fillet',
+    on: ['edge'],
+    make: (p, part) => ({ type: 'fillet', radius: 1, edges: joined(p, 'edge') || '|Z', ...bodyOf(p, part) }),
+  },
+  chamfer: {
+    label: 'Chamfer',
+    on: ['edge'],
+    make: (p, part) => ({ type: 'chamfer', distance: 1, edges: joined(p, 'edge') || '>Z', ...bodyOf(p, part) }),
+  },
+  shell: {
+    label: 'Shell',
+    on: ['face'],
+    make: (p, part) => ({ type: 'shell', thickness: 2, faces: joined(p, 'face') || '>Z', ...bodyOf(p, part) }),
+  },
+  pattern: {
+    label: 'Pattern',
+    make: (_, part) => ({
+      type: 'pattern',
+      feature: part.features.filter((f) => 'operation' in f).at(-1)?.id ?? '',
+      kind: 'linear',
+      count: 3,
+      spacing: 10,
+      direction: 'X',
+    }),
+  },
+  mirror: {
+    label: 'Mirror',
+    on: ['body'],
+    make: (p, part) => ({ type: 'mirror', plane: 'YZ', keep: true, ...bodyOf(p, part) }),
+  },
+  move: {
+    label: 'Move',
+    on: ['body'],
+    make: (p, part) => ({
+      type: 'move',
+      translate: [0, 0, 0],
+      rotate: { axis: 'Z', angle: 0 },
+      ...bodyOf(p, part),
+    }),
+  },
+}
+export function freshId(part: Part, type: string) {
+  const used = new Set(part.features.map((f) => f.id))
+  for (let n = 1; ; n++) if (!used.has(type + n)) return type + n
+}
+
+// ---- Drag arrows -------------------------------------------------------------
+
+// An arrow bound to one length: dragging by d adds d × per to the value.
+export type Bound = { handle: Handle; path: Path; per: number; min?: number }
+
+const add = (a: Vec, b: Vec, k = 1): Vec => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
+export function handlesFor(
+  d: Draft,
+  params: Record<string, number>,
+  meshes: WireMesh[],
+  frame: Frame | undefined,
+): Bound[] {
+  const n = (x: Expr | undefined, fallback = 0) => {
+    try {
+      return x === undefined ? fallback : evaluate(x, params)
+    } catch {
+      return fallback
+    }
+  }
+  const bound = (path: Path, at: Vec, dir: Vec, per = 1, min?: number): Bound => ({
+    handle: { id: path.join('.'), at, dir },
+    path,
+    per,
+    min,
+  })
+  const at = (fallback: Vec): Vec =>
+    d.at ? [n(d.at[0]), n(d.at[1]), n(d.at[2])] : fallback
+  switch (d.type as Feature['type']) {
+    case 'extrude': {
+      if (!frame) return []
+      const c = d.sketch.profiles?.[0]?.center
+      const base = c ? add(add(frame.origin, frame.x, n(c[0])), frame.y, n(c[1])) : frame.origin
+      const dist = n(d.distance)
+      // A symmetric extrusion's frame starts at the back, so its middle is the plane.
+      const tip = add(base, frame.z, dist)
+      return [bound(['distance'], tip, dist < 0 ? (frame.z.map((x) => -x) as Vec) : frame.z, dist < 0 ? -1 : 1)]
+    }
+    case 'box': {
+      const [x, y, z] = [n(d.size[0]), n(d.size[1]), n(d.size[2])]
+      const c = at([0, 0, z / 2])
+      // Sizes grow both ways from the centre, except the height of a box that
+      // stands on the plate.
+      const up = d.at ? 2 : 1
+      return [
+        bound(['size', 0], add(c, [x / 2, 0, 0]), [1, 0, 0], 2, 0.1),
+        bound(['size', 1], add(c, [0, y / 2, 0]), [0, 1, 0], 2, 0.1),
+        bound(['size', 2], add(c, [0, 0, z / 2]), [0, 0, 1], up, 0.1),
+      ]
+    }
+    case 'cylinder': {
+      const k = 'XYZ'.indexOf(d.direction)
+      const dir = [0, 1, 2].map((i) => (i === k ? 1 : 0)) as Vec
+      const side = [0, 1, 2].map((i) => (i === (k + 1) % 3 ? 1 : 0)) as Vec
+      const base = at([0, 0, 0])
+      const h = n(d.height)
+      return [
+        bound(['height'], add(base, dir, h), dir, 1, 0.1),
+        bound(['diameter'], add(add(base, dir, h / 2), side, n(d.diameter) / 2), side, 2, 0.1),
+      ]
+    }
+    case 'sphere':
+      return [bound(['diameter'], add(at([0, 0, 0]), [1, 0, 0], n(d.diameter) / 2), [1, 0, 0], 2, 0.1)]
+    case 'fillet':
+    case 'chamfer':
+    case 'shell': {
+      const m = d.body ? meshes.find((x) => x.id === d.body) : meshes.at(-1)
+      const key = d.type === 'fillet' ? 'radius' : d.type === 'chamfer' ? 'distance' : 'thickness'
+      const name = /@([^\s()]+)/.exec(d.type === 'shell' ? d.faces : d.edges)?.[1]
+      if (!m || !name) return []
+      const list = d.type === 'shell' ? m.faceInfo : m.edgeInfo
+      const item = list.find((i) => i.name === name.split('#')[0])
+      if (!item) return []
+      const middle = bodyCenter(m)
+      const out = item.center.map((x, k) => x - middle[k]) as Vec
+      const l = Math.hypot(...out) || 1
+      const dir = (d.type === 'shell' && item.dir ? item.dir : out.map((x) => x / l)) as Vec
+      return [bound([key], item.center, dir, 1, 0.1)]
+    }
+    case 'move': {
+      const m = d.body ? meshes.find((x) => x.id === d.body) : meshes.at(-1)
+      if (!m) return []
+      const t: Vec = [n(d.translate?.[0]), n(d.translate?.[1]), n(d.translate?.[2])]
+      const c = add(bodyCenter(m), t)
+      return [
+        bound(['translate', 0], c, [1, 0, 0]),
+        bound(['translate', 1], c, [0, 1, 0]),
+        bound(['translate', 2], c, [0, 0, 1]),
+      ]
+    }
+  }
+  return []
+}
+function bodyCenter(m: WireMesh): Vec {
+  const lo = [Infinity, Infinity, Infinity]
+  const hi = [-Infinity, -Infinity, -Infinity]
+  for (const edge of m.edgeInfo)
+    for (const p of edge.ends)
+      for (let k = 0; k < 3; k++) ((lo[k] = Math.min(lo[k], p[k])), (hi[k] = Math.max(hi[k], p[k])))
+  return lo.map((x, k) => (Number.isFinite(x) ? (x + hi[k]) / 2 : 0)) as Vec
+}
