@@ -297,7 +297,7 @@ function FeedbackForm({
             </p>
             <p className="fb-done-copy">
               {lab
-                ? 'The Lab opens a thread for it, finds the cause and reports back here. You can follow it and reply in Your reports.'
+                ? 'It goes on the Vector Lab board. When a worker picks it up, its status and answers show here, and you can follow and reply in Your reports.'
                 : 'Set up Vector Lab and it will investigate this report and the ones after it.'}
             </p>
             <div className="fb-done-actions">
@@ -372,7 +372,7 @@ function FeedbackForm({
               <input type="checkbox" checked={blocking} onChange={(e) => setBlocking(e.target.checked)} />
               <span>
                 <strong>This is blocking my work</strong>
-                <small>The Lab takes blocking reports first.</small>
+                <small>Shown on the report's Lab board card.</small>
               </span>
             </label>
             <div className="fb-tools">

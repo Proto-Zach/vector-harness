@@ -187,8 +187,9 @@ The person can always say what is wrong or what they want, from anywhere in Vect
 **What happens** (`src/feedback.ts`, `src/lab-board.ts`, `src/maintenance.ts`):
 
 - The report is stored in the `feedback` table (images in `feedback_images`), at most 30 per 10 minutes and the newest 200 kept.
-- Each open report becomes one Backlog card on the Vector Lab board (`feedback.card` links them), and the board's scrum picks it up like other work.
-- The card carries the person's words as written, because they wrote them to be sent, plus the context above and a `Feedback #<id>` reference. Screenshots stay in feedback storage; the card only says how many there are.
+- Each open report becomes one Backlog card titled `Feedback #<id>: <type>` on the Vector Lab board (`feedback.card` links them), and the board's scrum picks it up like other work. When a worker starts on the card, the report is linked to that chat.
+- The card carries the person's message as written, because they wrote them to be sent, plus where they were. Window errors, recent views and screenshots stay in feedback storage; the card only says how many screenshots there are.
+- Resolving or dismissing a report blocks its card so scrum skips it; reopening unblocks it. Deleting the card takes the report off the board until it is reopened.
 - The Lab ends its report with `Status: fixed`, `answered`, `needs info` or `declined`.
 
 **Status** follows the Lab thread: New (waiting for the Lab), Investigating, Needs you (the Lab asked a question, wants an approval or stopped), Lab replied, and the person's own Resolved or Dismissed. Questions and answers raise a popup at the bottom right and a badge on the Feedback tab. **Your reports** lists every report with its status, screenshots, the Lab's latest answer, Open investigation and a reply box that continues the Lab thread.

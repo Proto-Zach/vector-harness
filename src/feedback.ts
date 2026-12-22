@@ -1,8 +1,8 @@
 // In-app feedback. A person reports a bug, an idea, general feedback or a
-// question from anywhere in Vector. Reports are not a ticket tracker: they are
-// work for Vector Lab, which opens an investigation thread for each one (see
-// maintenance.ts). The report's status follows that thread, so the person can
-// see what became of it. See docs/DESIGN-STANDARD.md section 6.
+// question from anywhere in Vector. Each open report becomes a card on the
+// Vector Lab board (lab-board.ts). When a board worker starts on that card the
+// report is linked to its chat, and the report's status follows that chat, so
+// the person can see what became of it. See docs/DESIGN-STANDARD.md section 6.
 
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
