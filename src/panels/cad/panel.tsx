@@ -12,6 +12,7 @@ import {
   EyeOff,
   FilePlus2,
   Maximize,
+  PencilRuler,
   MessageSquarePlus,
   Redo2,
   RefreshCw,
@@ -24,14 +25,25 @@ import { extension, type Expr, type Note, type Part } from '../../cad/doc.js'
 import type { CadOp } from '../../cad/ops.js'
 import type { Picked, Proposal } from '../../cad/session.js'
 import type { Vec } from '../../cad/selectors.js'
+import type { Frame } from '../../cad/kernel.js'
 import { IconBtn } from '../../ui-base.js'
 import { EmptyState, ErrorNote } from '../../ui-kit.js'
 import { ExprInput, FeatureForm, type Draft, type Editing } from './FeatureForm.js'
 import { freshId, getAt, handlesFor, setAt, tools, type Bound } from './features.js'
 import { toPick, toTarget, useCadModel, type PreviewResult } from './model.js'
 import { shareSelection } from './selection.js'
+import type { Drawn } from './drawn.js'
+import { Sketcher, type Backdrop } from './Sketcher.js'
 import { History, Notes, Parameters, Rules, Timeline } from './Side.js'
-import { Viewer, type Filter, type Pick, type Pin, type Section, type ViewPreset } from './viewer.js'
+import {
+  edgePaths,
+  Viewer,
+  type Filter,
+  type Pick,
+  type Pin,
+  type Section,
+  type ViewPreset,
+} from './viewer.js'
 import './cad.css'
 
 export type State = { file: string | null }
@@ -53,11 +65,18 @@ const labels: Record<string, string> = { centers: 'center spacing' }
 const describe = (p: Picked) =>
   p.kind === 'body' ? `Body ${p.body}` : p.kind === 'vertex' ? 'Corner' : p.name || p.kind
 const same = (a: Picked, b: Picked) =>
-  a.body === b.body && a.kind === b.kind && a.name === b.name && (a.kind !== 'vertex' || String(a.point) === String(b.point))
+  a.body === b.body &&
+  a.kind === b.kind &&
+  a.name === b.name &&
+  (a.kind !== 'vertex' || String(a.point) === String(b.point))
 
 // Operations that turn the open form into an edit.
 function editingOps(e: Editing, part: Part): CadOp[] {
-  const params: CadOp[] = Object.entries(e.params).map(([name, value]) => ({ op: 'set_parameter', name, value }))
+  const params: CadOp[] = Object.entries(e.params).map(([name, value]) => ({
+    op: 'set_parameter',
+    name,
+    value,
+  }))
   if (e.isNew) return [...params, { op: 'add_feature', feature: e.draft }]
   // Only what changed, so an agent editing another field is not overwritten.
   const before = part.features[e.index] as Record<string, any> | undefined
@@ -96,6 +115,8 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
   const [noting, setNoting] = useState<string>()
   const [editing, setEditing] = useState<Editing>()
   const [picking, setPicking] = useState<string>()
+  // The plane being drawn on, while the sketch editor is open.
+  const [drawing, setDrawing] = useState<Frame>()
   // The proposal shown as a preview, with lengths the person changed.
   const [look, setLook] = useState<{ id: string; ops?: CadOp[] }>()
   const [preview, setPreview] = useState<PreviewResult>()
@@ -126,7 +147,7 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
     viewer.current?.setMeshes(meshes)
   }, [meshes])
   useEffect(() => {
-    if (viewer.current) viewer.current.filter = picking ? (picking === 'faces' ? 'face' : 'edge') : filter
+    if (viewer.current) viewer.current.filter = picking ? (picking === 'edges' ? 'edge' : 'face') : filter
   }, [filter, picking])
   useEffect(() => viewer.current?.setHidden(hidden), [hidden, meshes])
   useEffect(() => viewer.current?.setEdges(edges), [edges])
@@ -134,6 +155,7 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
 
   const shownPicks = useMemo<Picked[]>(() => {
     if (!editing || !picking) return picks
+    if (picking !== 'edges' && picking !== 'faces') return []
     const text = String(getAt(editing.draft, [picking]) ?? '')
     const kind = picking === 'faces' ? 'face' : 'edge'
     const body = editing.draft.body ?? ''
@@ -153,6 +175,14 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
     if (editing && picking) {
       if (!p) return
       const t = toTarget(p, meshes)
+      if (picking === 'sketch.plane' || picking === 'until') {
+        const draft =
+          picking === 'until'
+            ? setAt(editing.draft, ['until'], t.name)
+            : setAt(editing.draft, ['sketch', 'plane'], { face: t.name, body: t.body })
+        setPicking(undefined)
+        return setEditing({ ...editing, draft })
+      }
       const text = String(getAt(editing.draft, [picking]) ?? '')
       // Picking replaces a rule such as ">Z" with the edges themselves.
       const names = [...text.matchAll(/@[^\s()]+/g)].map((m) => m[0])
@@ -235,6 +265,7 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
   // ---- Editing a feature
   const close = useCallback(() => {
     setEditing(undefined)
+    setDrawing(undefined)
     setPicking(undefined)
     setPreview(undefined)
     setPreviewError('')
@@ -251,10 +282,43 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
     // Show the part as this feature found it; the preview adds its effect.
     setUpTo(k - 1)
   }
+  const openSketch = async (draft: Draft, index: number) => {
+    try {
+      setDrawing(
+        await host.service('plane', {
+          text: model.text,
+          upTo: index - 1,
+          plane: draft.sketch.plane,
+          offset: draft.sketch.offset,
+        }),
+      )
+      setPicking(undefined)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  const finishSketch = (s: Drawn) => {
+    setDrawing(undefined)
+    if (editing) setEditing({ ...editing, draft: { ...editing.draft, sketch: s } })
+  }
+  // The part's edges as seen straight at the sketch plane.
+  const backdrop = useMemo<Backdrop[]>(() => {
+    if (!drawing) return []
+    const { origin, x, y, z } = drawing
+    const dot = (p: number[], d: Vec) =>
+      (p[0] - origin[0]) * d[0] + (p[1] - origin[1]) * d[1] + (p[2] - origin[2]) * d[2]
+    return meshes.flatMap((m) =>
+      edgePaths(m).map((path) => ({
+        path: path.map((p): [number, number] => [dot(p, x), dot(p, y)]),
+        near: path.every((p) => Math.abs(dot(p, z)) < 1e-3),
+      })),
+    )
+  }, [drawing, meshes])
   const startTool = (name: string) => {
     if (!part) return
     const draft = tools[name].make(picks, part)
-    draft.id = freshId(part, draft.type)
+    draft.id = freshId(part, name === 'sketch' ? 'sketch' : draft.type)
+    if (name === 'sketch') void openSketch(draft, part.features.length)
     setLook(undefined)
     setUpTo(undefined)
     setEditing({ index: part.features.length, isNew: true, draft, params: {} })
@@ -359,13 +423,21 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
   const highlight = session?.highlight
   useEffect(() => {
     const pins: Pin[] = notes
-      .map((n, k) => ({ id: n.id, at: n.at as Vec, label: String(k + 1), title: n.text, kind: 'note' as const }))
+      .map((n, k) => ({
+        id: n.id,
+        at: n.at as Vec,
+        label: String(k + 1),
+        title: n.text,
+        kind: 'note' as const,
+      }))
       .filter((p) => p.at)
     if (highlight?.note) {
       const first = highlight.items[0]
       const p = first && toPick(first, meshes)
       const m = p && meshes.find((x) => x.id === p.body)
-      const at = first?.point ?? (p?.kind === 'edge' ? m?.edgeInfo[p.index]?.center : m?.faceInfo[p?.index ?? 0]?.center)
+      const at =
+        first?.point ??
+        (p?.kind === 'edge' ? m?.edgeInfo[p.index]?.center : m?.faceInfo[p?.index ?? 0]?.center)
       if (at) pins.push({ id: 'agent', at, label: highlight.note, title: highlight.note, kind: 'agent' })
     }
     viewer.current?.setPins(pins)
@@ -383,12 +455,15 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
 
   // ---- Proposals
   const accept = async (p: Proposal) => {
-    if (p.approval) await host.call('approve', { id: p.approval, decision: 'allow' }).catch((e) => setError(e.message))
-    else await run('accept', { proposal: p.id, ops: look?.id === p.id ? look.ops : undefined }).catch(() => {})
+    if (p.approval)
+      await host.call('approve', { id: p.approval, decision: 'allow' }).catch((e) => setError(e.message))
+    else
+      await run('accept', { proposal: p.id, ops: look?.id === p.id ? look.ops : undefined }).catch(() => {})
     setLook(undefined)
   }
   const reject = async (p: Proposal) => {
-    if (p.approval) await host.call('approve', { id: p.approval, decision: 'deny' }).catch((e) => setError(e.message))
+    if (p.approval)
+      await host.call('approve', { id: p.approval, decision: 'deny' }).catch((e) => setError(e.message))
     else await run('reject', { proposal: p.id }).catch(() => {})
     setLook(undefined)
   }
@@ -486,14 +561,26 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
           <FilePlus2 size={15} />
         </IconBtn>
         <span className="cad-sep" />
-        <IconBtn title={session?.undo ? 'Undo: ' + session.undo : 'Undo'} disabled={!session?.undo} onClick={undo}>
+        <IconBtn
+          title={session?.undo ? 'Undo: ' + session.undo : 'Undo'}
+          disabled={!session?.undo}
+          onClick={undo}
+        >
           <Undo2 size={15} />
         </IconBtn>
-        <IconBtn title={session?.redo ? 'Redo: ' + session.redo : 'Redo'} disabled={!session?.redo} onClick={redo}>
+        <IconBtn
+          title={session?.redo ? 'Redo: ' + session.redo : 'Redo'}
+          disabled={!session?.redo}
+          onClick={redo}
+        >
           <Redo2 size={15} />
         </IconBtn>
         <span className="cad-sep" />
-        <select aria-label="What clicks select" value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
+        <select
+          aria-label="What clicks select"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value as Filter)}
+        >
           {filters.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
@@ -516,7 +603,9 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
           selected={!!section}
           disabled={!size}
           onClick={() =>
-            setSection(section ? undefined : { axis: 'Y', at: size ? (size[0][1] + size[1][1]) / 2 : 0, flip: true })
+            setSection(
+              section ? undefined : { axis: 'Y', at: size ? (size[0][1] + size[1][1]) / 2 : 0, flip: true },
+            )
           }
         >
           <Scissors size={15} />
@@ -554,7 +643,12 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
           }}
         >
           <span>New part file</span>
-          <input autoFocus aria-label="New part file" value={naming} onChange={(e) => setNaming(e.target.value)} />
+          <input
+            autoFocus
+            aria-label="New part file"
+            value={naming}
+            onChange={(e) => setNaming(e.target.value)}
+          />
           <button type="submit" className="primary">
             Create part
           </button>
@@ -589,6 +683,17 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
                   onChange={(draft: Draft) => setEditing({ ...editing, draft })}
                   onApply={() => void apply()}
                   onCancel={close}
+                  extra={
+                    editing.draft.sketch && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => void openSketch(editing.draft, editing.index)}
+                      >
+                        <PencilRuler size={14} /> Edit sketch
+                      </button>
+                    )
+                  }
                 />
               )}
               <Parameters model={model} />
@@ -601,6 +706,25 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
         </aside>
         <div className="cad-view">
           <div className="cad-canvas" ref={box} />
+          {drawing && editing && (
+            <Sketcher
+              sketch={editing.draft.sketch}
+              params={params}
+              backdrop={backdrop}
+              solve={(sketch, drag) => host.service('sketch', { text: model.text, sketch, drag, params })}
+              onDone={finishSketch}
+              onCancel={() => {
+                // Leaving a sketch that was never drawn leaves the feature too.
+                if (
+                  editing.isNew &&
+                  !editing.draft.sketch.entities?.length &&
+                  !editing.draft.sketch.profiles?.length
+                )
+                  close()
+                else setDrawing(undefined)
+              }}
+            />
+          )}
           {!meshes.length && file && part && !busy && !editing && (
             <div className="cad-overlay">
               <EmptyState icon={BoxIcon} title="No bodies yet. Add a feature from the bar above." />
@@ -676,7 +800,11 @@ export default function CadPanel({ project, state, setState, setTitle, host, vis
                           <button className="secondary" onClick={() => void reject(p)}>
                             <X size={14} /> Reject
                           </button>
-                          <button className="primary" disabled={!!previewError} onClick={() => void accept(p)}>
+                          <button
+                            className="primary"
+                            disabled={!!previewError}
+                            onClick={() => void accept(p)}
+                          >
                             <Check size={14} /> Accept
                           </button>
                         </div>

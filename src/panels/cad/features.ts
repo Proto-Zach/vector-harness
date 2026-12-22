@@ -6,6 +6,7 @@ import { evaluate, type Expr, type Feature, type Part } from '../../cad/doc.js'
 import type { Frame } from '../../cad/kernel.js'
 import type { Picked } from '../../cad/session.js'
 import type { Vec } from '../../cad/selectors.js'
+import { constraintLabels } from './drawn.js'
 import type { Handle, WireMesh } from './viewer.js'
 
 // A path into the feature, such as ['size', 0] or ['sketch', 'offset'].
@@ -13,7 +14,7 @@ export type Path = (string | number)[]
 export type Field = {
   path: Path
   label: string
-  kind: 'expr' | 'toggle' | 'choice' | 'edges' | 'faces' | 'feature' | 'body' | 'text'
+  kind: 'expr' | 'toggle' | 'choice' | 'edges' | 'faces' | 'feature' | 'body' | 'text' | 'plane' | 'until'
   options?: [value: string, label: string][]
   optional?: boolean
 }
@@ -41,18 +42,22 @@ const choice = (label: string, options: [string, string][], ...path: Path): Fiel
   options,
 })
 const axes: [string, string][] = ['X', 'Y', 'Z'].map((a) => [a, a])
-const planes: [string, string][] = [
+export const planes: [string, string][] = [
   ['XY', 'XY (top)'],
   ['XZ', 'XZ (front)'],
   ['YZ', 'YZ (side)'],
 ]
 const result: Field[] = [
-  choice('Result', [
-    ['new', 'New body'],
-    ['join', 'Join'],
-    ['cut', 'Cut'],
-    ['intersect', 'Keep overlap'],
-  ], 'operation'),
+  choice(
+    'Result',
+    [
+      ['new', 'New body'],
+      ['join', 'Join'],
+      ['cut', 'Cut'],
+      ['intersect', 'Keep overlap'],
+    ],
+    'operation',
+  ),
 ]
 const target: Field = { path: ['body'], label: 'Body', kind: 'body', optional: true }
 const place = (what: string): Field[] =>
@@ -84,18 +89,30 @@ function profileFields(d: Draft): Field[] {
     return []
   })
 }
+// Dimensions drawn in the sketch editor, so a size can change without it.
+const dimensionFields = (d: Draft): Field[] =>
+  (d.sketch?.constraints ?? []).flatMap((c: any, k: number): Field[] =>
+    c.value === undefined
+      ? []
+      : [e(`${constraintLabels[c.type as 'distance']} ${c.id}`, 'sketch', 'constraints', k, 'value')],
+  )
 const sketchFields = (d: Draft): Field[] => [
-  choice('Plane', planes, 'sketch', 'plane'),
+  { path: ['sketch', 'plane'], label: 'Sketch on', kind: 'plane' },
   maybe('Plane offset', 'sketch', 'offset'),
   ...profileFields(d),
+  ...dimensionFields(d),
 ]
 
 export function fieldsFor(d: Draft): Field[] {
   switch (d.type as Feature['type']) {
     case 'extrude':
       return [
-        e('Distance', 'distance'),
-        { path: ['symmetric'], label: 'Both ways', kind: 'toggle' },
+        { path: ['until'], label: 'Extent', kind: 'until' },
+        ...(d.until && d.until !== 'all' ? [] : [e(d.until ? 'Direction' : 'Distance', 'distance')]),
+        ...(d.until && d.until !== 'all'
+          ? []
+          : [{ path: ['symmetric'], label: 'Both ways', kind: 'toggle' } as Field]),
+        maybe('Draft angle', 'draft'),
         ...result,
         ...(d.operation === 'new' ? [] : [target]),
         ...sketchFields(d),
@@ -103,7 +120,14 @@ export function fieldsFor(d: Draft): Field[] {
     case 'revolve':
       return [
         e('Angle', 'angle'),
-        choice('Around', [['x', 'Sketch X'], ['y', 'Sketch Y']], 'axis'),
+        choice(
+          'Around',
+          [
+            ['x', 'Sketch X'],
+            ['y', 'Sketch Y'],
+          ],
+          'axis',
+        ),
         ...result,
         ...(d.operation === 'new' ? [] : [target]),
         ...sketchFields(d),
@@ -127,7 +151,12 @@ export function fieldsFor(d: Draft): Field[] {
         ...(d.operation === 'new' ? [] : [target]),
       ]
     case 'sphere':
-      return [e('Diameter', 'diameter'), ...place('Center'), ...result, ...(d.operation === 'new' ? [] : [target])]
+      return [
+        e('Diameter', 'diameter'),
+        ...place('Center'),
+        ...result,
+        ...(d.operation === 'new' ? [] : [target]),
+      ]
     case 'fillet':
       return [e('Radius', 'radius'), { path: ['edges'], label: 'Edges', kind: 'edges' }, target]
     case 'chamfer':
@@ -137,7 +166,14 @@ export function fieldsFor(d: Draft): Field[] {
     case 'pattern':
       return [
         { path: ['feature'], label: 'Repeat', kind: 'feature' },
-        choice('Pattern', [['linear', 'In a line'], ['circular', 'Around an axis']], 'kind'),
+        choice(
+          'Pattern',
+          [
+            ['linear', 'In a line'],
+            ['circular', 'Around an axis'],
+          ],
+          'kind',
+        ),
         e('Count', 'count'),
         ...(d.kind === 'linear'
           ? [e('Spacing', 'spacing'), choice('Direction', axes, 'direction')]
@@ -180,6 +216,26 @@ const bodyOf = (picks: Picked[], part: Part) => {
   return id && part.features.some((f) => f.id === id) ? { body: id } : {}
 }
 export const tools: Record<string, Tool> = {
+  sketch: {
+    label: 'Sketch',
+    on: ['face'],
+    make: (p, part) => {
+      const face = p.find((x) => x.kind === 'face' && x.name)
+      return {
+        type: 'extrude',
+        sketch: {
+          plane: face ? { face: face.name, body: face.body } : 'XY',
+          profiles: [],
+          points: {},
+          entities: [],
+          constraints: [],
+        },
+        distance: 10,
+        operation: part.features.length ? 'join' : 'new',
+        ...(face ? bodyOf(p, part) : {}),
+      }
+    },
+  },
   extrude: {
     label: 'Extrude',
     make: () => ({
@@ -225,12 +281,22 @@ export const tools: Record<string, Tool> = {
   chamfer: {
     label: 'Chamfer',
     on: ['edge'],
-    make: (p, part) => ({ type: 'chamfer', distance: 1, edges: joined(p, 'edge') || '>Z', ...bodyOf(p, part) }),
+    make: (p, part) => ({
+      type: 'chamfer',
+      distance: 1,
+      edges: joined(p, 'edge') || '>Z',
+      ...bodyOf(p, part),
+    }),
   },
   shell: {
     label: 'Shell',
     on: ['face'],
-    make: (p, part) => ({ type: 'shell', thickness: 2, faces: joined(p, 'face') || '>Z', ...bodyOf(p, part) }),
+    make: (p, part) => ({
+      type: 'shell',
+      thickness: 2,
+      faces: joined(p, 'face') || '>Z',
+      ...bodyOf(p, part),
+    }),
   },
   pattern: {
     label: 'Pattern',
@@ -289,17 +355,25 @@ export function handlesFor(
     per,
     min,
   })
-  const at = (fallback: Vec): Vec =>
-    d.at ? [n(d.at[0]), n(d.at[1]), n(d.at[2])] : fallback
+  const at = (fallback: Vec): Vec => (d.at ? [n(d.at[0]), n(d.at[1]), n(d.at[2])] : fallback)
   switch (d.type as Feature['type']) {
     case 'extrude': {
-      if (!frame) return []
+      if (!frame || d.until) return []
       const c = d.sketch.profiles?.[0]?.center
+      const drawn: Vec[] = Object.values(d.sketch.points ?? {}).map((p: any) => [p[0], p[1], 0])
+      if (!c && drawn.length) {
+        const m = [0, 1].map((k) => drawn.reduce((sum, p) => sum + p[k], 0) / drawn.length)
+        const tip = add(add(add(frame.origin, frame.x, m[0]), frame.y, m[1]), frame.z, n(d.distance))
+        const down = n(d.distance) < 0
+        return [bound(['distance'], tip, down ? (frame.z.map((x) => -x) as Vec) : frame.z, down ? -1 : 1)]
+      }
       const base = c ? add(add(frame.origin, frame.x, n(c[0])), frame.y, n(c[1])) : frame.origin
       const dist = n(d.distance)
       // A symmetric extrusion's frame starts at the back, so its middle is the plane.
       const tip = add(base, frame.z, dist)
-      return [bound(['distance'], tip, dist < 0 ? (frame.z.map((x) => -x) as Vec) : frame.z, dist < 0 ? -1 : 1)]
+      return [
+        bound(['distance'], tip, dist < 0 ? (frame.z.map((x) => -x) as Vec) : frame.z, dist < 0 ? -1 : 1),
+      ]
     }
     case 'box': {
       const [x, y, z] = [n(d.size[0]), n(d.size[1]), n(d.size[2])]

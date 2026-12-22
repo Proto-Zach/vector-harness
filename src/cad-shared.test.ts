@@ -40,14 +40,23 @@ test('operations edit, diff and replay a part', () => {
     { op: 'set_note', note: { id: 'n', text: 'check' } },
   ]
   const b = applyOps(a, ops)
-  assert.deepEqual(b.features.map((f) => f.id), ['boss', 'plate', 'round'])
+  assert.deepEqual(
+    b.features.map((f) => f.id),
+    ['boss', 'plate', 'round'],
+  )
   const diff = diffParts(a, b)
   assert.deepEqual(replay(a, diff, false), b)
   assert.deepEqual(replay(b, diff, true), a)
   assert.match(describeDiff(diff), /w/)
-  assert.equal(applyOps(b, [{ op: 'update_feature', id: 'round', changes: { name: null } }]).features[2].name, undefined)
+  assert.equal(
+    applyOps(b, [{ op: 'update_feature', id: 'round', changes: { name: null } }]).features[2].name,
+    undefined,
+  )
   assert.throws(() => applyOps(a, [{ op: 'remove_feature', id: 'nope' }]), /No feature nope/)
-  assert.throws(() => applyOps(a, [{ op: 'add_feature', feature: { id: 'boss', type: 'box', size: [1, 1, 1] } }]), /share the id/)
+  assert.throws(
+    () => applyOps(a, [{ op: 'add_feature', feature: { id: 'boss', type: 'box', size: [1, 1, 1] } }]),
+    /share the id/,
+  )
 })
 
 test('two people keep both edits, and each undoes their own', async () => {
@@ -115,7 +124,10 @@ test('proposals wait for the person, who can adjust and undo them', async () => 
   assert.equal(s.state().undo, 'Stiffer plate')
   await s.undo(person)
   assert.equal(s.part!.params.h, 6)
-  await assert.rejects(s.propose([{ op: 'set_parameter', name: 'h', value: 6 }], agent, ''), /changes nothing/)
+  await assert.rejects(
+    s.propose([{ op: 'set_parameter', name: 'h', value: 6 }], agent, ''),
+    /changes nothing/,
+  )
 })
 
 test('agents work on a part with no panel open', { timeout: 120_000 }, async (t) => {
@@ -126,7 +138,12 @@ test('agents work on a part with no panel open', { timeout: 120_000 }, async (t)
   const ctx = { project: { root } as Project, remote: false, resolve: (rel: string) => inside(root, rel) }
   const caller = { id: 'a1', name: 'Ada' }
   const run = (name: string, args: Record<string, unknown> = {}) =>
-    cad.agent.run(name, cadCommands[name].args.parse({ file: 'p.vcad.json', ...args }) as any, ctx, caller) as any
+    cad.agent.run(
+      name,
+      cadCommands[name].args.parse({ file: 'p.vcad.json', ...args }) as any,
+      ctx,
+      caller,
+    ) as any
   const got = await run('get')
   assert.match(got.build, /All features built/)
   // Faces and edges carry lasting names.
@@ -139,7 +156,11 @@ test('agents work on a part with no panel open', { timeout: 120_000 }, async (t)
   assert.match(await run('check'), /All features built/)
   await run('apply', { ops: [{ op: 'set_rule', rule: { id: 'r', type: 'max_size', x: 45 } }] })
   assert.match(await run('check'), /Breaks the rule/)
-  await cad.handle('select', { file: 'p.vcad.json', items: [{ kind: 'face', name: 'plate.top', body: 'plate' }] }, ctx)
+  await cad.handle(
+    'select',
+    { file: 'p.vcad.json', items: [{ kind: 'face', name: 'plate.top', body: 'plate' }] },
+    ctx,
+  )
   assert.match(await run('selection'), /@plate\.top on body plate \(.*area/)
   const m = await run('measure', {
     targets: [
@@ -148,12 +169,28 @@ test('agents work on a part with no panel open', { timeout: 120_000 }, async (t)
     ],
   })
   assert.equal(m.distance, 6)
-  assert.match(await run('propose', { title: 'Thicker', ops: [{ op: 'set_parameter', name: 'h', value: 8 }] }), /Proposed/)
-  const preview: any = await cad.handle('preview', { file: 'p.vcad.json', proposal: (await cad.handle('watch', { file: 'p.vcad.json' }, ctx) as any).proposals[0].id }, ctx)
+  assert.match(
+    await run('propose', { title: 'Thicker', ops: [{ op: 'set_parameter', name: 'h', value: 8 }] }),
+    /Proposed/,
+  )
+  const preview: any = await cad.handle(
+    'preview',
+    {
+      file: 'p.vcad.json',
+      proposal: ((await cad.handle('watch', { file: 'p.vcad.json' }, ctx)) as any).proposals[0].id,
+    },
+    ctx,
+  )
   assert.ok(preview.added.length > 0)
   await assert.rejects(run('highlight', { items: [{ kind: 'face', name: 'nope.top' }] }))
   // An edit that waits for approval shows as a preview and goes away after.
-  const done = await cad.agent.waiting('set_parameter', { file: 'p.vcad.json', name: 'h', value: 3 }, ctx, caller, 'ap1')
+  const done = await cad.agent.waiting(
+    'set_parameter',
+    { file: 'p.vcad.json', name: 'h', value: 3 },
+    ctx,
+    caller,
+    'ap1',
+  )
   const during: any = await cad.handle('watch', { file: 'p.vcad.json' }, ctx)
   assert.equal(during.proposals.at(-1).approval, 'ap1')
   done()

@@ -8,16 +8,7 @@
 import fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { parsePart, stringify, type Part } from './doc.js'
-import {
-  applyOps,
-  describeDiff,
-  diffParts,
-  isEmpty,
-  replay,
-  touched,
-  type CadOp,
-  type Diff,
-} from './ops.js'
+import { applyOps, describeDiff, diffParts, isEmpty, replay, touched, type CadOp, type Diff } from './ops.js'
 
 // A person in the panel, an agent's chat, or something that changed the file.
 export type Author = { id: string; name: string; kind: 'person' | 'agent' | 'file' }
@@ -177,13 +168,21 @@ export class CadSession {
 
   // Applies an edit. base is the version the author was looking at; an item
   // somebody else changed after it is a conflict.
-  edit(ops: CadOp[], author: Author, options: { base?: number; label?: string; accepted?: string } = {}): Promise<Applied> {
+  edit(
+    ops: CadOp[],
+    author: Author,
+    options: { base?: number; label?: string; accepted?: string } = {},
+  ): Promise<Applied> {
     return this.exclusive(async () => {
       await this.sync()
       return this.commit(ops, author, options)
     })
   }
-  private async commit(ops: CadOp[], author: Author, options: { base?: number; label?: string; accepted?: string }) {
+  private async commit(
+    ops: CadOp[],
+    author: Author,
+    options: { base?: number; label?: string; accepted?: string },
+  ) {
     // Replacing the whole part repairs a broken file.
     const whole = ops[0]?.op === 'replace'
     const part = this.problem && whole ? (this.part ?? parsePart('{}')) : this.current()

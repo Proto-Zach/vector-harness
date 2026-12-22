@@ -19,7 +19,9 @@ export function summarize(r: { error?: string; status: FeatureStatus[]; stats: a
   const warn = r.status.filter((s) => s.warn)
   return [
     r.error ? 'Error: ' + r.error : '',
-    bad.length ? 'Failing features: ' + bad.map((s) => `${s.id}: ${s.error}`).join('; ') : 'All features built.',
+    bad.length
+      ? 'Failing features: ' + bad.map((s) => `${s.id}: ${s.error}`).join('; ')
+      : 'All features built.',
     warn.length ? 'Check: ' + warn.map((s) => `${s.id}: ${s.warn}`).join('; ') : '',
     ...r.stats.bodies.map(
       (b: any) =>
@@ -56,7 +58,11 @@ async function selected(tools: CommandTools, s: CadSession, picks: Picked[]) {
   for (const p of picks.slice(0, 20)) {
     const sizes = await tools
       .request('measure', s.text, { targets: [p] })
-      .then((m) => Object.entries(m).map(([k, v]) => `${k} ${v}`).join(', '))
+      .then((m) =>
+        Object.entries(m)
+          .map(([k, v]) => `${k} ${v}`)
+          .join(', '),
+      )
       .catch((e: Error) => e.message)
     lines.push(
       `${p.kind} ${p.name ? '@' + p.name : p.point ? '[' + p.point.map(fmt) + ']' : ''} on body ${p.body}` +
@@ -95,7 +101,9 @@ export async function runCommand(
   const ops = editOps(name, a)
   // Edits, undo and redo answer with what the change did to the shape.
   const report = async (before: string, label: string) => {
-    const changes: string[] = await tools.request('compare', before, { next: s.text }).catch((e) => [e.message])
+    const changes: string[] = await tools
+      .request('compare', before, { next: s.text })
+      .catch((e) => [e.message])
     return [
       `${label} (version ${s.rev}).`,
       ...changes,
@@ -118,7 +126,10 @@ export async function runCommand(
     case 'propose': {
       const p = await s.propose(a.ops, author, a.title)
       const r = await tools.request('compare', s.text, { next: JSON.stringify(s.preview(p.id)) })
-      return `Proposed "${p.title}". The person sees a preview and decides; do not make the change yourself.\n` + r.join('\n')
+      return (
+        `Proposed "${p.title}". The person sees a preview and decides; do not make the change yourself.\n` +
+        r.join('\n')
+      )
     }
     case 'get': {
       s.look(author)
@@ -134,14 +145,17 @@ export async function runCommand(
     case 'selection':
       return selected(tools, s, s.selection)
     case 'history':
-      return s
-        .state(author)
-        .history.slice(0, 40)
-        .map((h) => `${h.rev} · ${h.author.name} · ${h.label}${h.undone ? ' (undone)' : ''}`)
-        .join('\n') || 'No edits since Vector started.'
+      return (
+        s
+          .state(author)
+          .history.slice(0, 40)
+          .map((h) => `${h.rev} · ${h.author.name} · ${h.label}${h.undone ? ' (undone)' : ''}`)
+          .join('\n') || 'No edits since Vector started.'
+      )
     case 'highlight': {
       // Refuse names that are not there, so the agent never points at nothing.
-      for (const t of a.items) if (t.kind !== 'vertex') await tools.request('measure', s.text, { targets: [t] })
+      for (const t of a.items)
+        if (t.kind !== 'vertex') await tools.request('measure', s.text, { targets: [t] })
       s.highlight = a.items.length ? { items: a.items, note: a.note, author, at: Date.now() } : undefined
       s.touch()
       return a.items.length ? 'Highlighted in the panel.' : 'Cleared the highlight.'

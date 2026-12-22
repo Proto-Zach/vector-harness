@@ -55,11 +55,66 @@ export const Profile = z.discriminatedUnion('type', [
 ])
 export type Profile = z.infer<typeof Profile>
 
+// A drawn sketch: points, the lines, circles and arcs between them, and the
+// rules that hold them in place. Point positions are the last solution, used
+// as the start for the next one; constraints and dimensions decide.
+const sketchId = z
+  .string()
+  .regex(/^[A-Za-z][\w-]{0,31}$/, 'sketch ids are a letter then letters, digits, - or _')
+// aux: construction geometry that guides the sketch but is not cut or extruded.
+const drawn = { id: sketchId, aux: z.boolean().optional() }
+export const SketchEntity = z.discriminatedUnion('type', [
+  z.object({ ...drawn, type: z.literal('line'), a: sketchId, b: sketchId }),
+  z.object({ ...drawn, type: z.literal('circle'), c: sketchId, r: z.number().positive() }),
+  // Counterclockwise around c from a to b.
+  z.object({ ...drawn, type: z.literal('arc'), c: sketchId, a: sketchId, b: sketchId }),
+])
+export type SketchEntity = z.infer<typeof SketchEntity>
+export const constraintTypes = [
+  'coincident',
+  'on',
+  'midpoint',
+  'horizontal',
+  'vertical',
+  'parallel',
+  'perpendicular',
+  'tangent',
+  'equal',
+  'concentric',
+  'symmetric',
+  'fix',
+  'distance',
+  'distance_x',
+  'distance_y',
+  'radius',
+  'diameter',
+  'angle',
+] as const
+export const SketchConstraint = z.object({
+  id: sketchId,
+  type: z.enum(constraintTypes),
+  // Points and entities by id; origin, x_axis and y_axis always exist.
+  a: sketchId,
+  b: sketchId.optional(),
+  c: sketchId.optional(),
+  // For dimensions.
+  value: Expr.optional(),
+})
+export type SketchConstraint = z.infer<typeof SketchConstraint>
+
+// A flat face by its lasting name, so the sketch follows it when it moves.
+export const SketchPlane = z.union([
+  Plane,
+  z.object({ face: z.string().min(1).max(400), body: z.string().max(64).optional() }),
+])
 export const Sketch = z.object({
-  plane: Plane.default('XY'),
-  // Distance of the sketch plane from the origin along its normal.
+  plane: SketchPlane.default('XY'),
+  // Distance of the sketch plane from the origin (or face) along its normal.
   offset: Expr.optional(),
-  profiles: z.array(Profile).min(1).max(200),
+  profiles: z.array(Profile).max(200).default([]),
+  points: z.record(sketchId, z.tuple([z.number(), z.number()])).optional(),
+  entities: z.array(SketchEntity).max(500).optional(),
+  constraints: z.array(SketchConstraint).max(1000).optional(),
 })
 export type Sketch = z.infer<typeof Sketch>
 
@@ -82,7 +137,10 @@ export const Feature = z.discriminatedUnion('type', [
     ...target,
     type: z.literal('extrude'),
     sketch: Sketch,
-    distance: Expr,
+    distance: Expr.default(10),
+    // Instead of distance: 'all' goes through everything, a face name stops
+    // there. The sign of distance still gives the direction for 'all'.
+    until: z.string().min(1).max(400).optional(),
     // Extrude half each way from the sketch plane.
     symmetric: z.boolean().optional(),
     // Draft angle in degrees.
@@ -200,7 +258,13 @@ const ruleBase = { id: z.string().min(1).max(64), label: z.string().max(200).opt
 export const Rule = z.discriminatedUnion('type', [
   z.object({ ...ruleBase, type: z.literal('min_wall'), value: Expr }),
   // Outer size limits in mm; leave out an axis that does not matter.
-  z.object({ ...ruleBase, type: z.literal('max_size'), x: Expr.optional(), y: Expr.optional(), z: Expr.optional() }),
+  z.object({
+    ...ruleBase,
+    type: z.literal('max_size'),
+    x: Expr.optional(),
+    y: Expr.optional(),
+    z: Expr.optional(),
+  }),
   z.object({ ...ruleBase, type: z.literal('max_volume'), value: Expr }),
   z.object({ ...ruleBase, type: z.literal('no_interference') }),
   // Two expressions over parameters, such as gap >= 0.2.

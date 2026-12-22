@@ -158,6 +158,21 @@ export function cadService(kernel = new Kernel()) {
             nextUpTo: number(d.nextUpTo),
           })
         }
+        // The plane of a sketch, and a sketch being drawn, both seen from the
+        // part as it is up to that feature.
+        case 'plane':
+          return kernel.request('plane', await source(ctx, d), {
+            upTo: number(d.upTo),
+            plane: d.plane,
+            offset: d.offset,
+          })
+        case 'sketch':
+          return kernel.request('sketch', await source(ctx, d), {
+            upTo: -1,
+            sketch: d.sketch,
+            params: d.params,
+            drag: d.drag,
+          })
         case 'accept':
           return (await session(d.file, ctx)).accept(String(d.proposal), d.ops ? ops(d.ops) : undefined)
         case 'reject':
@@ -223,7 +238,8 @@ export function cadService(kernel = new Kernel()) {
     dispose: () => kernel.dispose(),
     agent: {
       title: 'CAD',
-      description: 'Parametric 3D parts (.vcad.json) shared with the person: read their selection, edit, propose, measure and check.',
+      description:
+        'Parametric 3D parts (.vcad.json) shared with the person: read their selection, edit, propose, measure and check.',
       commands: cadCommands,
       run: (name: string, args: Record<string, unknown>, ctx: ServiceContext, caller: Caller) =>
         runCommand(tools, name, args, ctx, author(caller)),

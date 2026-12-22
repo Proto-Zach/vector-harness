@@ -52,7 +52,9 @@ export function Parameters({ model }: { model: CadModel }) {
                 />
               </td>
               <td className="cad-val">
-                {typeof value === 'string' && result?.params && key in result.params ? fmt(result.params[key]) : ''}
+                {typeof value === 'string' && result?.params && key in result.params
+                  ? fmt(result.params[key])
+                  : ''}
               </td>
               <td>
                 <IconBtn
@@ -97,7 +99,15 @@ export function Parameters({ model }: { model: CadModel }) {
   )
 }
 
-export function Timeline({ model, onEdit, active }: { model: CadModel; onEdit: (k: number) => void; active?: number }) {
+export function Timeline({
+  model,
+  onEdit,
+  active,
+}: {
+  model: CadModel
+  onEdit: (k: number) => void
+  active?: number
+}) {
   const { part, result, upTo, setUpTo, edit } = model
   const [over, setOver] = useState<number>()
   if (!part) return null
@@ -136,11 +146,7 @@ export function Timeline({ model, onEdit, active }: { model: CadModel; onEdit: (
                 .filter(Boolean)
                 .join(' ')}
             >
-              <button
-                className="cad-feature"
-                onClick={() => onEdit(k)}
-                title="Edit. Drag to reorder."
-              >
+              <button className="cad-feature" onClick={() => onEdit(k)} title="Edit. Drag to reorder.">
                 {f.suppressed ? (
                   <CircleSlash size={14} />
                 ) : bad || s?.warn ? (
@@ -160,7 +166,9 @@ export function Timeline({ model, onEdit, active }: { model: CadModel; onEdit: (
               <IconBtn
                 title={f.suppressed ? 'Unsuppress' : 'Suppress'}
                 onClick={() =>
-                  void edit([{ op: 'update_feature', id: f.id, changes: { suppressed: f.suppressed ? null : true } }])
+                  void edit([
+                    { op: 'update_feature', id: f.id, changes: { suppressed: f.suppressed ? null : true } },
+                  ])
                 }
               >
                 {f.suppressed ? <Eye size={13} /> : <EyeOff size={13} />}
@@ -185,7 +193,13 @@ const ruleKinds: Record<string, () => Rule> = {
   'Bodies do not overlap': () => ({ id: '', type: 'no_interference' }),
   'Compare parameters': () => ({ id: '', type: 'compare', left: 1, is: '>=', right: 0 }),
 }
-export function Rules({ model, onLook }: { model: CadModel; onLook: (at: [number, number, number]) => void }) {
+export function Rules({
+  model,
+  onLook,
+}: {
+  model: CadModel
+  onLook: (at: [number, number, number]) => void
+}) {
   const { part, rules, result, edit } = model
   const [open, setOpen] = useState<string>()
   if (!part) return null
@@ -219,7 +233,13 @@ export function Rules({ model, onLook }: { model: CadModel; onLook: (at: [number
                 <div className="cad-rule-form">
                   {r.type === 'compare' ? (
                     <>
-                      <ExprInput lazy label="Left" value={r.left} params={params} onChange={(v) => save({ ...r, left: v! })} />
+                      <ExprInput
+                        lazy
+                        label="Left"
+                        value={r.left}
+                        params={params}
+                        onChange={(v) => save({ ...r, left: v! })}
+                      />
                       <select
                         aria-label="Comparison"
                         value={r.is}
@@ -229,7 +249,13 @@ export function Rules({ model, onLook }: { model: CadModel; onLook: (at: [number
                           <option key={x}>{x}</option>
                         ))}
                       </select>
-                      <ExprInput lazy label="Right" value={r.right} params={params} onChange={(v) => save({ ...r, right: v! })} />
+                      <ExprInput
+                        lazy
+                        label="Right"
+                        value={r.right}
+                        params={params}
+                        onChange={(v) => save({ ...r, right: v! })}
+                      />
                     </>
                   ) : r.type === 'max_size' ? (
                     (['x', 'y', 'z'] as const).map((a) => (
@@ -244,7 +270,13 @@ export function Rules({ model, onLook }: { model: CadModel; onLook: (at: [number
                       />
                     ))
                   ) : (
-                    <ExprInput lazy label="Limit" value={r.value} params={params} onChange={(v) => save({ ...r, value: v! })} />
+                    <ExprInput
+                      lazy
+                      label="Limit"
+                      value={r.value}
+                      params={params}
+                      onChange={(v) => save({ ...r, value: v! })}
+                    />
                   )}
                 </div>
               )}
@@ -273,7 +305,13 @@ export function Rules({ model, onLook }: { model: CadModel; onLook: (at: [number
   )
 }
 
-export function Notes({ model, onLook }: { model: CadModel; onLook: (at: [number, number, number]) => void }) {
+export function Notes({
+  model,
+  onLook,
+}: {
+  model: CadModel
+  onLook: (at: [number, number, number]) => void
+}) {
   const notes = model.part?.notes ?? []
   if (!notes.length) return null
   return (
@@ -302,7 +340,9 @@ export function History({ model }: { model: CadModel }) {
   return (
     <section>
       <h3>History</h3>
-      {!list.length && <p className="cad-empty">Edits by you and your agents show here until Vector closes.</p>}
+      {!list.length && (
+        <p className="cad-empty">Edits by you and your agents show here until Vector closes.</p>
+      )}
       <ul className="cad-history">
         {list.slice(0, 80).map((h) => {
           const Icon = h.author.kind === 'agent' ? Bot : h.author.kind === 'person' ? User : Pencil

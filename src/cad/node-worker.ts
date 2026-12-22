@@ -6,7 +6,9 @@ import { parentPort } from 'node:worker_threads'
 import { createRequire } from 'node:module'
 import opencascade from 'replicad-opencascadejs'
 import { setOC } from 'replicad'
-import { parsePart, type Part } from './doc.js'
+import { GcsWrapper, init_planegcs_module } from '@salusoft89/planegcs'
+import { evaluate, parsePart, Sketch, type Part } from './doc.js'
+import { loops, setSketchSolver, solveSketch, type P2 } from './sketch.js'
 import {
   build,
   BuildCache,
@@ -15,6 +17,7 @@ import {
   exportQuality,
   interference,
   measure,
+  planeOf,
   meshBodies,
   stats,
   stepBytes,
@@ -41,6 +44,16 @@ const ready = (async () => {
     printErr: () => {},
   } as never)
   setOC(oc as never)
+  const gcs = await init_planegcs_module({
+    locateFile: () => require.resolve('@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm'),
+    print: () => {},
+    printErr: () => {},
+  } as never)
+  setSketchSolver(() => {
+    const solver = new GcsWrapper(new gcs.GcsSystem())
+    solver.debug_mode = 0
+    return solver
+  })
 })()
 
 // Recent builds. The panel and agents often ask for a build, then stats, then
@@ -109,6 +122,30 @@ async function handle(r: WorkerRequest): Promise<unknown> {
     // What changed between text (before) and next (after).
     case 'compare':
       return compare(b, built(String(r.next)))
+    // A sketch being drawn, before it is part of the timeline. The part is
+    // built up to the feature so a face it lies on can be found.
+    case 'sketch': {
+      const sketch = Sketch.parse(r.sketch)
+      const params = { ...b.params, ...(r.params as Record<string, number>) }
+      const solution = solveSketch(
+        sketch,
+        (x) => evaluate(x, params),
+        r.drag as { point: string; to: P2 } | undefined,
+      )
+      let open: string | undefined
+      let shapes = 0
+      try {
+        if (!solution.problem) shapes = loops(sketch, solution).length
+      } catch (e) {
+        open = (e as Error).message
+      }
+      return { ...solution, open, shapes }
+    }
+    case 'plane': {
+      const f = planeOf(Sketch.shape.plane.parse(r.plane), b.bodies)
+      const by = r.offset === undefined ? 0 : evaluate(r.offset as string | number, b.params)
+      return { ...f, origin: f.origin.map((v, k) => v + f.z[k] * by) }
+    }
     // Requirements stated in the part, checked against the build.
     case 'rules':
       return checkRules(parsePart(r.text), b)

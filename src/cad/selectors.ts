@@ -100,7 +100,9 @@ function run(n: Node, items: Entity[], pool: number[]): number[] {
       return pool.filter((k) => !s.has(k))
     }
     case '@':
-      return pool.filter((k) => items[k].name === n.name && (n.nth === undefined || (items[k].nth ?? 1) === n.nth))
+      return pool.filter(
+        (k) => items[k].name === n.name && (n.nth === undefined || (items[k].nth ?? 1) === n.nth),
+      )
     case '%':
       return pool.filter((k) => items[k].geom === n.geom)
     case '|':
@@ -140,7 +142,14 @@ export function missingNames(selector: string, items: Entity[]): string[] {
   const out: string[] = []
   const walk = (n: Node) => {
     if (n.op === '@') {
-      if (!run(n, items, items.map((_, k) => k)).length) out.push(n.name + (n.nth ? '#' + n.nth : ''))
+      if (
+        !run(
+          n,
+          items,
+          items.map((_, k) => k),
+        ).length
+      )
+        out.push(n.name + (n.nth ? '#' + n.nth : ''))
     } else if (n.op === 'and' || n.op === 'or') (walk(n.a), walk(n.b))
     else if (n.op === 'not') walk(n.a)
   }

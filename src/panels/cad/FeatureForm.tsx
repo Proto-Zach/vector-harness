@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { Code2 } from 'lucide-react'
 import { evaluate, type Expr, type Part } from '../../cad/doc.js'
 import { ErrorNote } from '../../ui-kit.js'
-import { fieldsFor, getAt, setAt, type Field, type Path } from './features.js'
+import { fieldsFor, planes, getAt, setAt, type Field, type Path } from './features.js'
 
 export type Draft = Record<string, any>
 export type Editing = {
@@ -154,11 +154,15 @@ export function FeatureForm({
           />
         )
       case 'text':
-        return <input aria-label={f.label} value={value ?? ''} onChange={(e) => set(f.path, e.target.value)} />
+        return (
+          <input aria-label={f.label} value={value ?? ''} onChange={(e) => set(f.path, e.target.value)} />
+        )
       case 'choice':
         return (
           <select aria-label={f.label} value={value ?? ''} onChange={(e) => set(f.path, e.target.value)}>
-            {f.options!.some(([v]) => v === value) || <option value={value ?? ''}>{value ?? 'Choose…'}</option>}
+            {f.options!.some(([v]) => v === value) || (
+              <option value={value ?? ''}>{value ?? 'Choose…'}</option>
+            )}
             {f.options!.map(([v, label]) => (
               <option key={v} value={v}>
                 {label}
@@ -185,6 +189,42 @@ export function FeatureForm({
           </select>
         )
       }
+      case 'plane':
+        return (
+          <span className="cad-expr">
+            <select
+              aria-label={f.label}
+              value={typeof value === 'string' ? value : 'face'}
+              onChange={(e) => (e.target.value === 'face' ? setPicking(key) : set(f.path, e.target.value))}
+            >
+              {planes.map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+              <option value="face">{typeof value === 'object' ? value.face : 'A face…'}</option>
+            </select>
+            {picking === key && <small>Click a flat face</small>}
+          </span>
+        )
+      case 'until':
+        return (
+          <span className="cad-expr">
+            <select
+              aria-label={f.label}
+              value={!value ? '' : value === 'all' ? 'all' : 'face'}
+              onChange={(e) => {
+                if (e.target.value === 'face') setPicking(key)
+                else set(f.path, e.target.value || undefined)
+              }}
+            >
+              <option value="">By distance</option>
+              <option value="all">Through everything</option>
+              <option value="face">{value && value !== 'all' ? 'Up to ' + value : 'Up to a face…'}</option>
+            </select>
+            {picking === key && <small>Click a flat face</small>}
+          </span>
+        )
       case 'edges':
       case 'faces': {
         const n = count(String(value ?? ''))

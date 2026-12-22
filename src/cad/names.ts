@@ -156,7 +156,13 @@ function offAxis(p: Vec, axis: { at: Vec; dir: Vec }) {
 // Whether two faces lie on the same surface.
 export function sameSurface(a: FaceInfo, b: FaceInfo) {
   if (a.geom !== b.geom) return false
-  if (a.geom === 'PLANE') return !!a.dir && !!b.dir && parallel(a.dir, b.dir) && near(dot(sub(a.on ?? a.center, b.on ?? b.center), a.dir))
+  if (a.geom === 'PLANE')
+    return (
+      !!a.dir &&
+      !!b.dir &&
+      parallel(a.dir, b.dir) &&
+      near(dot(sub(a.on ?? a.center, b.on ?? b.center), a.dir))
+    )
   if (a.axis && b.axis) {
     if (!near(a.radius, b.radius) || !near(a.other, b.other)) return false
     if (a.geom === 'SPHERE') return len(sub(a.axis.at, b.axis.at)) < tol
@@ -169,7 +175,12 @@ export function sameSurface(a: FaceInfo, b: FaceInfo) {
 function isOffset(a: FaceInfo, b: FaceInfo, distance: number) {
   if (a.geom !== b.geom) return false
   if (a.geom === 'PLANE')
-    return !!a.dir && !!b.dir && parallel(a.dir, b.dir) && near(Math.abs(dot(sub(a.on ?? a.center, b.on ?? b.center), a.dir)), distance)
+    return (
+      !!a.dir &&
+      !!b.dir &&
+      parallel(a.dir, b.dir) &&
+      near(Math.abs(dot(sub(a.on ?? a.center, b.on ?? b.center), a.dir)), distance)
+    )
   if (a.geom === 'CYLINDRE' && a.axis && b.axis)
     return (
       parallel(a.axis.dir, b.axis.dir) &&
@@ -191,7 +202,10 @@ function boxOf(face: Face): Box {
   return out
 }
 const overlap = (a: Box, b: Box) =>
-  [0, 1, 2].reduce((n, k) => n * Math.max(0, Math.min(a[1][k], b[1][k]) - Math.max(a[0][k], b[0][k]) + 0.01), 1)
+  [0, 1, 2].reduce(
+    (n, k) => n * Math.max(0, Math.min(a[1][k], b[1][k]) - Math.max(a[0][k], b[0][k]) + 0.01),
+    1,
+  )
 
 export type NamedFace = { face: Face; info: FaceInfo; name: string }
 

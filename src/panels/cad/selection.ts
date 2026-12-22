@@ -29,7 +29,8 @@ export function selectionLabel(s: CadSelection) {
 export function selectionText(s: CadSelection) {
   const items = s.items.slice(0, 40).map((p) => {
     if (p.kind === 'body') return `body ${p.body}`
-    const where = p.kind === 'vertex' ? `[${p.point?.map((x) => Math.round(x * 1000) / 1000).join(', ')}]` : '@' + p.name
+    const where =
+      p.kind === 'vertex' ? `[${p.point?.map((x) => Math.round(x * 1000) / 1000).join(', ')}]` : '@' + p.name
     return `${p.kind} ${where} on body ${p.body}`
   })
   return `[Selected in CAD, ${s.file}: ${items.join('; ')}. Use panel cad with this file.]`

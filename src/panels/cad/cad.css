@@ -435,3 +435,151 @@
   background: var(--panel);
   color: var(--accent);
 }
+
+.cad-ok {
+  color: var(--ok);
+}
+.cad-sketcher {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  background: var(--bg);
+}
+.cad-sketcher:focus {
+  outline: none;
+}
+.cad-sketcher svg {
+  touch-action: none;
+}
+.cad-sketcher > svg {
+  position: absolute;
+  inset: 0;
+}
+.cad-sketcher > svg.drawing {
+  cursor: crosshair;
+}
+.cad-sketcher polyline {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.cad-sketcher .grid {
+  opacity: 0.35;
+}
+.cad-sketcher .grid.strong {
+  opacity: 0.8;
+}
+.cad-sketcher .part {
+  stroke: var(--muted);
+  opacity: 0.25;
+}
+.cad-sketcher .part.near {
+  opacity: 0.75;
+}
+.cad-sketcher .axis {
+  stroke: var(--danger);
+  opacity: 0.6;
+}
+.cad-sketcher .axis.y_axis {
+  stroke: var(--ok);
+}
+.cad-sketcher .curve {
+  stroke: var(--blue);
+  stroke-width: 2;
+}
+.cad-sketcher .curve.held {
+  stroke: var(--fg);
+}
+.cad-sketcher .curve.aux {
+  stroke-dasharray: 6 4;
+  stroke-width: 1.3;
+}
+.cad-sketcher polyline.hover,
+.cad-sketcher polyline.picked,
+.cad-sketcher .picked polyline {
+  stroke: var(--warn);
+  opacity: 1;
+}
+.cad-sketcher .ghost {
+  stroke: var(--accent);
+  stroke-dasharray: 4 3;
+}
+.cad-sketcher circle {
+  fill: var(--bg);
+  stroke: var(--blue);
+  stroke-width: 1.5;
+}
+.cad-sketcher circle.origin {
+  stroke: var(--fg);
+}
+.cad-sketcher circle.hover,
+.cad-sketcher circle.picked {
+  fill: var(--warn);
+  stroke: var(--warn);
+}
+.cad-sketcher circle.cursor {
+  fill: none;
+  stroke: var(--accent);
+  pointer-events: none;
+}
+.cad-sketcher text {
+  fill: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.cad-sketcher .dimension text {
+  fill: var(--fg);
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 5px;
+  text-anchor: middle;
+  dominant-baseline: middle;
+}
+.cad-sketcher .dimension polyline {
+  stroke: var(--muted);
+}
+.cad-sketcher .picked text,
+.cad-sketcher text.picked {
+  fill: var(--warn);
+}
+.cad-sketcher .bad text,
+.cad-sketcher text.bad {
+  fill: var(--danger);
+}
+.cad-sketch-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.cad-sketch-foot {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  max-width: calc(100% - 20px);
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-size: 12px;
+}
+.cad-sketch-foot .cad-pick-actions {
+  margin: 0 0 5px;
+}
+.cad-ask-size {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+.cad-ask-size input {
+  width: 96px;
+  padding: 3px 6px;
+  text-align: center;
+}

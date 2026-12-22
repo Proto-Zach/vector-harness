@@ -61,7 +61,9 @@ export function checkRules(part: Part, b: Built): RuleResult[] {
         const clash = interference(b)
         return {
           ok: !clash.length,
-          found: clash.length ? clash.map((c) => `${c.a} and ${c.b}: ${c.volume} mm³`).join('; ') : 'none overlap',
+          found: clash.length
+            ? clash.map((c) => `${c.a} and ${c.b}: ${c.volume} mm³`).join('; ')
+            : 'none overlap',
         }
       }
       case 'compare': {

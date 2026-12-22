@@ -65,6 +65,16 @@ function decode<T extends Float32Array | Uint32Array>(b64: string, Kind: { new (
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
   return new Kind(bytes.buffer)
 }
+// Each edge of a body as a run of points.
+export function edgePaths(m: WireMesh): Vec[][] {
+  const p = decode(m.edges, Float32Array)
+  const at = (k: number): Vec => [p[k * 3], p[k * 3 + 1], p[k * 3 + 2]]
+  return m.edgeParts.map(({ start, count }) => {
+    const path: Vec[] = []
+    for (let k = start; k < start + count; k += 2) path.push(at(k))
+    return count ? [...path, at(start + count - 1)] : path
+  })
+}
 type Body = {
   data: WireMesh
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>
@@ -335,7 +345,10 @@ export class Viewer {
   }
   private hover(p: Pick | undefined) {
     const same = (a?: Pick, b?: Pick) =>
-      a?.body === b?.body && a?.kind === b?.kind && a?.index === b?.index && String(a?.point) === String(b?.point)
+      a?.body === b?.body &&
+      a?.kind === b?.kind &&
+      a?.index === b?.index &&
+      String(a?.point) === String(b?.point)
     if (same(p, this.hovered)) return
     this.hovered = p
     this.paint()
@@ -381,7 +394,9 @@ export class Viewer {
         .sort((a, b) => ray.ray.distanceSqToPoint(a.point) - ray.ray.distanceSqToPoint(b.point))[0]
       if (near && near.index !== undefined) {
         const body = shown.find((b) => b.lines === near.object)!
-        const index = body.data.edgeParts.findIndex((p) => near.index! >= p.start && near.index! < p.start + p.count)
+        const index = body.data.edgeParts.findIndex(
+          (p) => near.index! >= p.start && near.index! < p.start + p.count,
+        )
         const ends = body.data.edgeInfo[index]?.ends ?? []
         const corner = ends.find((q) => ray.ray.distanceToPoint(v3(q)) < reach)
         if (corner && filter !== 'edge') return { body: body.data.id, kind: 'vertex', index, point: corner }
@@ -394,7 +409,9 @@ export class Viewer {
     if (filter === 'body') return { body: body.data.id, kind: 'body', index: 0 }
     const at = hit.faceIndex * 3
     const index = body.data.faces.findIndex((f) => at >= f.start && at < f.start + f.count)
-    return index < 0 ? undefined : { body: body.data.id, kind: 'face', index, point: hit.point.toArray() as Vec }
+    return index < 0
+      ? undefined
+      : { body: body.data.id, kind: 'face', index, point: hit.point.toArray() as Vec }
   }
   private press(e: PointerEvent) {
     if (e.button !== 0) return
@@ -409,7 +426,8 @@ export class Viewer {
     this.down = { x: e.clientX, y: e.clientY }
   }
   private move(e: PointerEvent) {
-    if (this.drag) return this.onHandle?.(this.drag.handle.id, this.along(e, this.drag.handle) - this.drag.from, false)
+    if (this.drag)
+      return this.onHandle?.(this.drag.handle.id, this.along(e, this.drag.handle) - this.drag.from, false)
     if (e.buttons) return
     const overArrow = this.ray(e).intersectObjects(this.arrows.children, true).length > 0
     this.renderer.domElement.style.cursor = overArrow ? 'grab' : ''
@@ -422,7 +440,8 @@ export class Viewer {
       return this.onHandle?.(handle.id, this.along(e, handle) - from, true)
     }
     // A click, not the end of an orbit drag.
-    if (e.button !== 0 || !this.down || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 4) return
+    if (e.button !== 0 || !this.down || Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 4)
+      return
     this.onPick?.(this.find(e), e.shiftKey || e.ctrlKey || e.metaKey)
   }
 
@@ -434,8 +453,12 @@ export class Viewer {
     for (const h of handles) {
       const color = h.color ?? colors.select
       const g = new THREE.Group()
-      const material = () => new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 })
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1, 10).translate(0, 0.5, 0), material())
+      const material = () =>
+        new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 })
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.05, 1, 10).translate(0, 0.5, 0),
+        material(),
+      )
       const head = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.45, 18).translate(0, 1.2, 0), material())
       // A wider invisible sleeve makes the arrow easy to grab.
       const sleeve = new THREE.Mesh(

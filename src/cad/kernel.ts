@@ -18,9 +18,11 @@ import {
   makeSphere,
   makeVertex,
   measureArea,
+  Plane,
   measureDistanceBetween,
   measureVolume,
   type Drawing,
+  type Sketch as SingleSketch,
   type Shape3D,
 } from 'replicad'
 import {
@@ -34,6 +36,7 @@ import {
 } from './doc.js'
 import { missingNames, select, type Vec } from './selectors.js'
 import {
+  describeFace,
   edgeEntities,
   faceEntities,
   inherit,
@@ -43,6 +46,7 @@ import {
   type FaceInfo,
   type NamedFace,
 } from './names.js'
+import { isDrawn, loops, middle, solveSketch, type Curve, type Loop } from './sketch.js'
 
 export type FeatureStatus = {
   id: string
@@ -55,6 +59,8 @@ export type FeatureStatus = {
   ms: number
   // Where a sketch feature's plane sits, for drag arrows and the sketch editor.
   frame?: Frame
+  // How many ways its sketch can still move; 0 is fully defined.
+  dof?: number
 }
 export type Frame = { origin: Vec; x: Vec; y: Vec; z: Vec }
 // Bodies are never changed in place: every step makes new ones, so earlier
@@ -150,6 +156,7 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
   const tools = new Map<string, Tool>(line.at(-1)?.tools)
   let warnings: string[] = []
   let frame: Frame | undefined
+  let dof: number | undefined
 
   const targetIndex = (body: string | undefined) => {
     if (!bodies.length) throw Error('There is no body yet; start with an extrude, revolve or primitive.')
@@ -158,7 +165,12 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     if (k < 0) throw Error(`No body ${body}. Bodies: ${bodies.map((b) => b.id).join(', ')}`)
     return k
   }
-  const combine = (id: string, tool: { shape: Shape3D; faces: () => NamedFace[] }, operation: string, body?: string) => {
+  const combine = (
+    id: string,
+    tool: { shape: Shape3D; faces: () => NamedFace[] },
+    operation: string,
+    body?: string,
+  ) => {
     if (operation === 'new' || (operation === 'join' && !bodies.length && !body)) {
       bodies.push({ id, shape: tool.shape, faces: tool.faces })
       return
@@ -167,7 +179,11 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     const before = bodies[k]
     const b = before.shape
     const next = (
-      operation === 'join' ? b.fuse(tool.shape) : operation === 'cut' ? b.cut(tool.shape) : b.intersect(tool.shape)
+      operation === 'join'
+        ? b.fuse(tool.shape)
+        : operation === 'cut'
+          ? b.cut(tool.shape)
+          : b.intersect(tool.shape)
     ) as Shape3D
     const count = next.faces.length
     if (!count)
@@ -270,47 +286,180 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     }
     return c[0] || c[1] ? d.translate(c[0], c[1]) : d
   }
-  const sketchDrawing = (s: Sketch) => {
+  // A sketch as one flat region, with the curves its sides come from.
+  const sketchDrawing = (s: Sketch): { drawing: Drawing; curves: Curve[]; found: Loop[] } => {
     let d: Drawing | undefined
     const cuts: Drawing[] = []
+    let found: Loop[] = []
     s.profiles.forEach((p, k) => {
       const one = profileDrawing(p, `profile ${k + 1} (${p.type})`)
       if (p.cut) cuts.push(one)
       else d = d ? d.fuse(one) : one
     })
-    if (!d) throw Error('A sketch needs at least one profile without cut: true')
+    if (isDrawn(s)) {
+      const solution = solveSketch(s, num)
+      dof = solution.dof
+      if (solution.problem) throw Error(solution.problem)
+      found = loops(s, solution)
+      for (const l of found) {
+        const one = loopDrawing(l.curves)
+        if (l.hole) d = d!.cut(one)
+        else d = d ? d.fuse(one) : one
+      }
+    }
+    if (!d) throw Error('The sketch needs at least one closed shape.')
     for (const c of cuts) d = d.cut(c)
-    return d
+    return { drawing: d, curves: found.flatMap((l) => l.curves), found }
   }
   const plane = (s: Sketch, shift = 0) => {
-    const pl = makePlane(s.plane, (s.offset === undefined ? 0 : num(s.offset, 'sketch offset')) + shift)
-    frame = { origin: toVec(pl.origin), x: toVec(pl.xDir), y: toVec(pl.yDir), z: toVec(pl.zDir) }
+    const { origin, x, z } = planeOf(s.plane, bodies)
+    const by = (s.offset === undefined ? 0 : num(s.offset, 'sketch offset')) + shift
+    const at: Vec = [origin[0] + z[0] * by, origin[1] + z[1] * by, origin[2] + z[2] * by]
+    const pl = new Plane(at, x, z)
+    frame = { origin: at, x: toVec(pl.xDir), y: toVec(pl.yDir), z: toVec(pl.zDir) }
     return pl
+  }
+  // Names the sides of a swept sketch after the curves they come from, so
+  // drawing one more line leaves the other names alone.
+  const byCurve = (
+    shape: Shape3D,
+    curves: Curve[],
+    f: Frame,
+    caps: (info: FaceInfo) => string | undefined,
+    rest?: string,
+  ) => {
+    const points = curves.map((c) => {
+      const [u, v] = middle(c)
+      return {
+        id: c.id,
+        vertex: makeVertex([0, 1, 2].map((k) => f.origin[k] + f.x[k] * u + f.y[k] * v) as Vec),
+      }
+    })
+    let sides = 0
+    return (info: FaceInfo, k: number) => {
+      const cap = caps(info)
+      if (cap) return cap
+      sides++
+      const from = points.find((p) => measureDistanceBetween(p.vertex, shape.faces[k]) < 1e-5)
+      return from?.id ?? rest ?? 'side' + sides
+    }
+  }
+  const ending = (dir: Vec) => (info: FaceInfo) => {
+    const along = info.dir ? dot(info.dir, dir) : 0
+    return along > 1 - 1e-6 ? 'end' : along < -1 + 1e-6 ? 'start' : undefined
+  }
+  // How far the bodies reach from a plane, along its normal.
+  const reach = (f: Frame) => {
+    let far = 0
+    for (const b of bodies) {
+      const [lo, hi] = b.shape.boundingBox.bounds
+      for (const x of [lo[0], hi[0]])
+        for (const y of [lo[1], hi[1]])
+          for (const z of [lo[2], hi[2]])
+            far = Math.max(far, Math.abs(dot([x - f.origin[0], y - f.origin[1], z - f.origin[2]], f.z)))
+    }
+    return far + 1
   }
 
   const run = (f: Feature) => {
     switch (f.type) {
       case 'extrude': {
-        const distance = num(f.distance, 'distance')
-        if (distance === 0) throw Error('distance must not be 0')
-        const d = sketchDrawing(f.sketch)
-        const pl = plane(f.sketch, f.symmetric ? -Math.abs(distance) / 2 : 0)
-        const shape = d.sketchOnPlane(pl).extrude(f.symmetric ? Math.abs(distance) : distance) as Shape3D
-        const n = toVec(pl.zDir)
-        return solid(f, shape, swept(distance < 0 && !f.symmetric ? [-n[0], -n[1], -n[2]] : n))
+        let distance = num(f.distance, 'distance')
+        let pl = plane(f.sketch)
+        const { drawing, curves, found } = sketchDrawing(f.sketch)
+        let limit: { at: Vec; dir: Vec } | undefined
+        if (f.until === 'all') distance = reach(frame!) * (distance < 0 ? -1 : 1) * (f.symmetric ? 2 : 1)
+        else if (f.until) {
+          const face = findFace(f.until, bodies).info
+          if (face.geom !== 'PLANE' || !face.dir) throw Error('Extrude up to a flat face.')
+          const gap: Vec = [0, 1, 2].map((k) => (face.on ?? face.center)[k] - frame!.origin[k]) as Vec
+          const slope = dot(face.dir, frame!.z)
+          if (Math.abs(slope) < 1e-6)
+            throw Error('That face runs along the extrusion, so it cannot stop there.')
+          distance = dot(gap, face.dir) / slope
+          if (Math.abs(slope) < 1 - 1e-9) {
+            limit = { at: face.on ?? face.center, dir: face.dir }
+            distance = (reach(frame!) + Math.abs(distance)) * Math.sign(distance || 1)
+          }
+        }
+        if (Math.abs(distance) < 1e-9) throw Error('distance must not be 0')
+        const both = f.symmetric && (!f.until || f.until === 'all')
+        if (both) pl = plane(f.sketch, -Math.abs(distance) / 2)
+        const taper = f.draft === undefined ? 0 : num(f.draft, 'draft')
+        if (Math.abs(taper) >= 80) throw Error('draft must be under 80 degrees')
+        const length = both ? Math.abs(distance) : distance
+        const n = distance < 0 && !both ? (frame!.z.map((x) => -x) as Vec) : frame!.z
+        // Sides lean inward going away from the sketch, and holes open up.
+        const lean = (d: Drawing, hole = false) => {
+          const straight = d.sketchOnPlane(pl).extrude(length) as Shape3D
+          const sides = straight.faces.filter((q) => !ending(n)(describeFace(q)))
+          return straight.draft(taper * Math.sign(length) * (hole ? -1 : 1), (q) => q.inList(sides), pl)
+        }
+        let shape: Shape3D
+        if (!taper) shape = drawing.sketchOnPlane(pl).extrude(length) as Shape3D
+        else if (!found.length || f.sketch.profiles.length) shape = lean(drawing)
+        else
+          // OpenCascade cannot tilt a full cylinder, so circles become cones.
+          shape = found
+            .map((l) => {
+              const c = l.curves[0]
+              if (c.type !== 'circle') return { hole: l.hole, shape: lean(loopDrawing(l.curves), l.hole) }
+              const far = c.radius - Math.abs(length) * Math.tan((taper * Math.PI) / 180) * (l.hole ? -1 : 1)
+              if (far <= 0) throw Error(`With this draft the circle ${c.id} closes before the end.`)
+              const ring = (r: number, by: number) =>
+                drawCircle(r)
+                  .translate(c.center[0], c.center[1])
+                  .sketchOnPlane(
+                    new Plane(
+                      [0, 1, 2].map((k) => frame!.origin[k] + frame!.z[k] * by) as Vec,
+                      frame!.x,
+                      frame!.z,
+                    ),
+                  ) as SingleSketch
+              return {
+                hole: l.hole,
+                shape: ring(c.radius, 0).loftWith(ring(far, length), { ruled: true }) as Shape3D,
+              }
+            })
+            .reduce((all, l) => ({
+              hole: false,
+              shape: (l.hole ? all.shape.cut(l.shape) : all.shape.fuse(l.shape)) as Shape3D,
+            })).shape
+        // Circles are drawn as two halves; make each one face again.
+        if (curves.some((c) => c.type === 'circle')) shape = shape.simplify() as Shape3D
+        if (limit) shape = trim(shape, limit, frame!)
+        const role = curves.length ? byCurve(shape, curves, frame!, ending(n)) : swept(n)
+        return solid(f, shape, (info, k) =>
+          limit && info.dir && dot(info.dir, limit.dir) ** 2 > 1 - 1e-9 ? 'end' : role(info, k),
+        )
       }
       case 'revolve': {
         const angle = num(f.angle, 'angle')
         const pl = plane(f.sketch)
         const dir = f.axis === 'x' ? pl.xDir : pl.yDir
-        const shape = sketchDrawing(f.sketch)
+        const { drawing, curves } = sketchDrawing(f.sketch)
+        const shape = drawing
           .sketchOnPlane(pl)
           .revolve([dir.x, dir.y, dir.z], {
             origin: [pl.origin.x, pl.origin.y, pl.origin.z],
             angle,
-          }) as Shape3D
+          })
+          .simplify() as Shape3D
         let sides = 0
-        return solid(f, shape, () => 'side' + ++sides)
+        const at = frame!
+        // The flat ends of a partial turn hold the sketch plane's own normal.
+        const start = (info: FaceInfo) =>
+          Math.abs(angle) < 360 &&
+          info.dir &&
+          Math.abs(dot(info.dir, at.z)) > 1 - 1e-6 &&
+          Math.abs(dot([0, 1, 2].map((k) => (info.on ?? info.center)[k] - at.origin[k]) as Vec, at.z)) < 1e-6
+            ? 'start'
+            : undefined
+        return solid(
+          f,
+          shape,
+          curves.length ? byCurve(shape, curves, at, start, 'end') : () => 'side' + ++sides,
+        )
       }
       case 'box': {
         const [x, y, z] = f.size.map((v, k) => pos(v, 'size ' + 'xyz'[k]))
@@ -322,7 +471,13 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
         return solid(f, shape, (info) => {
           const d = info.dir ?? [0, 0, 0]
           const k = d.findIndex((v) => Math.abs(v) > 0.5)
-          return [['left', 'right'], ['front', 'back'], ['bottom', 'top']][k]?.[d[k] > 0 ? 1 : 0] ?? 'side'
+          return (
+            [
+              ['left', 'right'],
+              ['front', 'back'],
+              ['bottom', 'top'],
+            ][k]?.[d[k] > 0 ? 1 : 0] ?? 'side'
+          )
         })
       }
       case 'cylinder': {
@@ -359,7 +514,12 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
         const picked = choose('faces', f.faces, faceEntities(bodies[k].faces()))
         const list = picked.map((i) => faces[i])
         const wall = pos(f.thickness, 'thickness')
-        return modify(k, shape.shell(wall, (q) => q.inList(list)), f.id, { shell: wall })
+        return modify(
+          k,
+          shape.shell(wall, (q) => q.inList(list)),
+          f.id,
+          { shell: wall },
+        )
       }
       case 'pattern': {
         const tool = tools.get(f.feature)
@@ -380,8 +540,17 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
             copy = tool.shape.clone().rotate(each * n, [0, 0, 0], axisVec[f.axis ?? 'Z'])
           }
           // The nth copy's faces: pins.2-side for the side of the second pin.
-          const faces = carried(copy, tool.faces, (name) => `${f.id}.${n + 1}-${name.split('.').slice(1).join('.')}`)
-          combine(`${f.id}-${n}`, { shape: copy, faces }, tool.operation === 'new' ? 'join' : tool.operation, body)
+          const faces = carried(
+            copy,
+            tool.faces,
+            (name) => `${f.id}.${n + 1}-${name.split('.').slice(1).join('.')}`,
+          )
+          combine(
+            `${f.id}-${n}`,
+            { shape: copy, faces },
+            tool.operation === 'new' ? 'join' : tool.operation,
+            body,
+          )
         }
         return
       }
@@ -422,6 +591,7 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     const before = [...bodies]
     warnings = []
     frame = undefined
+    dof = undefined
     let status: FeatureStatus
     try {
       run(f)
@@ -430,9 +600,16 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     } catch (e) {
       // A pattern can fail halfway; leave the bodies as they were.
       bodies = before
-      status = { id: f.id, type: f.type, ok: false, error: explain(f, e), ms: Math.round(performance.now() - t) }
+      status = {
+        id: f.id,
+        type: f.type,
+        ok: false,
+        error: explain(f, e),
+        ms: Math.round(performance.now() - t),
+      }
     }
     if (frame) status.frame = frame
+    if (dof !== undefined) status.dof = dof
     line.push({ key: keys[k], bodies: [...bodies], tools: new Map(tools), status })
   }
   cache?.save(line)
@@ -441,6 +618,63 @@ export function build(part: Part, upTo?: number, cache?: BuildCache): Built {
     (f): FeatureStatus => built.get(f.id) ?? { id: f.id, type: f.type, ok: true, skipped: true, ms: 0 },
   )
   return { bodies, status, params }
+}
+
+const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+function loopDrawing(curves: Curve[]): Drawing {
+  const [first] = curves
+  if (first.type === 'circle') return drawCircle(first.radius).translate(first.center[0], first.center[1])
+  if (curves.length < 2) throw Error('A closed shape needs at least two curves.')
+  let pen = draw(first.from)
+  curves.forEach((c, k) => {
+    if (c.type === 'circle') return
+    // End exactly where the loop began, whatever the solver's last digits say.
+    const to = k === curves.length - 1 ? first.from : c.to
+    pen = c.type === 'line' ? pen.lineTo(to) : pen.threePointsArcTo(to, c.mid)
+  })
+  return pen.close()
+}
+
+// A face by its lasting name, on any body.
+export function findFace(name: string, bodies: Body[], body?: string) {
+  const wanted = name.replace(/^@/, '')
+  for (const b of [...bodies].reverse()) {
+    if (body && b.id !== body) continue
+    const faces = b.faces()
+    const items = faceEntities(faces)
+    const k = items.findIndex((i) => i.name === wanted || (i.nth && `${i.name}#${i.nth}` === wanted))
+    if (k >= 0) return { face: faces[k].face, info: faces[k].info, body: b }
+  }
+  throw Error(`The face ${wanted} is gone. Pick it again.`)
+}
+// Where a sketch is drawn. On a face, the sketch's origin is the point nearest
+// to the part's origin, so the drawing stays put when the face grows.
+export function planeOf(plane: Sketch['plane'], bodies: Body[]): Frame {
+  if (typeof plane === 'string') {
+    const pl = makePlane(plane)
+    return { origin: toVec(pl.origin), x: toVec(pl.xDir), y: toVec(pl.yDir), z: toVec(pl.zDir) }
+  }
+  const { info } = findFace(plane.face, bodies, plane.body)
+  if (info.geom !== 'PLANE' || !info.dir) throw Error('Sketch on a flat face.')
+  const z = info.dir
+  const up = dot(info.on ?? info.center, z)
+  // X runs along the part's X where it can, so front views read left to right.
+  const along: Vec = Math.abs(z[0]) > 0.99 ? [0, z[0] > 0 ? 1 : -1, 0] : [1, 0, 0]
+  const flat = dot(along, z)
+  const x = unit([along[0] - z[0] * flat, along[1] - z[1] * flat, along[2] - z[2] * flat])!
+  const y: Vec = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]]
+  return { origin: [z[0] * up, z[1] * up, z[2] * up], x, y, z }
+}
+// Cuts off what lies beyond a slanted face, seen from the sketch.
+function trim(shape: Shape3D, limit: { at: Vec; dir: Vec }, from: Frame): Shape3D {
+  const before = dot([0, 1, 2].map((k) => limit.at[k] - from.origin[k]) as Vec, limit.dir) > 0
+  const away = before ? limit.dir : (limit.dir.map((x) => -x) as Vec)
+  const big = 1e4
+  const half = drawRoundedRectangle(big, big)
+    .sketchOnPlane(new Plane(limit.at, null, away))
+    .extrude(big) as Shape3D
+  return shape.cut(half) as Shape3D
 }
 
 const toVec = (v: { x: number; y: number; z: number }): Vec => [v.x, v.y, v.z]
@@ -523,7 +757,17 @@ export function difference(before: Built, after: Built) {
   return { added, removed }
 }
 const holes = (b: Built) =>
-  b.bodies.reduce((n, x) => n + new Set(x.faces().filter((f) => f.info.hole).map((f) => f.name)).size, 0)
+  b.bodies.reduce(
+    (n, x) =>
+      n +
+      new Set(
+        x
+          .faces()
+          .filter((f) => f.info.hole)
+          .map((f) => f.name),
+      ).size,
+    0,
+  )
 // What an edit did, in a few lines an agent can check against its intent.
 export function compare(before: Built, after: Built): string[] {
   const a = stats(before.bodies)
@@ -532,7 +776,9 @@ export function compare(before: Built, after: Built): string[] {
   const sum = (s: Stats) => s.bodies.reduce((n, x) => n + x.volume, 0)
   const change = sum(b) - sum(a)
   if (Math.abs(change) > 0.001)
-    out.push(`Volume ${change > 0 ? '+' : ''}${Math.round(change * 10) / 10} mm³ (now ${Math.round(sum(b) * 10) / 10}).`)
+    out.push(
+      `Volume ${change > 0 ? '+' : ''}${Math.round(change * 10) / 10} mm³ (now ${Math.round(sum(b) * 10) / 10}).`,
+    )
   const size = (s: Stats) =>
     s.bounds ? [0, 1, 2].map((k) => round3(s.bounds![1][k] - s.bounds![0][k])).join(' × ') : 'nothing'
   if (size(a) !== size(b)) out.push(`Size ${size(a)} to ${size(b)} mm.`)
@@ -601,7 +847,7 @@ export function measure(b: Built, targets: Target[]) {
   }
   set('distance', measureDistanceBetween(one.shape, two.shape))
   const line = (i?: Partial<FaceInfo>) => i?.dir ?? i?.axis?.dir
-  const round = (i?: Partial<FaceInfo>) => (i?.radius ? i.axis?.at ?? i.center : undefined)
+  const round = (i?: Partial<FaceInfo>) => (i?.radius ? (i.axis?.at ?? i.center) : undefined)
   const [u, v] = [line(one.info), line(two.info)]
   if (u && v) {
     const c = Math.min(1, Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]))
@@ -613,7 +859,10 @@ export function measure(b: Built, targets: Target[]) {
     // Between two parallel axes, not between the points that define them.
     const n = (one.info as Partial<FaceInfo>)?.axis?.dir
     const along = n ? d[0] * n[0] + d[1] * n[1] + d[2] * n[2] : 0
-    set('centers', Math.hypot(d[0] - along * (n?.[0] ?? 0), d[1] - along * (n?.[1] ?? 0), d[2] - along * (n?.[2] ?? 0)))
+    set(
+      'centers',
+      Math.hypot(d[0] - along * (n?.[0] ?? 0), d[1] - along * (n?.[1] ?? 0), d[2] - along * (n?.[2] ?? 0)),
+    )
   }
   return out
 }

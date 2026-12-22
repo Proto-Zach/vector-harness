@@ -197,11 +197,19 @@ export function replay(part: Part, d: Diff, backwards: boolean): Part {
       const expect = backwards ? order.to : order.from
       const want = backwards ? order.from : order.to
       const moved = new Set(want)
-      if (!same([...map.keys()].filter((k) => moved.has(k)), expect)) clashes.push('the order of ' + s)
+      if (
+        !same(
+          [...map.keys()].filter((k) => moved.has(k)),
+          expect,
+        )
+      )
+        clashes.push('the order of ' + s)
       else {
         // Refill the slots the moved items hold; newer items stay in place.
         const queue = [...want]
-        map = new Map([...map.keys()].map((k) => (moved.has(k) ? queue.shift()! : k)).map((k) => [k, map.get(k)!]))
+        map = new Map(
+          [...map.keys()].map((k) => (moved.has(k) ? queue.shift()! : k)).map((k) => [k, map.get(k)!]),
+        )
       }
     }
     rebuild(next, s, map)
