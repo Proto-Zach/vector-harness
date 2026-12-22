@@ -622,14 +622,6 @@ export function Threads() {
             New thread
           </button>
         </div>
-        {p.artifacts.length > 0 && (
-          <details open className="section">
-            <summary>Artifacts · {p.artifacts.length}</summary>
-            {p.artifacts.map((f) => (
-              <FileCard key={f} file={f} />
-            ))}
-          </details>
-        )}
         {p.threads.length === 1 && (
           <div className="blank" style={{ minHeight: '36vh' }}>
             <MessageCircle size={25} strokeWidth={1.6} />
