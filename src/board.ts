@@ -124,8 +124,10 @@ export class Board {
   }
   add(
     project: string,
-    input: { title?: unknown; description?: unknown; column?: Column },
+    input: { title?: unknown; description?: unknown; column?: Column; threads?: string[] },
     addedBy: string,
+    // Runs inside the same transaction, so a source link and its card are saved together.
+    after?: (c: Card) => void,
   ): Card {
     const clean = { title: title.parse(input.title), description: description.parse(input.description ?? '') }
     const column = input.column ?? 'backlog'
@@ -143,13 +145,14 @@ export class Board {
         ...clean,
         column,
         addedBy: addedBy.slice(0, 200),
-        threads: [],
+        threads: [...(input.threads ?? [])],
         attempts: 0,
         history: [],
         order: this.nextOrder(project, column),
       }
       this.log(c, 'Added to ' + columnLabels[column] + ' by ' + c.addedBy + '.')
       this.put(project, c)
+      after?.(c)
       return c
     })
   }
@@ -202,10 +205,22 @@ export class Board {
     this.put(project, c)
     return c
   }
+  // Keeps a card out of scrum and says why; Unblock undoes it.
+  block(project: string, id: unknown, reason: string, by: string) {
+    const c = this.require(project, id)
+    c.blocked = reason.slice(0, 300)
+    this.log(c, 'Blocked by ' + by + ': ' + c.blocked)
+    this.put(project, c)
+    return c
+  }
   remove(project: string, id: unknown) {
     const c = this.require(project, id)
     this.db.prepare('DELETE FROM cards WHERE project=? AND id=?').run(project, c.id)
+    this.onRemove?.(project, c)
   }
+  // Hooks for the Lab board (engine.ts): a card was deleted, a chat was linked to a card.
+  onRemove?: (project: string, c: Card) => void
+  onLink?: (p: Project, child: Thread, c: Card) => void
   settings(project: string): BoardSettings {
     const row = this.db.prepare('SELECT body FROM board_settings WHERE project=?').get(project)
     return row ? JSON.parse(String(row.body)) : { auto: false }
@@ -315,6 +330,7 @@ export class Board {
     this.log(c, 'Chat started: ' + child.title + ' (' + child.model + ').')
     this.put(p.id, c)
     if (lead) this.scrums.get(lead)?.linked.add(c.id)
+    this.onLink?.(p, child, c)
     return c
   }
   // The mode for a worker a scrum run delegates: what auto scrum recorded,

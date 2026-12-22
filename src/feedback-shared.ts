@@ -64,6 +64,8 @@ export type FeedbackItem = {
   // The Lab project and thread investigating it.
   lab?: string
   thread?: string
+  // The card for this report on the Lab project's board (K-<card>).
+  card?: number
   created: number
   updated: number
   // False when the status changed in a way the person should hear about.

@@ -1,8 +1,8 @@
 // In-app feedback. A person reports a bug, an idea, general feedback or a
-// question from anywhere in Vector. Reports are not a ticket tracker: they are
-// work for Vector Lab, which opens an investigation thread for each one (see
-// maintenance.ts). The report's status follows that thread, so the person can
-// see what became of it. See docs/DESIGN-STANDARD.md section 6.
+// question from anywhere in Vector. Each open report becomes a card on the
+// Vector Lab board (lab-board.ts). When a board worker starts on that card the
+// report is linked to its chat, and the report's status follows that chat, so
+// the person can see what became of it. See docs/DESIGN-STANDARD.md section 6.
 
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -106,6 +106,8 @@ type Row = {
   outcome: string | null
   lab: string | null
   thread: string | null
+  card_project: string | null
+  card: number | null
   created: number
   updated: number
   seen: number
@@ -122,6 +124,7 @@ const toItem = (r: Row): FeedbackItem => ({
   ...(r.outcome ? { outcome: r.outcome as FeedbackOutcome } : {}),
   ...(r.lab ? { lab: r.lab } : {}),
   ...(r.thread ? { thread: r.thread } : {}),
+  ...(r.card ? { card: r.card } : {}),
   created: r.created,
   updated: r.updated,
   seen: !!r.seen,
@@ -137,6 +140,8 @@ export function outcomeOf(answer: string): FeedbackOutcome | undefined {
 
 export class Feedback {
   private sent: number[] = []
+  // Runs after each new report; the engine files it on the Lab board.
+  onSubmit?: () => void
   constructor(
     private db: DatabaseSync,
     private now = () => Date.now(),
@@ -147,6 +152,47 @@ export class Feedback {
     db.exec(
       'CREATE TABLE IF NOT EXISTS feedback_images (feedback INTEGER NOT NULL, n INTEGER NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(feedback, n))',
     )
+    // Older databases lack the Lab board card link; add it and keep every row.
+    const columns = new Set(
+      db
+        .prepare('PRAGMA table_info(feedback)')
+        .all()
+        .map((c) => String(c.name)),
+    )
+    if (!columns.has('card_project')) db.exec('ALTER TABLE feedback ADD COLUMN card_project TEXT')
+    if (!columns.has('card')) db.exec('ALTER TABLE feedback ADD COLUMN card INTEGER')
+  }
+
+  // Open reports with no card on the given Lab board yet, oldest first.
+  unfiled(project: string): FeedbackItem[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT * FROM feedback WHERE status IN ('new','investigating','needs_info','replied') AND (card IS NULL OR card_project IS NOT ?) ORDER BY id",
+        )
+        .all(project) as Row[]
+    ).map(toItem)
+  }
+  file(id: number, project: string, card: number) {
+    this.db.prepare('UPDATE feedback SET card_project=?,card=? WHERE id=?').run(project, card, id)
+  }
+  cardOf(id: number): { project: string; card: number } | undefined {
+    const r = this.db.prepare('SELECT card_project,card FROM feedback WHERE id=?').get(id)
+    if (!r || r.card === null || r.card_project === null) return
+    return { project: String(r.card_project), card: Number(r.card) }
+  }
+  // The report a Lab board card was filed for.
+  byCard(project: string, card: number): FeedbackItem | undefined {
+    const r = this.db.prepare('SELECT * FROM feedback WHERE card_project=? AND card=?').get(project, card)
+    return r ? toItem(r as unknown as Row) : undefined
+  }
+  // The card was deleted. Card 0 marks the report as taken off the board, so
+  // it is not filed again until the person reopens it (refile).
+  unfile(project: string, card: number) {
+    this.db.prepare('UPDATE feedback SET card=0 WHERE card_project=? AND card=?').run(project, card)
+  }
+  refile(id: number) {
+    this.db.prepare('UPDATE feedback SET card_project=NULL,card=NULL WHERE id=? AND card=0').run(id)
   }
 
   submit(input: unknown): FeedbackItem {
@@ -179,6 +225,7 @@ export class Feedback {
     images.forEach((img, n) => put.run(id, n, img.mime, img.data))
     this.sent.push(at)
     this.prune()
+    this.onSubmit?.()
     return this.get(id)!
   }
 
@@ -247,7 +294,10 @@ export class Feedback {
     // Reopening a report that has a thread keeps the thread, so the Lab continues it.
     const next = status === 'new' && item.thread ? 'replied' : status
     this.write(id, { status: next, seen: 1 })
+    this.onStatus?.(this.get(id)!)
   }
+  // Runs after the person resolves, dismisses or reopens a report.
+  onStatus?: (item: FeedbackItem) => void
   link(id: number, lab: string, thread: string) {
     this.write(id, { lab, thread, status: 'investigating', seen: 1 })
   }

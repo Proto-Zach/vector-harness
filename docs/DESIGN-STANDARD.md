@@ -123,7 +123,7 @@ Use the shared pieces in `src/ui-base.tsx` and `src/ui-kit.tsx`:
 
 ### 3.4 Words
 
-- Sentence case everywhere: "Bug inbox", not "Bug Inbox".
+- Sentence case everywhere: "Your reports", not "Your Reports".
 - Errors say what happened, then what to do: "The slicing engine is still downloading. Try again when it finishes." No "Oops", no blame, no codes without words.
 - An ellipsis on a button means it opens a dialog first ("Export…").
 - Talk to the person as "you". Agents' own words are not reworded.
@@ -160,7 +160,7 @@ throw Error('what happened. what to do')
    ├─ renderer exception ──► rendererFault
    └─ panel crash ─────────► PanelBoundary ─► rendererFault('panel')
                                     │
-                    Bug inbox in Vector Lab ──► investigation thread ──► tested fix
+                    card on the Vector Lab board ──► board worker ──► tested fix
 ```
 
 Rules:
@@ -178,17 +178,18 @@ The person can always say what is wrong or what they want, from anywhere in Vect
 **The form** (`src/FeedbackUI.tsx`):
 
 - A type: Bug, Idea, Feedback or Question. Each has its own prompt in the text box.
-- Priority (Low, Normal, High, Urgent) and "This is blocking my work". The Lab takes blocking reports first, then by priority, then oldest.
+- Priority (Low, Normal, High, Urgent) and "This is blocking my work". Both are shown on the report's Lab board card; scrum picks cards in board order.
 - **Point at it**: the person clicks the part of Vector they mean. Vector keeps its role, label, visible text, section, panel kind and a short selector. It never reads what was typed into a field.
 - Images: **Capture window** (desktop), paste, or **Add image**. Up to 3, re-encoded as JPEG with the longest edge at most 1920 px and at most 4 MB each. The desktop process checks the bytes, not the label.
 - "Show what's included automatically" lists everything else that is sent: Vector version, window size, desktop or paired browser, open tab, dialog and panels, the last 10 views and the last 10 window errors (home folder stripped, secrets redacted). Never chats, files or project paths.
 - `Ctrl+Enter` sends, `Esc` closes. After sending, the form says where the report went and offers Track it and Send another.
 
-**What happens** (`src/feedback.ts`, `src/maintenance.ts`):
+**What happens** (`src/feedback.ts`, `src/lab-board.ts`, `src/maintenance.ts`):
 
 - The report is stored in the `feedback` table (images in `feedback_images`), at most 30 per 10 minutes and the newest 200 kept.
-- With Auto-investigate on, the Lab opens one thread per report, reports before captured errors, one investigation at a time. "Investigate now" in Your reports starts one by hand.
-- The Lab's prompt carries the person's words as written, because they wrote them to be sent, plus the context above. The first screenshot is attached when the Lab's model can see images.
+- Each open report becomes one Backlog card titled `Feedback #<id>: <type>` on the Vector Lab board (`feedback.card` links them), and the board's scrum picks it up like other work. When a worker starts on the card, the report is linked to that chat.
+- The card carries the person's message as written, because they wrote them to be sent, plus where they were. Window errors, recent views and screenshots stay in feedback storage; the card only says how many screenshots there are.
+- Resolving or dismissing a report blocks its card so scrum skips it; reopening unblocks it. Deleting the card takes the report off the board until it is reopened.
 - The Lab ends its report with `Status: fixed`, `answered`, `needs info` or `declined`.
 
 **Status** follows the Lab thread: New (waiting for the Lab), Investigating, Needs you (the Lab asked a question, wants an approval or stopped), Lab replied, and the person's own Resolved or Dismissed. Questions and answers raise a popup at the bottom right and a badge on the Feedback tab. **Your reports** lists every report with its status, screenshots, the Lab's latest answer, Open investigation and a reply box that continues the Lab thread.

@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Lab } from './Lab.js'
 import {
   ArrowUp,
   CheckCircle2,
@@ -373,7 +372,6 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
   }
   return (
     <div className="chat">
-      {lead && v.incidents && <Lab />}
       <div
         ref={scroll}
         className="y-scroll"
@@ -393,7 +391,7 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
             <p>
               {lead
                 ? p.lab
-                  ? 'Report a bug here or open the bug inbox to review captured errors.'
+                  ? 'Captured errors and feedback reports arrive as cards on the Board tab.'
                   : p.auto
                     ? 'Describe your goal. The coordinator can split work across the models on your team.'
                     : 'Ask your coordinator a question or set up a team to work in parallel.'

@@ -12,12 +12,11 @@ try {
   if (!existing) {
     const lab = project(root, 'Vector Lab', 'codex')
     lab.lab = true
-    lab.watch = true
     lab.instructions = readFileSync(path.join(root, 'VECTOR-LAB.md'), 'utf8').trim()
     store.save(lab)
   }
   console.log(
-    existing ? 'Vector Lab already installed.' : 'Vector Lab created with automatic investigations enabled.',
+    existing ? 'Vector Lab already installed.' : 'Vector Lab created. Errors and reports arrive as cards on its Board.',
   )
 } finally {
   store.db.close()

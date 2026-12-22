@@ -2,11 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
-import { Store, project, msg } from './store.js'
+import { Store, project, msg, thread as newThread } from './store.js'
 import { Tools } from './tools.js'
 import { Engine } from './engine.js'
 import { Feedback, checkImage, outcomeOf, feedbackTitle } from './feedback.js'
-import { investigateReport, nextIncident, nextReport, reportPrompt } from './maintenance.js'
+import { reportPrompt } from './maintenance.js'
 
 // Smallest valid headers for each accepted format.
 const jpeg = 'data:image/jpeg;base64,' + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64')
@@ -74,18 +74,13 @@ test('reports are rate limited and queued blocking first, then by priority', () 
 test('a report follows its Lab thread and tells the person about answers and questions', () => {
   const fb = new Feedback(new DatabaseSync(':memory:'))
   const lab = project(process.cwd(), 'Vector Lab')
-  lab.lab = lab.watch = true
+  lab.lab = true
   const item = fb.submit(report())
-  let thread!: (typeof lab.threads)[number]
-  investigateReport(
-    lab,
-    item,
-    (t) => {
-      t.state = 'Working'
-      thread = t
-    },
-    reportPrompt(item, false),
-  )
+  // A Lab thread from before the board took over reports.
+  const thread = newThread('Bug #' + item.id, lab.threads[0].model)
+  thread.feedback = item.id
+  thread.state = 'Working'
+  lab.threads.push(thread)
   fb.link(item.id, lab.id, thread.id)
   const find = (id: string) => lab.threads.find((t) => t.id === id)
   assert.equal(thread.feedback, item.id)
@@ -121,10 +116,8 @@ test('a report follows its Lab thread and tells the person about answers and que
   assert.equal(outcomeOf('No status line'), undefined)
 })
 
-test('the Lab takes reports before captured errors and keeps one investigation at a time', () => {
+test('the report task text carries the person’s words and sanitized context', () => {
   const fb = new Feedback(new DatabaseSync(':memory:'))
-  const lab = project(process.cwd(), 'Vector Lab')
-  lab.lab = lab.watch = true
   const incident = {
     id: 1,
     area: 'agent',
@@ -136,7 +129,6 @@ test('the Lab takes reports before captured errors and keeps one investigation a
   const item = fb.submit(
     report({ images: [jpeg], context: { panel: 'slicer', element: { label: 'Slice', panel: 'slicer' } } }),
   )
-  assert.equal(nextReport(lab, fb.queue(), [incident])?.id, item.id)
   const prompt = reportPrompt(item, true, [incident])
   assert.match(prompt, /Export button does nothing/)
   assert.match(prompt, /focused panel slicer/)
@@ -144,25 +136,6 @@ test('the Lab takes reports before captured errors and keeps one investigation a
   assert.match(prompt, /#1 run · Unclassified error/)
   assert.match(prompt, /screenshot is attached/)
   assert.match(prompt, /Status: fixed/)
-  // A failed launch leaves no thread behind.
-  assert.throws(() =>
-    investigateReport(
-      lab,
-      item,
-      () => {
-        throw Error('no model')
-      },
-      prompt,
-    ),
-  )
-  assert.equal(lab.threads.length, 1)
-  investigateReport(lab, item, (t) => (t.state = 'Working'), prompt)
-  assert.equal(nextReport(lab, fb.queue(), [incident]), undefined)
-  assert.equal(nextIncident(lab, [incident]), undefined)
-  assert.throws(() => investigateReport(lab, fb.submit(report()), () => {}, prompt), /Finish/)
-  lab.watch = false
-  lab.threads[1].state = 'Idle'
-  assert.equal(nextReport(lab, fb.queue(), [incident], Date.now() + 600000), undefined)
 })
 
 test('the engine view carries the feedback summary for the launcher', async (t) => {
