@@ -1340,7 +1340,7 @@ small,
 .sheet button {
   touch-action: manipulation;
 }
-@media (max-width: 959px) {
+@media (max-width: 959px), (max-height: 500px) and (pointer: coarse) {
   .board .sidebar {
     position: absolute;
     inset: 0 auto 0 0;
@@ -1421,7 +1421,7 @@ small,
     background: #000a;
   }
 }
-@media (max-width: 839px) {
+@media (max-width: 839px), (max-height: 500px) and (pointer: coarse) {
   #mainbar {
     height: 50px;
     justify-content: space-between;

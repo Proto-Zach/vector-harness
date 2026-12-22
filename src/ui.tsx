@@ -52,8 +52,11 @@ const tabKinds: Record<Tab, string> = {
   Board: 'board',
   'Custom view': 'custom-view',
 }
-const compactLayout = matchMedia('(max-width: 839px)')
-const drawerLayout = matchMedia('(max-width: 959px)')
+// Short touch screens (phones in landscape) get the one-pane layout too.
+// Keep these queries identical to the matching @media rules in src/*.css.
+const shortTouch = '(max-height: 500px) and (pointer: coarse)'
+const compactLayout = matchMedia('(max-width: 839px), ' + shortTouch)
+const drawerLayout = matchMedia('(max-width: 959px), ' + shortTouch)
 function App() {
   const [v, setView] = useState<View>(),
     [stream, setStream] = useState<Record<string, string>>({}),
