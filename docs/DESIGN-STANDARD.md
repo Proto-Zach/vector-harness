@@ -178,7 +178,7 @@ The person can always say what is wrong or what they want, from anywhere in Vect
 **The form** (`src/FeedbackUI.tsx`):
 
 - A type: Bug, Idea, Feedback or Question. Each has its own prompt in the text box.
-- Priority (Low, Normal, High, Urgent) and "This is blocking my work". The Lab takes blocking reports first, then by priority, then oldest.
+- Priority (Low, Normal, High, Urgent) and "This is blocking my work". Both are shown on the report's Lab board card; scrum picks cards in board order.
 - **Point at it**: the person clicks the part of Vector they mean. Vector keeps its role, label, visible text, section, panel kind and a short selector. It never reads what was typed into a field.
 - Images: **Capture window** (desktop), paste, or **Add image**. Up to 3, re-encoded as JPEG with the longest edge at most 1920 px and at most 4 MB each. The desktop process checks the bytes, not the label.
 - "Show what's included automatically" lists everything else that is sent: Vector version, window size, desktop or paired browser, open tab, dialog and panels, the last 10 views and the last 10 window errors (home folder stripped, secrets redacted). Never chats, files or project paths.
