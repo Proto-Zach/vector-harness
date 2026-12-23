@@ -1,7 +1,12 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { readFileSync } from 'node:fs'
 import { Incidents } from './incidents.js'
+
+// Source text of a module, read from src/ next to the compiled out/ folder.
+const sourceText = (file: string) => readFileSync(new URL('../src/' + file, import.meta.url), 'utf8')
+const labels = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].map((m) => m[1])
 
 function fixture(t: TestContext) {
   const db = new DatabaseSync(':memory:')
@@ -104,4 +109,34 @@ test('only the forty most recently updated incident groups are retained', (t) =>
   assert.equal(db.prepare('SELECT count(*) AS n FROM incidents').get()?.n, 40)
   assert.equal(inbox.list()[0].source, 'version')
   assert.ok(!inbox.list().some((item) => item.source === 'read' && item.area === 'agent'))
+})
+
+test('every desktop and browser RPC operation is recorded under its own name', (t) => {
+  const main = sourceText('main.ts')
+  const start = main.indexOf('async function dispatch(')
+  assert.ok(start >= 0, 'dispatch() not found in main.ts')
+  const dispatch = main.slice(start, main.indexOf('\n}\n', start))
+  const board = sourceText('board.ts')
+  const handle = board.slice(board.indexOf('  handle(engine: Engine'))
+  const web = sourceText('web.ts')
+  const allowed = web.slice(web.indexOf('const allowed = new Set(['), web.indexOf('])', web.indexOf('const allowed')))
+  const ops = new Set([
+    ...labels(dispatch, /case '(\w+)':/g),
+    // Operations main.ts forwards by prefix to their own handlers.
+    ...labels(handle.slice(0, handle.indexOf('\n  }\n')), /case '(board\w+)':/g),
+    ...labels(sourceText('schedule.ts'), /'(schedule[A-Z]\w*)'/g),
+    ...labels(sourceText('environments.ts'), /'(environment[A-Z]\w*)'/g),
+    ...labels(allowed, /'(\w+)'/g),
+  ])
+  // route() in main.ts never records these.
+  for (const op of [...ops]) if (op === 'view' || op === 'rendererFault' || op.startsWith('import')) ops.delete(op)
+  assert.ok(ops.size > 40, 'expected to find the RPC operations, found ' + ops.size)
+  for (const op of ['boardList', 'boardScrum', 'scheduleRun', 'environmentApply', 'panelReply', 'service'])
+    assert.ok(ops.has(op), op + ' not found')
+  const unnamed = [...ops].filter((op) => {
+    const { inbox } = fixture(t)
+    inbox.record('desktop', op, new Error('boom'))
+    return inbox.list()[0]?.source !== op
+  })
+  assert.deepEqual(unnamed, [])
 })

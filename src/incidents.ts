@@ -81,6 +81,16 @@ const sources = new Set([
   'feedbackSeen',
   'feedbackCapture',
   'labSetup',
+  'pair',
+  'modules',
+  'update',
+  'defaultMode',
+  'loginClaude',
+  'browserView',
+  'panelReply',
+  'service',
+  'chatMode',
+  'resume',
 ])
 
 function classify(area: Area, source: string, error: unknown): string | undefined {
