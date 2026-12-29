@@ -220,6 +220,71 @@ test('only https addresses are accepted, except on this PC', async (t) => {
   assert.equal((await a.state()).site, 'http://127.0.0.1:3000')
 })
 
+test('connecting without a key: the site’s owner allows it, across a restart', async (t) => {
+  const s = setup(t)
+  const keys = new Set<string>()
+  let status: unknown = { status: 'waiting' }
+  const site = (async (url: string, init: RequestInit) => {
+    keys.add(new Headers(init.headers).get('authorization')!)
+    if (url.endsWith('/pair')) return status instanceof Error ? Promise.reject(status) : Response.json(status)
+    return url.endsWith('/today') && (status as any).status === 'allowed'
+      ? Response.json(sample())
+      : Response.json({ job: null }, { status: url.endsWith('/claim') ? 200 : 401 })
+  }) as unknown as typeof fetch
+  s.site.fetch = site
+  const a = s.start()
+  await assert.rejects(a.life.handle('lifePair', { site: SITE }, true), /desktop app/)
+  await a.life.handle('lifePair', { site: SITE })
+  const { pairing, link } = await a.state()
+  assert.equal(link, 'none')
+  assert.match(pairing!.code!, /^\d{3} \d{3}$/)
+  const key = [...keys][0].slice(7)
+  assert.match(key, /^vlv_[\w-]{43}$/)
+  assert(!JSON.stringify([await a.state(), a.db.prepare('SELECT * FROM life_state').all()]).includes(key))
+  a.kill()
+  // The site can't be reached for a while. It goes on with the same request.
+  const b = s.start()
+  status = Error('offline')
+  s.clock.now += 5000
+  await b.life.tick()
+  await settle()
+  assert.equal((await b.state()).pairing!.code, pairing!.code)
+  status = { status: 'allowed' }
+  s.clock.now += 5000
+  await b.life.tick()
+  await settle()
+  const done = await b.state()
+  assert.equal(done.link, 'ok')
+  assert.equal(done.pairing, undefined)
+  assert(done.today)
+  assert.equal(keys.size, 1)
+})
+
+test('a request to connect ends when refused, cancelled or too old', async (t) => {
+  const s = setup(t)
+  let status = 'waiting'
+  s.site.fetch = (async () => Response.json({ status })) as unknown as typeof fetch
+  const a = s.start()
+  const later = async (ms: number) => {
+    s.clock.now += ms
+    await a.life.tick()
+    await settle()
+    return (await a.state()).pairing
+  }
+  await a.life.handle('lifePair', { site: SITE })
+  status = 'refused'
+  assert.match((await later(5000))!.ended!, /wasn’t allowed/)
+  status = 'waiting'
+  await a.life.handle('lifePair', { site: SITE })
+  assert((await later(5000))!.code)
+  assert.match((await later(600_000))!.ended!, /ten minutes/)
+  await a.life.handle('lifePair', { site: SITE })
+  await a.life.handle('lifePairCancel', {})
+  status = 'allowed'
+  assert.equal(await later(5000), undefined)
+  assert.equal((await a.state()).link, 'none')
+})
+
 test('a redirect is refused and never followed with the key', async (t) => {
   const s = setup(t)
   const a = s.start()

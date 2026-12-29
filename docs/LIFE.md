@@ -13,7 +13,8 @@ The site can't reach this PC, so Vector always calls: `POST <site>/api/life/<op>
 | `src/life/jobs.ts` | The job handlers, by kind. |
 | `src/life/LifeUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `time.ts` handles the site's time zone. |
 
-- **The key** is pasted once in the desktop app and stored encrypted with Electron's `safeStorage`. It never goes back to a window and is only sent to the address it was saved with, which must be https (or this PC). Redirects are errors. A paired browser can use Life but not connect or disconnect it.
+- **Connecting.** Vector makes its own key and asks the site at `/api/life/pair` every few seconds for up to ten minutes. The owner compares a code and taps Allow there. A restart in between goes on with the same request. A key from the site can also be pasted.
+- **The key** is stored encrypted with Electron's `safeStorage`. It never goes back to a window and is only sent to the address it was saved with, which must be https (or this PC). Redirects are errors. A paired browser can use Life but not connect or disconnect it.
 - **Today** is refreshed when Life opens, when the window gets focus and every minute while it is visible.
 - **A status of `unknown` reads "No record".** Never show it as missed or failed.
 
@@ -22,7 +23,7 @@ The site can't reach this PC, so Vector always calls: `POST <site>/api/life/<op>
 Everything is written to SQLite (`life_*` tables) before Vector acts on it, so the app can stop at any moment.
 
 - **Changes** go into `life_outbox`, show at once, and are sent in order. They leave the outbox when the site has answered. A change may be sent twice after a crash, which the site's operations allow.
-- **Failures.** Offline and temporary errors are retried after 15 seconds, then less often, up to every 5 minutes. If the site says no, that change is dropped and the reason is shown. If it refuses the key, everything stops until a new key is pasted; waiting changes are kept.
+- **Failures.** Offline and temporary errors are retried after 15 seconds, then less often, up to every 5 minutes. If the site says no, that change is dropped and the reason is shown. If it refuses the key, everything stops until it is connected again; waiting changes are kept.
 - **Jobs** run one at a time. An outcome is saved before it is reported. After a restart, saved outcomes go out first and are not run again. A job that was cut off is claimed again; the first claim says `started`, so the site releases it at once.
 - **Leases** last 20 minutes. A handler is stopped at 18. If a lease was lost anyway, the result is kept and used if the same job comes back.
 - **Quitting** doesn't ask about running jobs, because they resume.
