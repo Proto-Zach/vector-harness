@@ -1,7 +1,8 @@
 // Connecting Vector to the self-care site, and how that connection is doing.
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import { when } from '../ui-base.js'
+import type { DoorState } from '../door.js'
+import { call, when } from '../ui-base.js'
 import { browser } from '../ui-dialogs.js'
 import { ErrorNote } from '../ui-kit.js'
 import { useAction } from '../learn/state.js'
@@ -149,6 +150,61 @@ export function LifeSetup({ life, state }: { life: LifeData; state: LifeState })
             </form>
           ))}
       {error && <ErrorNote>{error}</ErrorNote>}
+      {!browser && link === 'ok' && <SiteDoor site={state.site} />}
     </div>
+  )
+}
+
+// Lets the site open Work and Learn from this PC (door.ts).
+function SiteDoor({ site }: { site: string }) {
+  const [door, setDoor] = useState<DoorState>()
+  const { busy, error, run } = useAction()
+  useEffect(() => {
+    const load = () => void call('lifeDoor').then(setDoor, () => {})
+    load()
+    const timer = setInterval(load, 3000)
+    return () => clearInterval(timer)
+  }, [])
+  if (!door) return null
+  const turn = (on: boolean) => run('door', async () => setDoor(await call('lifeDoor', { on })))
+  return (
+    <section aria-labelledby="site-door">
+      <h2 id="site-door">Work and Learn on your site</h2>
+      {!door.on ? (
+        <p>
+          Opens your chats and lessons at {new URL(site).host}, without Tailscale on your phone. This PC gets
+          an address on the internet that only your signed-in site can use, and each browser still needs a
+          code from Vector.
+        </p>
+      ) : door.state === 'enable' ? (
+        <>
+          <p>Tailscale needs your permission once. Open this link, approve Funnel, and come back:</p>
+          <p className="life-link">{door.link}</p>
+        </>
+      ) : door.state === 'waiting' ? (
+        <>
+          <p>
+            Open <b>Setup</b> on your site, check that it shows this address, and press <b>Allow</b>:
+          </p>
+          <p className="life-link">{door.address && new URL(door.address).host}</p>
+        </>
+      ) : door.state === 'open' ? (
+        <p>On. Use Pair browser to let in a new phone or computer.</p>
+      ) : door.state === 'error' ? (
+        <ErrorNote>{door.error} Vector will try again.</ErrorNote>
+      ) : (
+        <p>Starting…</p>
+      )}
+      <div className="life-actions">
+        <button
+          className={door.on ? 'secondary' : 'primary'}
+          disabled={!!busy}
+          onClick={() => void turn(!door.on)}
+        >
+          {door.on ? 'Turn off' : 'Turn on'}
+        </button>
+      </div>
+      {error && <ErrorNote>{error}</ErrorNote>}
+    </section>
   )
 }

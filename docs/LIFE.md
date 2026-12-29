@@ -21,6 +21,20 @@ The site can't reach this PC, so Vector always calls: `POST <site>/api/life/<op>
 - **Today** is refreshed when Life opens, when the window gets focus and every minute while it is visible.
 - **A status of `unknown` reads "No record".** Never show it as missed or failed.
 
+## Work and Learn on the site
+
+With this on (Life > Setup), the owner's site opens Work and Learn from this PC, and the phone needs no Tailscale. `src/door.ts` runs it:
+
+1. It reads this PC's `ts.net` name and reports `https://<name>:8443` to the site (`/api/vector/pc`), which answers with a key.
+2. It opens a second listener on 127.0.0.1 (`Web.openDoor`) and runs `tailscale funnel` to it. The first time, Tailscale shows a link to approve Funnel.
+3. The owner allows the address in Setup on the site.
+
+- **The Funnel address is public.** The listener refuses every request without the site's key before it looks at anything else, and then asks for a pairing or passkey like the private address does. Neither lock replaces the other.
+- The site names the address the browser sees in `X-Vector-Origin`. It is believed because the key is right. Pairings and passkeys belong to that address.
+- On the site, everything sits under `/pc` (`src/site.ts`). Life there is the site's own Today.
+- `X-Vector-Scope: widget` marks an iPhone widget. It and its pairing can only use `inbox`, `approve` (allow or deny, never a standing permission) and `send`.
+- It is off by default, comes back after a restart, and ends with Vector. The private address on port 443 is separate and keeps working.
+
 ## Restart rules
 
 Everything is written to SQLite (`life_*` tables) before Vector acts on it, so the app can stop at any moment.

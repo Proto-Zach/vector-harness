@@ -28,6 +28,8 @@ import { Scheduler } from './schedule.js'
 import { environment } from './environments.js'
 import { APP_NAME } from './brand.js'
 import { Web, endpoint } from './web.js'
+import { Door, Funnel } from './door.js'
+import { inbox } from './inbox.js'
 import { execFile } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
 import { maxActiveChats, resumePoint, type Project } from './shared.js'
@@ -137,7 +139,7 @@ function renew() {
     web.error = 'Unable to check certificate expiry.'
   }
 }
-let win: BrowserWindow, engine: Engine, scheduler: Scheduler, learn: Learn, life: Life
+let win: BrowserWindow, engine: Engine, scheduler: Scheduler, learn: Learn, life: Life, door: Door
 let closing = false
 function show() {
   if (!win || win.isDestroyed() || closing) return
@@ -181,6 +183,7 @@ function quit() {
   learn.dispose()
   // Life's jobs don't ask first: they pick up where they were next time.
   life.dispose()
+  door.dispose()
   closeClaudeSessions()
   engine.panels = null
   panels?.dispose()
@@ -349,8 +352,9 @@ async function dispatch(op: string, d: any, remote = false) {
       rendererFault(d?.source === 'panel' ? 'panel' : 'error')
       return
     case 'pair': {
-      if (!web.origin) await checkWeb()
-      if (!web.origin) {
+      if (!web.origin && !door.open()) await checkWeb()
+      const address = door.open() ? life.site + '/work' : web.origin
+      if (!address) {
         await dialog.showMessageBox(win, {
           message: 'Browser access unavailable',
           detail: web.error || 'See the setup guide to enable private Tailscale access.',
@@ -361,8 +365,10 @@ async function dispatch(op: string, d: any, remote = false) {
       const result = await dialog.showMessageBox(win, {
         message: 'Pair a trusted browser  ·  ' + code,
         detail:
-          web.origin +
-          '\n\nConnect to Tailscale and enter this code within three minutes. Only pair a trusted browser. It can read projects, run commands and approve requests as you. Pairing survives restarts and renews for a year with use.\n\nFor remote recovery, choose Connections → Add passkey on your phone within ten minutes of pairing.',
+          address +
+          '\n\n' +
+          (door.open() ? 'Sign in there' : 'Connect to Tailscale') +
+          ' and enter this code within three minutes. Only pair a trusted browser. It can read projects, run commands and approve requests as you. Pairing survives restarts and renews for a year with use.\n\nFor remote recovery, choose Connections → Add passkey on your phone within ten minutes of pairing.',
         buttons: ['Done', 'Disconnect all browsers'],
         defaultId: 0,
         cancelId: 0,
@@ -403,6 +409,8 @@ async function dispatch(op: string, d: any, remote = false) {
       return setupLab()
     case 'view':
       return engine.view()
+    case 'inbox':
+      return inbox(engine.all(), engine.view().approvals, engine.active.keys())
     case 'modules':
       return modules.handle(d || {}, remote)
     case 'update':
@@ -465,6 +473,11 @@ async function dispatch(op: string, d: any, remote = false) {
   }
   // Lessons belong to no project (src/learn).
   if ((learnOps as readonly string[]).includes(op)) return learn.handle(op, d || {})
+  if (op === 'lifeDoor' && !remote) {
+    if (typeof d?.on !== 'boolean') return door.state()
+    if (d.on && !life.site) throw Error('Connect your site first.')
+    return door.turn(d.on)
+  }
   if ((lifeOps as readonly string[]).includes(op) || (lifeDesktopOps as readonly string[]).includes(op))
     return life.handle(op, d || {}, remote)
   const p = engine.get(d.project)
@@ -709,6 +722,15 @@ async function open() {
     },
     handlers,
   })
+  door = new Door(db.db, {
+    tunnel: new Funnel(),
+    web,
+    report: (address) => life.door(address),
+    changed: () => {
+      engine.notify({ thread: 'life', text: '', replace: true })
+      tray?.refresh()
+    },
+  })
   scheduler = new Scheduler(
     db.db,
     (pid, model, prompt, title) => {
@@ -801,11 +823,15 @@ async function open() {
       void route('pair', {})
     },
     revoke: revokeBrowsers,
-    status: () => web.origin || (web.error ? 'Browser offline · retrying' : 'Browser access unavailable'),
+    status: () =>
+      (door.open() ? life.site : '') ||
+      web.origin ||
+      (web.error ? 'Browser offline · retrying' : 'Browser access unavailable'),
   })
   win.on('session-end', () => {
     closing = true
     web.close()
+    door.dispose()
   })
   app.on('before-quit', (event) => {
     if (closing) return
@@ -828,10 +854,12 @@ async function open() {
   await engine.refresh()
   // After the models are known, which its jobs need.
   void life.wake()
+  if (!isolated) void door.tick()
   powerMonitor.on('resume', () => void life.wake())
   setInterval(() => {
     if (closing) return
     void life.tick()
+    if (!isolated) void door.tick()
     scheduler.tick()
     engine.kanban.tick(engine, boardStart)
   }, 15000).unref()

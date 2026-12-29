@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { connectBrowser } from './web-client.js'
+import { onSite } from './site.js'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
   Boxes,
@@ -104,6 +105,8 @@ function App() {
   const learn = useLearn(space === 'learn')
   const life = useLife(space === 'life')
   const switchSpace = (next: Space) => {
+    // Life is the site's own Today, which also works while this PC is off.
+    if (onSite && next === 'life') return location.assign('/')
     saveSpace(next)
     setMenu(false)
     setSpace(next)
@@ -236,11 +239,36 @@ function App() {
   }, [])
   useEffect(() => {
     document.title = APP_NAME
-    let seq = 0
+    // One view request at a time. Refresh signals that arrive meanwhile fold
+    // into a single follow-up, so a slow phone link never queues stale copies.
+    let running = false
+    let again = false
+    let failures = 0
+    let disposed = false
+    let retry: number | undefined
     const refresh = async () => {
-      const s = ++seq
-      const data = await call('view')
-      if (s === seq) setView(data)
+      if (disposed) return
+      if (running) {
+        again = true
+        return
+      }
+      running = true
+      clearTimeout(retry)
+      try {
+        do {
+          again = false
+          const data = await call('view')
+          if (disposed) return
+          setView(data)
+          failures = 0
+        } while (again)
+      } catch (e) {
+        failures++
+        if (failures === 3) notice(errorText(e))
+        if (!disposed) retry = window.setTimeout(() => void refresh(), Math.min(15000, 1000 * 2 ** failures))
+      } finally {
+        running = false
+      }
     }
     const unsubscribe = window.room.subscribe((evt) => {
       if (!evt) {
@@ -276,6 +304,8 @@ function App() {
     window.addEventListener('mousedown', pointer)
     void refresh()
     return () => {
+      disposed = true
+      clearTimeout(retry)
       unsubscribe()
       window.removeEventListener('unhandledrejection', failure)
       window.removeEventListener('error', reportFault)

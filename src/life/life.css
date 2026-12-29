@@ -356,3 +356,9 @@
     min-height: 44px;
   }
 }
+
+.life-setup p.life-link {
+  overflow-wrap: anywhere;
+  user-select: all;
+  color: inherit;
+}
