@@ -19,6 +19,7 @@ import {
 import { graded, newEase } from './cards.js'
 import { demoTutor } from './demo.js'
 import { defaultProblems, moreProblems, outcomes, problems } from './practice.js'
+import { canResearch, cite, readResearch, researchPrompt, researchSystem } from './research.js'
 import {
   answered,
   buildPrompt,
@@ -59,6 +60,7 @@ import {
   type Lesson,
   type LessonSummary,
   type Page,
+  type Research,
   type Subject,
 } from './types.js'
 
@@ -95,6 +97,7 @@ const inputs = {
           .refine((pages) => pages.some((p) => p.text.trim()), 'There is no text on these pages.'),
       })
       .optional(),
+    research: z.boolean().optional(),
     subject: id.optional(),
     subjectName: text('The subject name', 100).optional(),
     model: z.string().min(1).max(512),
@@ -115,6 +118,7 @@ const inputs = {
   learnSkip: z.object({ lesson: id }),
   learnStop: z.object({ lesson: id }),
   learnRetry: z.object({ lesson: id }),
+  learnNoResearch: z.object({ lesson: id }),
   learnModel: z.object({ lesson: id, model: z.string().min(1).max(512) }),
   learnRename: z.object({ lesson: id, title: some('The title', 100, 'Write a title first.') }),
   learnDelete: z.object({ lesson: id }),
@@ -153,6 +157,9 @@ function parse<K extends keyof typeof inputs>(op: K, data: unknown): z.output<(t
 const stopped = 'Stopped. Pick up here whenever you’re ready.'
 const interrupted = 'Vector closed while the tutor was working. Try again to pick up here.'
 
+const notFound = 'The search found no pages the tutor can use.'
+const researchTime = 5 * 60_000
+
 function summary(l: Stored): LessonSummary {
   const { done, total } = l.practice
     ? { done: problems(l).filter((q) => q.answer || q.skipped).length, total: l.practice.total }
@@ -181,6 +188,7 @@ function publicLesson(l: Stored): Lesson {
     background: l.background,
     material: l.material,
     pdf: l.pdf,
+    research: l.research,
     model: l.model,
     known: l.known,
     ideas: l.ideas,
@@ -307,6 +315,8 @@ export class Learn {
   // provider takes a while to notice; its late result is then ignored.
   private running = new Map<string, AbortController>()
   private closed = false
+  // Web searches for a lesson's goal. They run beside its tutor calls.
+  private looking = new Map<string, { call: AbortController; done: Promise<void> }>()
   constructor(
     private db: DatabaseSync,
     private opts: {
@@ -325,7 +335,9 @@ export class Learn {
       CREATE TABLE IF NOT EXISTS learn_concepts(id TEXT PRIMARY KEY, subject TEXT NOT NULL, learned INTEGER NOT NULL, body TEXT NOT NULL)`)
     for (const l of this.lessons()) {
       const old = !l.kind
-      if (!old && !l.working) continue
+      const looking = l.research?.state === 'working'
+      if (!old && !l.working && !looking) continue
+      if (looking) l.research = { state: 'failed', sources: [], error: 'Vector closed before it was done.' }
       if (l.working) {
         l.working = false
         l.error = interrupted
@@ -348,13 +360,15 @@ export class Learn {
   }
 
   busy() {
-    return this.running.size > 0
+    return this.running.size + this.looking.size > 0
   }
   // The rows keep their owed step, so the next start offers to try again.
   dispose() {
     this.closed = true
     for (const c of this.running.values()) c.abort()
     this.running.clear()
+    for (const { call } of this.looking.values()) call.abort()
+    this.looking.clear()
   }
 
   private lessons(): Stored[] {
@@ -490,6 +504,68 @@ export class Learn {
     this.changed(l.id)
     void this.run(l, step)
   }
+  // Looks the goal up. However it ends, the lesson goes on.
+  private look(l: Stored, m: Model) {
+    const call = new AbortController()
+    const search = async () => {
+      const seen = new Set<string>()
+      let searched = false
+      const text = await this.opts.infer(
+        m,
+        researchSystem,
+        researchPrompt(l.goal, this.now()),
+        undefined,
+        AbortSignal.any([call.signal, AbortSignal.timeout(researchTime)]),
+        () => {},
+        (r) => {
+          if (!this.closed) this.opts.usage(m, r)
+        },
+        (addresses) => {
+          searched = true
+          for (const a of addresses) seen.add(a)
+        },
+      )
+      // Without a search these are only the model's memories.
+      const sources = searched ? readResearch(text, seen) : []
+      if (!sources.length) throw Error(notFound)
+      return sources
+    }
+    // Settles at once when stopped, even if the provider takes a while to.
+    const halted = new Promise<void>((r) => call.signal.addEventListener('abort', () => r(), { once: true }))
+    const finished = search().then(
+      (sources) => this.looked(l.id, call, { state: 'done', sources }),
+      (error) => {
+        if (this.looking.get(l.id)?.call !== call) return
+        const slow = error instanceof Error && error.name === 'TimeoutError'
+        const message = slow
+          ? 'It took too long.'
+          : (error instanceof Error && error.message) || 'It stopped.'
+        this.looked(l.id, call, { state: 'failed', sources: [], error: message.slice(0, 300) })
+        if (message !== notFound) this.opts.failed?.(error)
+      },
+    )
+    this.looking.set(l.id, { call, done: Promise.race([finished, halted]) })
+  }
+  private looked(lesson: string, call: AbortController, research: Research) {
+    if (this.looking.get(lesson)?.call !== call) return
+    this.looking.delete(lesson)
+    const l = this.get(lesson)
+    l.research = research
+    this.save(l, l.updated)
+    this.changed(lesson)
+  }
+  // The plan is where the notes matter most, so it waits for them.
+  private async awaited(lesson: string): Promise<Stored> {
+    const search = this.looking.get(lesson)
+    if (search) {
+      const l = this.get(lesson)
+      l.research!.awaited = true
+      this.save(l, l.updated)
+      this.changed(lesson)
+      await search.done
+    }
+    return this.get(lesson)
+  }
   private async run(l: Stored, step: Step) {
     const controller = new AbortController()
     this.running.set(l.id, controller)
@@ -506,17 +582,33 @@ export class Learn {
       this.changed(l.id)
     }
     try {
-      const reply = await this.tutor(l, step, controller.signal, current)
+      if (step === 'plan' && l.research) {
+        l = await this.awaited(l.id)
+        if (!current()) return
+      }
+      let reply = await this.tutor(l, step, controller.signal, current)
       if (!current()) return
+      // The tutor asked enough and planned before the notes were in.
+      if (step === 'measure' && reply.ideas.length && l.research?.state === 'working') {
+        const fresh = await this.awaited(l.id)
+        if (!current()) return
+        if (fresh.research?.state === 'done') {
+          step = 'plan'
+          reply = await this.tutor(fresh, step, controller.signal, current)
+          if (!current()) return
+        }
+      }
       settle((fresh) => {
         const now = this.now()
         const learned = advance(fresh, step, reply, now)
         delete fresh.owed
         if (learned.landed) this.learn(fresh, learned.landed, now)
-        for (const { idea, front, back } of learned.cards ?? []) {
+        for (const { idea, ...card } of learned.cards ?? []) {
           const concept = conceptId(fresh.id, idea)
           // As below: it may have been taken off the map.
           if (!this.concept(concept)) continue
+          // A card is read without its lesson, so a citation would point nowhere.
+          const [front, back] = [card.front, card.back].map((side) => cite(side, () => ''))
           this.keepCard({
             ...{ id: randomUUID(), subject: fresh.subject, lesson: fresh.id, concept, front, back },
             ...{ added: now, due: now, interval: 0, ease: newEase },
@@ -600,7 +692,9 @@ export class Learn {
         return { concepts: this.concepts().map(publicConcept) } satisfies KnowledgeMap
       case 'learnCreate': {
         const d = parse(op, data)
-        const model = this.model(d.model).id
+        const chosen = this.model(d.model)
+        const model = chosen.id
+        const research = !!d.research && canResearch(chosen)
         const now = this.now()
         const line = d.goal.split('\n')[0]
         const l: Stored = {
@@ -615,6 +709,7 @@ export class Learn {
           ...(d.background ? { background: d.background } : {}),
           ...(d.material ? { material: d.material } : {}),
           ...(d.pdf ? { pdf: { name: d.pdf.name, from: d.pdf.pages[0].n, to: d.pdf.pages.at(-1)!.n } } : {}),
+          ...(research ? { research: { state: 'working', sources: [] } } : {}),
           model,
           ideas: [],
           entries: [],
@@ -625,6 +720,7 @@ export class Learn {
         if (d.pdf)
           this.db.prepare('INSERT INTO learn_pdfs VALUES(?,?)').run(l.id, JSON.stringify(d.pdf.pages))
         this.start(l, 'measure')
+        if (research) this.look(l, chosen)
         return publicLesson(l)
       }
       case 'learnAnswer':
@@ -740,6 +836,15 @@ export class Learn {
         this.start(l, l.owed)
         return
       }
+      case 'learnNoResearch': {
+        const { lesson } = parse(op, data)
+        const search = this.looking.get(lesson)
+        // It may have finished just before the click.
+        if (!search) return
+        this.looked(lesson, search.call, { state: 'stopped', sources: [] })
+        search.call.abort()
+        return
+      }
       case 'learnModel': {
         const d = parse(op, data)
         const l = this.get(d.lesson)
@@ -762,6 +867,9 @@ export class Learn {
         const call = this.running.get(l.id)
         this.running.delete(l.id)
         call?.abort()
+        const search = this.looking.get(l.id)
+        this.looking.delete(l.id)
+        search?.call.abort()
         this.db.prepare('DELETE FROM learn_lessons WHERE id=?').run(l.id)
         this.db.prepare('DELETE FROM learn_pdfs WHERE lesson=?').run(l.id)
         this.tidy(l.subject)

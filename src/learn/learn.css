@@ -920,6 +920,103 @@
   display: block;
 }
 
+/* Looked up on the web */
+.learn-start .learn-add-pdf + .learn-web-choice {
+  margin-top: -8px;
+}
+.learn-web-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.learn-web-choice input {
+  margin: 3px 0 0;
+}
+.learn-web-choice svg {
+  vertical-align: -2px;
+  margin-right: 2px;
+  color: var(--muted);
+}
+.learn-web-choice small {
+  display: block;
+}
+.learn-web {
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  min-width: 0;
+}
+.learn-web > .learn-quiet {
+  justify-self: start;
+  margin-left: -9px;
+}
+.learn-web-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.learn-web-line span {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.learn-web-line button {
+  flex: none;
+}
+.learn-web-line > svg {
+  flex: none;
+  transform: translateY(2px);
+}
+.learn-web ol {
+  margin: 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.learn-web li::marker {
+  color: var(--muted);
+}
+.learn-web li button {
+  vertical-align: top;
+  white-space: normal;
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.learn-web li button:hover {
+  text-decoration: underline;
+}
+.learn-web li small {
+  display: block;
+}
+.learn-web li p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.learn-prose a.learn-cite {
+  font-size: 0.72em;
+  vertical-align: 0.4em;
+  line-height: 1;
+  padding: 0 2px;
+  text-decoration: none;
+}
+.learn-prose a.learn-cite:hover {
+  text-decoration: underline;
+}
+
 /* Flashcards */
 .learn-review-head {
   display: flex;

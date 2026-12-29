@@ -21,7 +21,7 @@
 // Requests (window.room.call). All work without an open project:
 //   learnList    {}                                     → LearnList
 //   learnGet     {lesson}                               → Lesson
-//   learnCreate  {goal, background?, material? or pdf?, subject?, subjectName?, model} → Lesson
+//   learnCreate  {goal, background?, material? or pdf?, research?, subject?, subjectName?, model} → Lesson
 //   learnAnswer  {lesson, question, answer: AnswerInput}
 //   learnAsk     {lesson, text}   a question to the tutor; does not advance.
 //                                 In the plan phase it asks for a changed plan.
@@ -30,6 +30,7 @@
 //                                 practice: next problem
 //   learnStop    {lesson}         stop the running tutor call
 //   learnRetry   {lesson}         run the interrupted or failed step again
+//   learnNoResearch {lesson}      stop looking things up; the lesson goes on
 //   learnModel   {lesson, model}
 //   learnRename  {lesson, title}
 //   learnDelete  {lesson}          its concepts stay on the map
@@ -131,6 +132,17 @@ export type Entry =
 export type Page = { n: number; text: string }
 export type PdfInput = { name: string; pages: Page[] }
 
+// A page found on the web for the lesson. The tutor cites the first one as [s1].
+export type Source = { title: string; url: string; says: string }
+export type Research = {
+  state: 'working' | 'done' | 'stopped' | 'failed'
+  // The plan is due and waits for it.
+  awaited?: boolean
+  sources: Source[]
+  // Why it failed.
+  error?: string
+}
+
 export type Idea = {
   id: string
   title: string
@@ -164,6 +176,8 @@ export type Lesson = LessonSummary & {
   material?: string
   // The PDF the lesson is about. Its text stays in the main process.
   pdf?: { name: string; from: number; to: number }
+  // What was looked up on the web for it, if the learner asked for that.
+  research?: Research
   model: string
   // What the tutor concluded the learner already holds, once measured.
   known?: string
@@ -225,6 +239,7 @@ export const learnOps = [
   'learnSkip',
   'learnStop',
   'learnRetry',
+  'learnNoResearch',
   'learnModel',
   'learnRename',
   'learnDelete',

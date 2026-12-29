@@ -1,15 +1,17 @@
 // The start view: what do you want to understand?
 import { useState, useSyncExternalStore } from 'react'
-import { ChevronDown, LoaderCircle } from 'lucide-react'
+import { ChevronDown, Globe, LoaderCircle } from 'lucide-react'
 import { ModelSelect } from '../ui-base.js'
 import { ErrorNote } from '../ui-kit.js'
 import { MaterialQuote, useModel } from './LearnParts.js'
 import { AddPdf, PdfCard, pagesProblem, type PdfChoice } from './LearnPdf.js'
+import { canResearch } from './research.js'
 import { useAction, type LearnState } from './state.js'
 import { dropMaterial, pendingMaterial, watchMaterial } from './teach.js'
 import { maxMaterial } from './types.js'
 
 const NEW = 'new'
+const WEB_KEY = 'vector.learn.web'
 
 const empty = { goal: '', background: '', subject: '', name: '' }
 // Kept while the window is open, so looking at another lesson loses nothing.
@@ -28,6 +30,9 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
     if (chosen && next?.pdf !== chosen.pdf) chosen.pdf.close()
     setChosen((savedPdf = next))
   }
+  const [web, setWeb] = useState(() => localStorage.getItem(WEB_KEY) === 'on')
+  // A PDF or a text from Work is its own source.
+  const searchable = !material && !pdf && !!model && canResearch(model)
   const [read, setRead] = useState(0)
   const { busy, error, run } = useAction()
   const change = (part: Partial<typeof form>) => setForm((saved = { ...form, ...part }))
@@ -53,6 +58,7 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
         goal,
         model: model.id,
         ...(background && { background }),
+        ...(searchable && web && { research: true }),
         ...(material && { material: material.text }),
         ...(pdf && { pdf: { name: pdf.pdf.name, pages } }),
         ...(subject === NEW ? form.name.trim() && { subjectName: form.name.trim() } : subject && { subject }),
@@ -109,6 +115,24 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
           onChange={(e) => change({ goal: e.target.value })}
         />
         {!material && !pdf && <AddPdf onAdd={choosePdf} />}
+        {searchable && (
+          <label className="learn-web-choice">
+            <input
+              type="checkbox"
+              checked={web}
+              onChange={(e) => {
+                localStorage.setItem(WEB_KEY, e.target.checked ? 'on' : 'off')
+                setWeb(e.target.checked)
+              }}
+            />
+            <span>
+              <Globe size={14} /> Look it up on the web
+              <small>
+                Searches for your goal while you answer the first questions. The tutor names its sources.
+              </small>
+            </span>
+          </label>
+        )}
         <div>
           <button className="learn-quiet" aria-expanded={more} onClick={() => setMore(!more)}>
             <ChevronDown size={14} className={more ? undefined : 'closed'} />
