@@ -1,8 +1,9 @@
 // The plan map: ideas as a graph from what the learner has to their goal.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, Check, Circle, CircleDot, SkipForward } from 'lucide-react'
 import { layoutPlan } from './layout.js'
-import type { Idea } from './types.js'
+import { useWidth } from './LearnParts.js'
+import type { Concept, Idea } from './types.js'
 
 const states = {
   todo: { icon: Circle, label: 'Not started' },
@@ -13,11 +14,14 @@ const states = {
 
 export function PlanMap({
   ideas,
+  concepts,
   taught,
   onVisit,
   jump = false,
 }: {
   ideas: Idea[]
+  // Everything learned so far, to name what an idea builds on.
+  concepts?: Concept[]
   // Ideas the lesson has something to show for.
   taught: Set<string>
   onVisit: (idea: string) => void
@@ -26,16 +30,8 @@ export function PlanMap({
   jump?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(0)
+  const width = useWidth(box)
   const [picked, pick] = useState('')
-  useLayoutEffect(() => {
-    const element = box.current!
-    const measure = () => setWidth(element.clientWidth)
-    measure()
-    const watch = new ResizeObserver(measure)
-    watch.observe(element)
-    return () => watch.disconnect()
-  }, [])
   const claim = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // Below a tall map the claim could open out of sight.
@@ -48,6 +44,7 @@ export function PlanMap({
   const byId = new Map(ideas.map((idea) => [idea.id, idea]))
   const idea = byId.get(picked)
   const needs = idea?.needs.flatMap((id) => byId.get(id)?.title || []) || []
+  const builds = idea?.builds?.flatMap((id) => concepts?.find((c) => c.id === id)?.title || []) || []
   const related = (from: string, to: string) => !!idea && (from === idea.id || to === idea.id)
   return (
     <div className="learn-map">
@@ -92,6 +89,7 @@ export function PlanMap({
           <strong>{idea.title}</strong>
           <p>{idea.claim}</p>
           {needs.length > 0 && <small>Rests on: {needs.join(', ')}</small>}
+          {builds.length > 0 && <small>Builds on: {builds.join(', ')}</small>}
           {taught.has(idea.id) && (
             <button className="learn-quiet" onClick={() => onVisit(idea.id)}>
               Show in the lesson

@@ -44,6 +44,7 @@ import {
   type Tab,
   type Modal,
 } from './ui-base.js'
+import { teachEvent } from './learn/teach.js'
 import { LearnMain, LearnSidebar, useLearn } from './learn/LearnUI.js'
 import { Chat } from './ui-chat.js'
 import { Dialogs, browser, onGuide, showGuide } from './ui-dialogs.js'
@@ -104,6 +105,15 @@ function App() {
     setMenu(false)
     setSpace(next)
   }
+  // "Teach me this" on a Work reply. useLearn opens the start view itself.
+  useEffect(() => {
+    const teach = () => {
+      setModal({ name: '', id: '' })
+      switchSpace('learn')
+    }
+    window.addEventListener(teachEvent, teach)
+    return () => window.removeEventListener(teachEvent, teach)
+  }, [])
   const mods = useModules(),
     [wizard, setWizard] = useState<boolean>()
   useEffect(() => {

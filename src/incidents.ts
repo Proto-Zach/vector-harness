@@ -119,7 +119,7 @@ function classify(area: Area, source: string, error: unknown): string | undefine
   // Learn mode's own refusals (src/learn/service.ts): the person can act on them.
   if (
     source.startsWith('learn') &&
-    /^(?:Write (?:what you want|a message|a title|an answer)|Choose one of the options first|You have already answered this question|This question is no longer open|The tutor is still working on this lesson|This (?:lesson|subject) no longer exists|This lesson has already started|The plan isn’t ready yet|There is nothing to (?:skip here|try again)\.)|is too long\. Keep it under/i.test(
+    /^(?:Write (?:what you want|a message|a title|an answer)|Choose one of the options first|You have already answered this question|This question is no longer open|The tutor is still working on this lesson|This (?:lesson|subject) no longer exists|This lesson has already started|The plan isn’t ready yet|There is nothing to (?:skip here|try again|practice)|There is no open problem|There are no more hints|This idea is no longer on your map|Choose between 1 and)|is too long\. Keep it under/i.test(
       text,
     )
   )

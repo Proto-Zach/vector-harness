@@ -112,6 +112,11 @@ test('Learn mode refusals are not defects, but an unreadable tutor reply is', (t
   const incidents = new Incidents(db)
   incidents.record('desktop', 'learnAnswer', Error('You have already answered this question.'))
   incidents.record('browser', 'learnCreate', Error('Your goal is too long. Keep it under 4,000 characters.'))
+  incidents.record(
+    'desktop',
+    'learnPractice',
+    Error('There is nothing to practice yet. Learn an idea in a lesson first.'),
+  )
   assert.equal(db.prepare('SELECT count(*) AS n FROM incidents').get()!.n, 0)
   incidents.record('agent', 'learn', Error('The tutor’s reply could not be read. Try again.'))
   const row = db.prepare('SELECT source, kind FROM incidents').get()!

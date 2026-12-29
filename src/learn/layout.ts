@@ -1,8 +1,10 @@
-// Pure layout for Learn mode: where each idea sits on the plan map, and the
-// order a lesson's entries are read in. No React or DOM, so both are tested
+// Pure layout for Learn mode: where each idea sits on the plan map and each
+// concept on the knowledge map, and the order a lesson's entries are read in. No React or DOM, so both are tested
 // directly (src/learn-layout.test.ts).
-import type { Entry, Idea, Question } from './types.js'
+import type { Entry, Question } from './types.js'
 
+// What the maps place: ideas and concepts alike.
+export type Placed = { id: string; needs: string[] }
 export type MapNode = { id: string; x: number; y: number; w: number; h: number; row: number }
 export type MapEdge = { from: string; to: string; points: { x: number; y: number }[]; d: string }
 export type MapLayout = { width: number; height: number; nodes: MapNode[]; edges: MapEdge[] }
@@ -14,7 +16,7 @@ const GAP_X = 10,
 
 // The prerequisites worth drawing: known, earlier in the list, and not already
 // implied by another prerequisite (a → b → c makes a → c redundant).
-export function drawnNeeds(ideas: Idea[]) {
+export function drawnNeeds(ideas: Placed[]) {
   const seen = new Map<string, Set<string>>()
   const result = new Map<string, string[]>()
   for (const idea of ideas) {
@@ -61,7 +63,7 @@ function spread(cells: Cell[], want: number[], width: number, gap: number) {
 }
 
 export function layoutPlan(
-  ideas: Idea[],
+  ideas: Placed[],
   {
     width,
     minWidth = 118,
@@ -190,19 +192,152 @@ export function layoutPlan(
           ]
         : [{ x: cell.x, y: i ? top(start + i) : top(start) + height }],
     )
-    let d = `M${round(points[0].x)} ${points[0].y}`
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1],
-        b = points[i],
-        mid = (a.y + b.y) / 2
-      d +=
-        a.x === b.x
-          ? `L${round(b.x)} ${b.y}`
-          : `C${round(a.x)} ${mid} ${round(b.x)} ${mid} ${round(b.x)} ${b.y}`
-    }
-    return { from, to, points, d }
+    return { from, to, points, d: line(points) }
   })
   return { width, height: top(rows.length - 1) + height, nodes, edges }
+}
+
+export type MapGroup = { id: string; x: number; y: number; w: number; h: number }
+const PART_GAP = 26,
+  GROUP_GAP = 44
+
+// Everything after what it rests on, otherwise in the given order.
+export function inOrder<T extends Placed>(items: T[]): T[] {
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const seen = new Set<string>()
+  const result: T[] = []
+  const visit = (item: T) => {
+    if (seen.has(item.id)) return
+    seen.add(item.id)
+    for (const id of item.needs) if (byId.has(id)) visit(byId.get(id)!)
+    result.push(item)
+  }
+  items.forEach(visit)
+  return result
+}
+
+// The items that lines connect, directly or through others.
+function parts(items: Placed[]) {
+  const root = new Map(items.map(({ id }) => [id, id]))
+  const find = (id: string): string => {
+    while (root.get(id) !== id) id = root.get(id)!
+    return id
+  }
+  for (const { id, needs } of items) for (const n of needs) if (root.has(n)) root.set(find(id), find(n))
+  const result = new Map<string, Placed[]>()
+  for (const item of items) {
+    const key = find(item.id)
+    result.set(key, [...(result.get(key) || []), item])
+  }
+  return [...result.values()]
+}
+
+// One part, no wider than it needs to be. It goes past `width` only when its
+// lines would otherwise squeeze the nodes until they can't be read.
+function layoutPart(items: Placed[], width: number, minNode: number, maxNode: number, height: number) {
+  const depth = new Map<string, number>(),
+    size: number[] = []
+  for (const { id, needs } of items) {
+    const d = Math.max(-1, ...needs.map((n) => depth.get(n) ?? -1)) + 1
+    depth.set(id, d)
+    size[d] = (size[d] || 0) + 1
+  }
+  const columns = Math.min(Math.max(...size), Math.max(3, Math.ceil(Math.sqrt(items.length))))
+  let room = Math.max(minNode, Math.min(width, columns * (minNode + GAP_X)))
+  const lay = () => layoutPlan(items, { width: room, minWidth: minNode, maxWidth: maxNode, height })
+  let map = lay()
+  for (let i = 0; i < 24 && map.nodes.some((n) => n.w < minNode - 0.01); i++) {
+    room = room < width ? Math.min(width, room * 1.2) : room * 1.2
+    map = lay()
+  }
+  const xs = [
+    ...map.nodes.flatMap((n) => [n.x, n.x + n.w]),
+    ...map.edges.flatMap((e) => e.points.map((p) => p.x)),
+  ]
+  const left = Math.min(...xs)
+  return { ...map, left, width: Math.max(...xs) - left }
+}
+
+// The parts of a group, each in the highest free place, then the leftmost.
+function pack(all: Placed[][], width: number, node: number, maxNode: number, height: number) {
+  const taken: { x: number; y: number; w: number; h: number; part: ReturnType<typeof layoutPart> }[] = []
+  for (const items of all) {
+    const part = layoutPart(items, width, node, maxNode, height)
+    const w = part.width
+    let spot = { x: 0, y: Infinity }
+    for (const x of [0, ...taken.map((t) => t.x + t.w + PART_GAP)]) {
+      if (x && x + w > width) continue
+      const under = taken.filter((t) => t.x < x + w + PART_GAP && x < t.x + t.w + PART_GAP)
+      const y = Math.max(0, ...under.map((t) => t.y + t.h + PART_GAP))
+      if (y < spot.y || (y === spot.y && x < spot.x)) spot = { x, y }
+    }
+    taken.push({ ...spot, w, h: part.height, part })
+  }
+  return {
+    taken,
+    width: Math.max(...taken.map((t) => t.x + t.w)),
+    height: Math.max(...taken.map((t) => t.y + t.h)),
+  }
+}
+
+// The knowledge map: groups one below the other. In each, connected concepts
+// are laid out together and the parts are packed into the width.
+export function layoutKnowledge(
+  groups: { id: string; items: Placed[] }[],
+  {
+    width,
+    header = 40,
+    minNode = 126,
+    maxNode = 176,
+    height = 58,
+  }: { width: number } & Partial<Record<'header' | 'minNode' | 'maxNode' | 'height', number>>,
+): MapLayout & { groups: MapGroup[] } {
+  const nodes: MapNode[] = [],
+    edges: MapEdge[] = [],
+    placed: MapGroup[] = []
+  let y = 0
+  for (const group of groups) {
+    if (!group.items.length || width <= 0) continue
+    const all = parts(inOrder(group.items))
+    // Wide nodes read better. Narrow ones are used where they save much space.
+    const roomy = pack(all, width, maxNode - 12, maxNode, height),
+      tight = pack(all, width, minNode, maxNode, height)
+    const saves = tight.height < roomy.height * 0.85 || (roomy.width > width && tight.width < roomy.width)
+    const best = saves ? tight : roomy
+    for (const { x, y: top, part } of best.taken) {
+      const dx = x - part.left,
+        dy = y + header + top
+      for (const node of part.nodes) nodes.push({ ...node, x: node.x + dx, y: node.y + dy })
+      for (const { from, to, points } of part.edges) {
+        const moved = points.map((p) => ({ x: p.x + dx, y: p.y + dy }))
+        edges.push({ from, to, points: moved, d: line(moved) })
+      }
+    }
+    placed.push({ id: group.id, x: 0, y, w: best.width, h: header + best.height })
+    y += header + best.height + GROUP_GAP
+  }
+  return {
+    width: Math.max(width, ...placed.map((g) => g.w)),
+    height: Math.max(0, y - GROUP_GAP),
+    groups: placed,
+    nodes,
+    edges,
+  }
+}
+
+// A line through the points that leaves and arrives straight down.
+function line(points: { x: number; y: number }[]) {
+  let d = `M${round(points[0].x)} ${round(points[0].y)}`
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1],
+      b = points[i],
+      mid = round((a.y + b.y) / 2)
+    d +=
+      a.x === b.x
+        ? `L${round(b.x)} ${round(b.y)}`
+        : `C${round(a.x)} ${mid} ${round(b.x)} ${mid} ${round(b.x)} ${round(b.y)}`
+  }
+  return d
 }
 const round = (n: number) => Math.round(n * 10) / 10
 

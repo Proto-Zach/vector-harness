@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import { buildPrompt, orderIdeas, parseReply, proseStream, system, type Stored } from './learn/tutor.js'
-import type { Entry, Idea } from './learn/types.js'
+import type { Concept, Entry, Idea } from './learn/types.js'
 
 const question = `@@question choice
 What is $\\frac{1}{2} + \\frac{1}{4}$?
@@ -151,4 +151,63 @@ test('a long lesson fits the budget and keeps the answer being judged', () => {
   assert.ok(aside.includes('PROMPT40') && aside.includes('ASIDE'))
   assert.ok(!aside.includes('KEY40'))
   assert.equal(aside.split('</lesson>').length, 2)
+})
+
+test('short names for earlier concepts are resolved, wherever the tutor puts them', () => {
+  const text = (needs: string, builds: string) =>
+    `@@known\nx\n@@idea a\ntitle: A\nneeds: ${needs}\nbuilds: ${builds}\nclaim: c`
+  const read = (needs: string, builds: string) => parseReply(text(needs, builds), ['c-one', 'c-two'])
+  const good = read('k2', '**K1**, k1 (One)')
+  assert.deepEqual(good.problems, [])
+  assert.deepEqual([good.ideas[0].needs, good.ideas[0].builds], [[], ['c-one', 'c-two']])
+  assert.equal(read('none', 'none').ideas[0].builds, undefined)
+  assert.match(read('none', 'k0').problems[0], /"k0", which is not a learned idea/)
+  assert.match(read('k3', 'none').problems[0], /"k3", which is not in the plan/)
+  const judged = parseReply('@@outcome\n- **k1**: right\nk2 = Partly\nk3: right\n@@uses k2; k7', ['x', 'y'])
+  assert.deepEqual(judged.outcomes, { x: 'right', y: 'partly' })
+  assert.deepEqual(judged.uses, ['y'])
+  assert.equal(judged.problems.length, 2)
+})
+
+test('material and many earlier concepts still leave room for the goal and the answer', () => {
+  const long = 'word '.repeat(2400)
+  const concepts: Concept[] = Array.from({ length: 40 }, (_, i) => ({
+    id: 'secret-id-' + i,
+    subject: 's',
+    title: long.slice(0, 200),
+    claim: long.slice(0, 1000),
+    needs: [],
+    lesson: 'l',
+    learned: 1,
+    strength: 'solid',
+    due: 1,
+  }))
+  const l = {
+    id: 'l',
+    kind: 'lesson',
+    phase: 'measure',
+    goal: 'GOAL',
+    material: 'START ' + long + ' END',
+    background: long,
+    ideas: [],
+    misses: {},
+    entries: Array.from({ length: 8 }, (_, n) => ({
+      type: 'question',
+      id: 'q' + n,
+      at: n,
+      purpose: 'measure',
+      kind: 'open',
+      prompt: 'PROMPT' + n + ' ' + long,
+      why: 'KEY' + n,
+      answer: { text: long, at: 1 },
+      ...(n < 7 ? { verdict: 'right' } : {}),
+    })),
+  } as unknown as Stored
+  for (const budget of [82000, 20000]) {
+    const prompt = buildPrompt(l, 'plan', budget, concepts)
+    assert.ok(system.length + prompt.length <= Math.min(40000, budget), String(system.length + prompt.length))
+    for (const part of ['GOAL', 'START', 'END', 'PROMPT7', 'KEY7', '\nk1. [solid]'])
+      assert.ok(prompt.includes(part), part + ' at ' + budget)
+    assert.doesNotMatch(prompt, /secret-id/)
+  }
 })

@@ -8,20 +8,37 @@
 //   teach    one idea at a time: predict, explain, check, repair if needed
 //   done     every idea landed (or was skipped) and the lesson was summed up
 //
+// A practice session is a Lesson with kind 'practice'. It skips the phases
+// above: phase 'practice' poses one problem at a time (purpose 'problem'), each
+// needing one or more learned ideas that it doesn't name, then 'done'. The
+// learner may ask for hints before answering. After an answer the tutor writes
+// feedback (tutor entry, kind 'feedback') and the next problem or the summary.
+// `ideas` stays empty; done and total count problems.
+//
+// Every idea that lands becomes a Concept. Concepts outlive their lesson and
+// form the knowledge map. Later plans see them and can build on them.
+//
 // Requests (window.room.call). All work without an open project:
 //   learnList    {}                                     → LearnList
 //   learnGet     {lesson}                               → Lesson
-//   learnCreate  {goal, background?, subject?, subjectName?, model} → {id}
+//   learnCreate  {goal, background?, material?, subject?, subjectName?, model} → {id}
 //   learnAnswer  {lesson, question, answer: AnswerInput}
 //   learnAsk     {lesson, text}   a question to the tutor; does not advance.
 //                                 In the plan phase it asks for a changed plan.
 //   learnBegin   {lesson}         accept the plan and start teaching
-//   learnSkip    {lesson}         measure: go to the plan. teach: next idea
+//   learnSkip    {lesson}         measure: go to the plan. teach: next idea.
+//                                 practice: next problem
 //   learnStop    {lesson}         stop the running tutor call
 //   learnRetry   {lesson}         run the interrupted or failed step again
 //   learnModel   {lesson, model}
 //   learnRename  {lesson, title}
-//   learnDelete  {lesson}
+//   learnDelete  {lesson}          its concepts stay on the map
+//   learnPractice {concepts?, subject?, model, total?} → {id}
+//                                  practise these concepts, or else what is most
+//                                  due in the subject, or anywhere
+//   learnHint    {lesson}          the next, slightly larger hint for the open problem
+//   learnMap     {}                → KnowledgeMap
+//   learnForget  {concept}         take a concept off the map
 // Requests that start the tutor return as soon as the input is saved.
 //
 // Events (window.room.subscribe) have thread 'learn:<lesson id>':
@@ -30,8 +47,16 @@
 //                            fetch it again
 // A null event means anything may have changed (also sent on reconnect).
 
-export type Phase = 'measure' | 'plan' | 'teach' | 'done'
-export type Purpose = 'measure' | 'predict' | 'check'
+export type Phase = 'measure' | 'plan' | 'teach' | 'practice' | 'done'
+export type LessonKind = 'lesson' | 'practice'
+export type Purpose = 'measure' | 'predict' | 'check' | 'problem'
+// Hints a problem can give before it is answered.
+export const maxHints = 3
+export const maxMaterial = 12000
+// A practice session covers at most this many concepts. Given more, it takes
+// the most due ones. It has 1 to maxProblems problems.
+export const maxTargets = 6
+export const maxProblems = 8
 export const confidences = ['guess', 'unsure', 'sure'] as const
 export type Confidence = (typeof confidences)[number]
 export const confidenceLabels: Record<Confidence, string> = {
@@ -72,6 +97,11 @@ export type Question = {
   verdict?: 'right' | 'partly' | 'wrong'
   // Why the right answer is right.
   why?: string
+  // Problems only. Hints given so far, smallest first.
+  hints?: string[]
+  // Problems only: the concepts it needs. Like the key, left out until the
+  // question is answered or skipped, because finding them is part of the problem.
+  concepts?: string[]
   // The learner skipped past it.
   skipped?: boolean
 }
@@ -82,7 +112,7 @@ export type Entry =
       at: number
       text: string
       idea?: string
-      kind: 'teach' | 'repair' | 'reply' | 'summary'
+      kind: 'teach' | 'repair' | 'reply' | 'feedback' | 'summary'
     }
   | { type: 'learner'; id: string; at: number; text: string }
   | Question
@@ -94,11 +124,14 @@ export type Idea = {
   claim: string
   // Ideas it rests on. Always earlier in the list; the graph has no cycles.
   needs: string[]
+  // Concepts from earlier lessons it builds on.
+  builds?: string[]
   state: 'todo' | 'current' | 'landed' | 'skipped'
 }
 export type LessonSummary = {
   id: string
   subject: string
+  kind: LessonKind
   title: string
   phase: Phase
   // The tutor is working now.
@@ -111,6 +144,8 @@ export type LessonSummary = {
 export type Lesson = LessonSummary & {
   goal: string
   background?: string
+  // Text the lesson is about, such as a reply from a Work chat.
+  material?: string
   model: string
   // What the tutor concluded the learner already holds, once measured.
   known?: string
@@ -122,6 +157,25 @@ export type Lesson = LessonSummary & {
 }
 export type Subject = { id: string; name: string }
 export type LearnList = { subjects: Subject[]; lessons: LessonSummary[] }
+
+export type Strength = 'new' | 'shaky' | 'solid'
+export type Concept = {
+  id: string
+  subject: string
+  title: string
+  claim: string
+  // Concept ids it rests on, from the same lesson or earlier ones. No cycles.
+  needs: string[]
+  // Where it was learned. The lesson may have been deleted since.
+  lesson: string
+  learned: number
+  practiced?: number
+  // From practice only: 'new' until first practised.
+  strength: Strength
+  // When it is next worth practising.
+  due: number
+}
+export type KnowledgeMap = { concepts: Concept[] }
 
 export const learnOps = [
   'learnList',
@@ -136,5 +190,9 @@ export const learnOps = [
   'learnModel',
   'learnRename',
   'learnDelete',
+  'learnPractice',
+  'learnHint',
+  'learnMap',
+  'learnForget',
 ] as const
 export type LearnOp = (typeof learnOps)[number]

@@ -1,12 +1,15 @@
 // Learn mode's window: the sidebar and the main area. The data is in state.tsx
 // and the contract with the main process in types.ts.
 import { Fragment } from 'react'
-import { CheckCircle2, LoaderCircle, Plus } from 'lucide-react'
+import { CheckCircle2, Dumbbell, LoaderCircle, Plus, Waypoints } from 'lucide-react'
 import { Group } from '../ui-base.js'
 import { ErrorNote } from '../ui-kit.js'
+import { LearnKnowledge } from './LearnKnowledge.js'
 import { LearnLesson } from './LearnLesson.js'
+import { isDue } from './LearnParts.js'
+import { LearnPractice } from './LearnPractice.js'
 import { LearnStart } from './LearnStart.js'
-import type { LearnState } from './state.js'
+import { views, type LearnState } from './state.js'
 import type { LessonSummary } from './types.js'
 import './learn.css'
 
@@ -25,17 +28,32 @@ export function LearnSidebar({ learn, onNavigate }: { learn: LearnState; onNavig
     const id = names.has(lesson.subject) ? lesson.subject : ''
     groups.set(id, [...(groups.get(id) || []), lesson])
   }
+  const due = learn.map?.concepts.filter(isDue).length || 0
   return (
     <>
-      <nav>
-        <button
-          className={'navrow' + (learn.selected ? '' : ' selected')}
-          aria-current={learn.selected ? undefined : 'page'}
-          onClick={() => open('')}
-        >
-          <Plus size={18} />
-          New lesson
-        </button>
+      <nav className="learn-views">
+        {(
+          [
+            ['', Plus, 'New lesson'],
+            ['practice', Dumbbell, 'Practice'],
+            ['map', Waypoints, 'Knowledge map'],
+          ] as const
+        ).map(([view, Icon, label]) => (
+          <button
+            key={view}
+            className={'navrow' + (learn.selected === view ? ' selected' : '')}
+            aria-current={learn.selected === view ? 'page' : undefined}
+            onClick={() => open(view)}
+          >
+            <Icon size={18} />
+            <span className="grow">{label}</span>
+            {view === 'practice' && due > 0 && (
+              <small className="learn-count" aria-label={`${due} due`} title={`${due} due for practice`}>
+                {due}
+              </small>
+            )}
+          </button>
+        ))}
       </nav>
       <div className="y-scroll sidenav learn-nav">
         {learn.list && !lessons.length && <p className="learn-none">Your lessons will appear here.</p>}
@@ -67,6 +85,7 @@ function LessonRow({
   selected: boolean
   onClick: () => void
 }) {
+  const practice = lesson.kind === 'practice'
   return (
     <button
       className={'navrow' + (selected ? ' selected' : '')}
@@ -74,14 +93,15 @@ function LessonRow({
       title={lesson.title}
       onClick={onClick}
     >
+      {practice && <Dumbbell size={14} role="img" aria-label="Practice" />}
       <span className="cut grow">{lesson.title}</span>
       {lesson.working ? (
         <LoaderCircle className="loader" size={14} role="img" aria-label="The tutor is working" />
       ) : lesson.phase === 'done' ? (
         <CheckCircle2 className="learn-finished" size={14} role="img" aria-label="Finished" />
       ) : (
-        lesson.phase === 'teach' && (
-          <small aria-label={`${lesson.done} of ${lesson.total} ideas done`}>
+        (lesson.phase === 'teach' || lesson.phase === 'practice') && (
+          <small aria-label={`${lesson.done} of ${lesson.total} ${practice ? 'problems' : 'ideas'} done`}>
             {lesson.done}/{lesson.total}
           </small>
         )
@@ -96,6 +116,12 @@ export function LearnMain({ learn, compact }: { learn: LearnState; compact: bool
     <div className={'learn' + (compact ? ' learn-compact' : '')}>
       {!selected ? (
         <LearnStart learn={learn} compact={compact} />
+      ) : views.includes(selected) && learn.map ? (
+        selected === 'map' ? (
+          <LearnKnowledge learn={learn} compact={compact} />
+        ) : (
+          <LearnPractice learn={learn} />
+        )
       ) : lesson && Prose ? (
         <LearnLesson key={lesson.id} learn={learn} lesson={lesson} Prose={Prose} compact={compact} />
       ) : (

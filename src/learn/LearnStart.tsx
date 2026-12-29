@@ -1,11 +1,13 @@
 // The start view: what do you want to understand?
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { ChevronDown, LoaderCircle } from 'lucide-react'
-import { ModelSelect, useRoom } from '../ui-base.js'
+import { ModelSelect } from '../ui-base.js'
 import { ErrorNote } from '../ui-kit.js'
+import { MaterialQuote, useModel } from './LearnParts.js'
 import { useAction, type LearnState } from './state.js'
+import { dropMaterial, pendingMaterial, watchMaterial } from './teach.js'
+import { maxMaterial } from './types.js'
 
-const MODEL_KEY = 'vector.learn.model'
 const NEW = 'new'
 
 const empty = { goal: '', background: '', subject: '', name: '' }
@@ -13,18 +15,16 @@ const empty = { goal: '', background: '', subject: '', name: '' }
 let saved = empty
 
 export function LearnStart({ learn, compact }: { learn: LearnState; compact: boolean }) {
-  const { v } = useRoom()
   const [form, setForm] = useState(saved)
   const [more, setMore] = useState(!!saved.background)
-  const [chosen, choose] = useState(() => localStorage.getItem(MODEL_KEY) || '')
+  const { model, choose, remember } = useModel()
+  const material = useSyncExternalStore(watchMaterial, pendingMaterial)
   const { busy, error, run } = useAction()
   const change = (part: Partial<typeof form>) => setForm((saved = { ...form, ...part }))
-  const model =
-    v.models.find((m) => m.id === chosen) || v.models.find((m) => m.provider !== 'demo') || v.models[0]
   const demo = model?.provider === 'demo'
   const subjects = learn.list?.subjects || []
   const subject = subjects.some((s) => s.id === form.subject) || form.subject === NEW ? form.subject : ''
-  const goal = form.goal.trim()
+  const goal = form.goal.trim() || (material ? 'Understand this: ' + material.label : '')
   const start = () =>
     goal &&
     model &&
@@ -34,10 +34,13 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
         goal,
         model: model.id,
         ...(background && { background }),
+        ...(material && { material: material.text }),
         ...(subject === NEW ? form.name.trim() && { subjectName: form.name.trim() } : subject && { subject }),
       })
-      localStorage.setItem(MODEL_KEY, model.id)
+      remember()
       saved = empty
+      // Unless something else was sent here meanwhile.
+      if (pendingMaterial() === material) dropMaterial()
       learn.open(id)
     })
   return (
@@ -56,12 +59,29 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
           The tutor finds what you already know, maps the ideas between there and your goal, then teaches them
           one at a time.
         </p>
+        {material && (
+          <MaterialQuote
+            key={material.text}
+            title={material.label}
+            text={material.text}
+            note={
+              material.trimmed
+                ? `This was too long, so only the first ${maxMaterial.toLocaleString('en-US')} characters are used.`
+                : undefined
+            }
+            onRemove={dropMaterial}
+          />
+        )}
         <textarea
           aria-labelledby="learn-goal"
           // On a phone this would open the keyboard over the page.
           autoFocus={!compact}
           rows={4}
-          placeholder="For example: why a wing makes lift, well enough to explain it to a friend"
+          placeholder={
+            material
+              ? 'What about this do you want to understand? Leave it empty for all of it.'
+              : 'For example: why a wing makes lift, well enough to explain it to a friend'
+          }
           value={form.goal}
           onChange={(e) => change({ goal: e.target.value })}
         />
