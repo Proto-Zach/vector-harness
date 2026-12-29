@@ -295,6 +295,12 @@
 .life-setup p b {
   color: var(--fg);
 }
+.life-setup p.life-code {
+  color: var(--fg);
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}
 .life-setup dl {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

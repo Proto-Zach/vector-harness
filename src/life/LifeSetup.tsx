@@ -1,5 +1,5 @@
 // Connecting Vector to the self-care site, and how that connection is doing.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { when } from '../ui-base.js'
 import { browser } from '../ui-dialogs.js'
@@ -12,10 +12,21 @@ export function LifeSetup({ life, state }: { life: LifeData; state: LifeState })
   const [site, setSite] = useState(state.site)
   const [key, setKey] = useState('')
   const { busy, error, run } = useAction()
-  const { link, waiting } = state
+  const { link, waiting, pairing } = state
+  const [byKey, setByKey] = useState(false)
+  // Once allowed, there is a day to show.
+  const asked = useRef(false)
+  useEffect(() => {
+    if (pairing?.code) asked.current = true
+    else if (asked.current && !pairing) {
+      asked.current = false
+      if (link === 'ok') life.show('today')
+    }
+  })
   const unsent = `${waiting} ${waiting === 1 ? 'change that hasn’t' : 'changes that haven’t'} been sent`
   const connect = () =>
     run('connect', async () => {
+      if (!byKey) return void (await life.act('lifePair', { site }))
       await life.act('lifeConnect', { site, key })
       setKey('')
       life.show('today')
@@ -66,18 +77,44 @@ export function LifeSetup({ life, state }: { life: LifeData; state: LifeState })
       )}
       {browser
         ? link !== 'ok' && <p>Connect your site from Vector on your PC. It then shows here too.</p>
-        : link !== 'ok' && (
+        : link !== 'ok' &&
+          (pairing?.code ? (
+            <section aria-label="Waiting for your site">
+              <h2>Allow this PC on your site</h2>
+              <p>
+                Open <b>Today &gt; Setup</b> on {pairing.site}, on your phone or here. Check that it shows
+                this code and press <b>Allow</b>. Vector connects by itself.
+              </p>
+              <p className="life-code">{pairing.code}</p>
+              <div className="life-actions">
+                <button
+                  className="secondary"
+                  disabled={!!busy}
+                  onClick={() => void run('cancel', () => life.act('lifePairCancel'))}
+                >
+                  Cancel
+                </button>
+              </div>
+            </section>
+          ) : (
             <form
               onSubmit={(e) => {
                 e.preventDefault()
                 void connect()
               }}
             >
-              <h2>{link === 'refused' ? 'Use a new key' : 'Connect your site'}</h2>
+              <h2>{link === 'refused' ? 'Connect again' : 'Connect your site'}</h2>
               <p>
-                On your site, open <b>Today &gt; Setup &gt; Add a device</b>, choose <b>Vector</b>, and paste
-                the key here. Vector stores it encrypted on this PC.
+                {byKey ? (
+                  <>
+                    On your site, open <b>Today &gt; Setup &gt; Devices</b>, add <b>Vector</b>, and paste the
+                    key here. Vector stores it encrypted on this PC.
+                  </>
+                ) : (
+                  'Vector asks your site, and you allow it there with one tap.'
+                )}
               </p>
+              {pairing?.ended && !byKey && <ErrorNote>{pairing.ended}</ErrorNote>}
               <label>
                 Site address
                 <input
@@ -89,23 +126,28 @@ export function LifeSetup({ life, state }: { life: LifeData; state: LifeState })
                   onChange={(e) => setSite(e.target.value)}
                 />
               </label>
-              <label>
-                Key
-                <input
-                  type="password"
-                  value={key}
-                  autoComplete="off"
-                  onChange={(e) => setKey(e.target.value)}
-                />
-              </label>
+              {byKey && (
+                <label>
+                  Key
+                  <input
+                    type="password"
+                    value={key}
+                    autoComplete="off"
+                    onChange={(e) => setKey(e.target.value)}
+                  />
+                </label>
+              )}
               <div className="life-actions">
-                <button className="primary" disabled={!site.trim() || !key.trim() || !!busy}>
+                <button className="primary" disabled={!site.trim() || (byKey && !key.trim()) || !!busy}>
                   {busy === 'connect' && <LoaderCircle className="loader" size={15} />}
                   Connect
                 </button>
+                <button type="button" className="secondary" onClick={() => setByKey(!byKey)}>
+                  {byKey ? 'Connect without a key' : 'Use a key instead'}
+                </button>
               </div>
             </form>
-          )}
+          ))}
       {error && <ErrorNote>{error}</ErrorNote>}
     </div>
   )

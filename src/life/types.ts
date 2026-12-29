@@ -6,6 +6,8 @@
 //   lifeRefresh     {retry?}          ask the site again. Resolves when it has
 //                                     answered or failed. retry: also after the
 //                                     site refused the key
+//   lifePair        {site}            desktop only. Asks the site to let this PC in
+//   lifePairCancel  {}                desktop only
 //   lifeConnect     {site, key}       desktop only
 //   lifeDisconnect  {}                desktop only
 //   lifeChoose      {suggestion, option}
@@ -28,6 +30,8 @@ export type LifeState = {
   synced?: number
   // Why the last refresh failed.
   error?: string
+  // Asking the site to let this PC in: the code to compare, or why it ended.
+  pairing?: { site: string; code?: string; ended?: string }
   // Changes not sent yet.
   waiting: number
   // Changes the site refused, and why.
@@ -44,5 +48,5 @@ export const lifeOps = [
   'lifeSeen',
 ] as const
 // Not offered to a paired browser (web.ts).
-export const lifeDesktopOps = ['lifeConnect', 'lifeDisconnect'] as const
+export const lifeDesktopOps = ['lifePair', 'lifePairCancel', 'lifeConnect', 'lifeDisconnect'] as const
 export type LifeOp = (typeof lifeOps)[number] | (typeof lifeDesktopOps)[number]
