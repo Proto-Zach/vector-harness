@@ -8,11 +8,15 @@ const MODEL_KEY = 'vector.learn.model'
 
 // The model for the next lesson or practice: the one used last, or else the
 // first real one.
+// The last one chosen in Learn, else the one the open project's chat uses.
 export function useModel() {
-  const { v } = useRoom()
+  const { v, p } = useRoom()
   const [chosen, choose] = useState(() => localStorage.getItem(MODEL_KEY) || '')
   const model =
-    v.models.find((m) => m.id === chosen) || v.models.find((m) => m.provider !== 'demo') || v.models[0]
+    v.models.find((m) => m.id === chosen) ||
+    v.models.find((m) => m.id === p?.threads[0]?.model && m.provider !== 'demo') ||
+    v.models.find((m) => m.provider !== 'demo') ||
+    v.models[0]
   return { model, choose, remember: () => model && localStorage.setItem(MODEL_KEY, model.id) }
 }
 

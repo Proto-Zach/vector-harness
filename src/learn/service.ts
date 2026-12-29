@@ -533,14 +533,21 @@ export class Learn {
           updated: now,
         }
         this.start(l, 'measure')
-        return { id: l.id }
+        return publicLesson(l)
       }
       case 'learnAnswer':
         return this.answer(parse(op, data))
       case 'learnAsk': {
         const d = parse(op, data)
         const l = this.idle(d.lesson)
-        l.entries.push({ type: 'learner', id: randomUUID(), at: this.now(), text: d.text })
+        const idea = l.phase === 'teach' ? currentIdea(l)?.id : undefined
+        l.entries.push({
+          type: 'learner',
+          id: randomUUID(),
+          at: this.now(),
+          text: d.text,
+          ...(idea ? { idea } : {}),
+        })
         // After an interrupted step, the message goes along with that step
         // instead of taking its place.
         this.start(l, l.owed && !isAside(l.owed) ? l.owed : l.phase === 'plan' ? 'revise' : 'reply')
@@ -679,7 +686,7 @@ export class Learn {
       updated: now,
     }
     this.start(l, 'problem')
-    return { id: l.id }
+    return publicLesson(l)
   }
   private answer(d: z.output<typeof inputs.learnAnswer>) {
     const l = this.get(d.lesson)

@@ -29,6 +29,8 @@ export type LearnState = {
   act: (op: LearnOp, data?: Record<string, unknown>) => Promise<void>
   // The same for any request; resolves to its result.
   request: (op: LearnOp, data: Record<string, unknown>) => Promise<any>
+  // Creates a lesson or practice session and opens it.
+  create: (op: 'learnCreate' | 'learnPractice', data: Record<string, unknown>) => Promise<void>
   refresh: () => Promise<void>
 }
 
@@ -47,7 +49,7 @@ export function useLearn(active: boolean): LearnState {
   const now = useRef({ selected, active, seq: 0, listSeq: 0, mapSeq: 0, lessonSeq: 0, openedAt: 0 }).current
   now.active = active
 
-  const open = useCallback((id: string) => {
+  const open = useCallback((id: string, loaded?: Lesson) => {
     if (id) localStorage.setItem(OPEN_KEY, id)
     else localStorage.removeItem(OPEN_KEY)
     if (now.selected === id) return
@@ -55,7 +57,7 @@ export function useLearn(active: boolean): LearnState {
     // Responses to anything asked before this are about another lesson.
     now.openedAt = now.seq
     setError('')
-    setLesson(undefined)
+    setLesson(loaded)
     select(id)
   }, [])
 
@@ -162,14 +164,23 @@ export function useLearn(active: boolean): LearnState {
     },
     [refresh],
   )
+  // Shown from the reply: starting the tutor can keep Vector busy for seconds,
+  // and asking for the lesson again would wait for that.
+  const create = useCallback(
+    async (op: 'learnCreate' | 'learnPractice', data: Record<string, unknown>) => {
+      const lesson: Lesson = await call(op, data)
+      open(lesson.id, lesson)
+    },
+    [open],
+  )
   const act = useCallback(
     (op: LearnOp, data: Record<string, unknown> = {}) => request(op, { ...data, lesson: now.selected }),
     [request],
   )
   const partial = lesson?.working ? partials[lesson.id]?.text || '' : ''
   return useMemo(
-    () => ({ list, map, error, selected, lesson, partial, Prose, open, act, request, refresh }),
-    [list, map, error, selected, lesson, partial, Prose, open, act, request, refresh],
+    () => ({ list, map, error, selected, lesson, partial, Prose, open, act, request, create, refresh }),
+    [list, map, error, selected, lesson, partial, Prose, open, act, request, create, refresh],
   )
 }
 

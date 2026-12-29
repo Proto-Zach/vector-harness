@@ -30,7 +30,7 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
     model &&
     run('start', async () => {
       const background = more && form.background.trim()
-      const { id } = await learn.request('learnCreate', {
+      await learn.create('learnCreate', {
         goal,
         model: model.id,
         ...(background && { background }),
@@ -41,7 +41,6 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
       saved = empty
       // Unless something else was sent here meanwhile.
       if (pendingMaterial() === material) dropMaterial()
-      learn.open(id)
     })
   return (
     <div className="y-scroll">

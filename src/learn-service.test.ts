@@ -146,6 +146,14 @@ test('a lesson runs from the first question to the summary', async (t) => {
   assert.doesNotMatch(streamed, /SECRET|good|bad|@@/)
 })
 
+test('a new lesson is returned whole, while the tutor works on it', async (t) => {
+  const s = setup(t, [ask('m1')])
+  const l = (await s.learn.handle('learnCreate', { goal: 'Learn X', model: 'fake' })) as Lesson
+  assert.deepEqual([l.goal, l.working, l.phase, l.entries], ['Learn X', true, 'measure', []])
+  await s.idle()
+  assert.equal((await s.get(l.id)).entries.length, 1)
+})
+
 test('an answer key never reaches the window before the answer', async (t) => {
   const s = setup(t, [ask('m1'), ask('m2')])
   const id = await s.create()
@@ -309,6 +317,8 @@ test('asking something keeps the question open and does not advance', async (t) 
   )
   assert.equal(l.ideas[0].state, 'current')
   assert.equal(l.entries.filter((e) => e.type === 'question' && !e.answer).length, 1)
+  // The question and its answer belong to the idea, so they read under its heading.
+  assert.ok(l.entries.slice(-4).every((e) => e.type !== 'question' && e.idea === l.ideas[0].id))
   s.replies.push('@@say\nExplaining.\n' + ask('c1'))
   await s.learn.handle('learnAnswer', { lesson: s.id, question: before.id, answer: { choice: 'a' } })
   await s.idle()

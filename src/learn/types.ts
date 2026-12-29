@@ -21,7 +21,7 @@
 // Requests (window.room.call). All work without an open project:
 //   learnList    {}                                     → LearnList
 //   learnGet     {lesson}                               → Lesson
-//   learnCreate  {goal, background?, material?, subject?, subjectName?, model} → {id}
+//   learnCreate  {goal, background?, material?, subject?, subjectName?, model} → Lesson
 //   learnAnswer  {lesson, question, answer: AnswerInput}
 //   learnAsk     {lesson, text}   a question to the tutor; does not advance.
 //                                 In the plan phase it asks for a changed plan.
@@ -33,7 +33,7 @@
 //   learnModel   {lesson, model}
 //   learnRename  {lesson, title}
 //   learnDelete  {lesson}          its concepts stay on the map
-//   learnPractice {concepts?, subject?, model, total?} → {id}
+//   learnPractice {concepts?, subject?, model, total?} → Lesson
 //                                  practise these concepts, or else what is most
 //                                  due in the subject, or anywhere
 //   learnHint    {lesson}          the next, slightly larger hint for the open problem
@@ -114,7 +114,8 @@ export type Entry =
       idea?: string
       kind: 'teach' | 'repair' | 'reply' | 'feedback' | 'summary'
     }
-  | { type: 'learner'; id: string; at: number; text: string }
+  // idea: the one being taught when it was written.
+  | { type: 'learner'; id: string; at: number; text: string; idea?: string }
   | Question
 
 export type Idea = {

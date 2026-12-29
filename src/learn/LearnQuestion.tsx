@@ -292,7 +292,8 @@ export function AnsweredCard({
       {!own && !right && q.answer?.thinking && (
         <p className="learn-plain learn-thinking">{q.answer.thinking}</p>
       )}
-      {q.why && (
+      {/* The tutor's explanation follows a prediction and says the same. */}
+      {q.why && q.purpose !== 'predict' && (
         <div className="learn-why">
           <Prose text={q.why} />
         </div>
