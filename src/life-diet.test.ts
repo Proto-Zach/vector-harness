@@ -61,7 +61,9 @@ const refusal = (message: string, definite: boolean) => Object.assign(Error(mess
 
 test('a menu is read out of whatever surrounds it, and a wrong one says what is wrong', () => {
   const menu = read('Here you go:\n```json\n' + JSON.stringify(good) + '\n```', parsed)
-  assert.deepEqual(menu.dinners[0].recipe.ingredients[1], { name: 'Salt', place: 'pantry', keepDays: 900 })
+  const first = menu.dinners[0].recipe
+  assert('ingredients' in first)
+  assert.deepEqual(first.ingredients[1], { name: 'Salt', place: 'pantry', keepDays: 900 })
   assert.throws(() => read('Sorry, no.', parsed), /not one complete JSON/)
   assert.throws(() => read(JSON.stringify({ ...good, dinners: [good.dinners[0]] }), parsed), /2027-01-12/)
   assert.throws(
@@ -101,4 +103,19 @@ test('three bad menus end the job, and a site that is switched off costs nothing
   off.ctx.pillar = (async () => ({ off: 'Dinner planning is switched off.' })) as JobContext['pillar']
   assert.deepEqual(await dietMenu.run({} as Job, off.ctx), { skipped: 'Dinner planning is switched off.' })
   assert.equal(off.asked.length, 0)
+})
+
+test('a saved recipe is named by its id, and only one from the list that fits', () => {
+  const saved = { id: ok().menu, title: 'Turkey mac', minutes: 25, servings: 4, ingredients: ['Turkey'] }
+  const own = brief.parse({
+    ...week,
+    saved: [saved],
+    targets: { calories: 800, protein: null },
+  }) as typeof parsed
+  assert.match(prompt(own), /Turkey mac/)
+  const first = { ...good.dinners[0], recipe: { saved: saved.id } }
+  const menu = { ...good, dinners: [first, good.dinners[1]] }
+  assert.deepEqual(read(JSON.stringify(menu), own).dinners[0].recipe, { saved: saved.id })
+  assert.throws(() => read(JSON.stringify(menu), parsed), /no saved recipe/)
+  assert.throws(() => read(JSON.stringify({ ...good, spares: [{ saved: saved.id }] }), own), /25 minutes; 20/)
 })
