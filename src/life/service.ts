@@ -2,6 +2,8 @@
 // the last Today, the changes waiting to be sent and the background jobs. The
 // site can't call this PC, so everything here calls out. What must survive a
 // restart is written to SQLite before it is acted on; see docs/LIFE.md.
+import { createHash, randomBytes } from 'node:crypto'
+import os from 'node:os'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import type { complete } from '../providers.js'
@@ -27,6 +29,10 @@ const jobLimit = 18 * minute
 const backoff = (failures: number) => Math.min(5 * minute, 15_000 * 2 ** failures)
 
 type Link = { site: string; key: string }
+// A request to connect, waiting for the owner's Allow on the site. `ended` says
+// why it is over; then the key is worthless.
+type Pairing = { site: string; key: string; code: string; expires: number; ended?: string }
+const pairAnswer = z.object({ status: z.enum(['waiting', 'allowed', 'refused']) })
 type TapOp = 'choose' | 'move' | 'mark' | 'dismiss'
 type Tap = { [K in TapOp]: { op: K; input: Input<K> } }[TapOp]
 type Outcome = { result?: Record<string, unknown>; error?: string }
@@ -42,6 +48,9 @@ class SiteError extends Error {
 }
 
 const windowInputs = {
+  lifePair: z.object({
+    site: z.string().trim().min(1, 'Enter your site’s address first.').max(500, 'That address is too long.'),
+  }),
   lifeConnect: z.object({
     site: z.string().trim().min(1, 'Enter your site’s address first.').max(500, 'That address is too long.'),
     key: z
@@ -159,6 +168,8 @@ export class Life {
   private job?: { abort: AbortController; deadline: number }
   // This process holds no job, so the site may hand out one an earlier run left.
   private fresh = true
+  private pairAt = 0
+  private knocking?: Promise<void>
   private clock: () => number
 
   constructor(
@@ -206,6 +217,7 @@ export class Life {
   async tick(): Promise<void> {
     if (this.job && this.clock() >= this.job.deadline)
       this.job.abort.abort(Error('The job took longer than 18 minutes.'))
+    if (this.clock() >= this.pairAt) void this.knock()
     if (!this.online()) return
     await Promise.all([
       this.clock() >= this.sendAt ? this.send() : undefined,
@@ -255,12 +267,19 @@ export class Life {
     const site = this.read('site') ?? ''
     const saved = this.today()
     const taps = this.taps()
+    const pairing = this.pairing()
     return {
       link: !site ? 'none' : this.refused ? 'refused' : 'ok',
       site,
       ...(saved && { today: taps.reduce((t, { tap }) => apply(t, tap), saved.today), synced: saved.at }),
       ...((this.refused || this.error) && { error: this.refused || this.error }),
       waiting: taps.length,
+      ...(pairing && {
+        pairing: {
+          site: pairing.site,
+          ...(pairing.ended ? { ended: pairing.ended } : { code: pairing.code }),
+        },
+      }),
       notes: this.db
         .prepare('SELECT id,text FROM life_notes ORDER BY id')
         .all()
@@ -280,16 +299,20 @@ export class Life {
 
   // One request to the site. The key goes to the saved origin only: a redirect
   // is an error, never followed.
-  private async post<K extends Op>(
-    op: K,
-    input: Input<K>,
+  private post<K extends Op>(op: K, input: Input<K>, link = this.link, signal?: AbortSignal) {
+    return this.request(`life/${op}`, input, outputs[op] as unknown as z.ZodType<Output<K>>, link, signal)
+  }
+  private async request<T>(
+    path: string,
+    input: unknown,
+    schema: z.ZodType<T>,
     link = this.link,
     signal?: AbortSignal,
-  ): Promise<Output<K>> {
+  ): Promise<T> {
     if (!link) throw Error('Connect your site first.')
     let res: Response, text: string
     try {
-      res = await this.opts.fetch(`${link.site}/api/life/${op}`, {
+      res = await this.opts.fetch(`${link.site}/api/${path}`, {
         method: 'POST',
         redirect: 'manual',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + link.key },
@@ -308,8 +331,8 @@ export class Life {
       // Not from the site's own code. The checks below say so.
     }
     if (res.ok) {
-      const answer = outputs[op].safeParse(body)
-      if (answer.success) return answer.data as Output<K>
+      const answer = schema.safeParse(body)
+      if (answer.success) return answer.data
       throw new SiteError('The site’s answer could not be read. Check the address, or update Vector.')
     }
     const words =
@@ -588,6 +611,11 @@ export class Life {
         signal.throwIfAborted()
         return this.post(op, input, this.link, signal)
       },
+      pillar: async (path, input, schema) => {
+        signal.throwIfAborted()
+        if (!/^[a-z]+\/[a-zA-Z]+$/.test(path)) throw Error('Not a pillar address: ' + path)
+        return this.request(path, input, schema, this.link, signal)
+      },
       step: async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {
         signal.throwIfAborted()
         const row = this.db.prepare('SELECT value FROM life_steps WHERE job=? AND name=?').get(job.id, name)
@@ -605,20 +633,77 @@ export class Life {
 
   private async connect(data: unknown) {
     const d = parse(windowInputs.lifeConnect, data)
-    const link = { site: address(d.site), key: d.key }
+    await this.adopt({ site: address(d.site), key: d.key })
+  }
+  // Uses the key if the site takes it.
+  private async adopt(link: Link, wanted = () => true) {
     const sealed = this.opts.seal(link.key)
     const today = await this.post('today', {}, link)
-    if (this.closed) return
+    if (this.closed || !wanted()) return
     // A new key for the same site keeps what is still waiting to be sent.
     if (this.read('site') !== link.site) this.wipe()
     this.write('key', sealed)
     this.write('site', link.site)
     this.link = link
     this.write('today', JSON.stringify({ today, at: this.clock() }))
-    this.db.exec("DELETE FROM life_state WHERE name='refused'")
+    this.db.exec("DELETE FROM life_state WHERE name IN ('refused','pairing')")
     this.refused = this.error = ''
     this.changed()
     void this.wake()
+  }
+
+  // Connecting without copying a key: this PC makes one and the site asks its
+  // owner. Both show a code made from the key, so the owner knows it is this PC.
+  // The key is saved first, so a restart in between goes on with the same request.
+  private pairing(): Pairing | undefined {
+    const saved = this.read('pairing')
+    return saved ? JSON.parse(saved) : undefined
+  }
+  private async pair(data: unknown) {
+    const site = address(parse(windowInputs.lifePair, data).site)
+    const key = 'vlv_' + randomBytes(32).toString('base64url')
+    const digits = String(
+      parseInt(createHash('sha256').update(key).digest('hex').slice(0, 12), 16) % 1_000_000,
+    ).padStart(6, '0')
+    // Says at once if the address is wrong.
+    await this.request('life/pair', { name: os.hostname().slice(0, 80) || 'PC' }, pairAnswer, { site, key })
+    if (this.closed) return
+    this.write(
+      'pairing',
+      JSON.stringify({
+        site,
+        key: this.opts.seal(key),
+        code: digits.slice(0, 3) + ' ' + digits.slice(3),
+        expires: this.clock() + 10 * minute,
+      } satisfies Pairing),
+    )
+    this.pairAt = this.clock() + 3000
+    this.changed()
+  }
+  private knock(): Promise<void> {
+    return (this.knocking ??= this.ask().finally(() => (this.knocking = undefined)))
+  }
+  private async ask() {
+    const pairing = this.pairing()
+    if (!pairing || pairing.ended || this.closed) return
+    this.pairAt = this.clock() + 3000
+    const same = () => !this.closed && this.pairing()?.key === pairing.key
+    const end = (ended: string) => {
+      this.write('pairing', JSON.stringify({ ...pairing, ended }))
+      this.changed()
+    }
+    if (this.clock() >= pairing.expires) return end('Nobody allowed this PC within ten minutes. Try again.')
+    try {
+      const link = { site: pairing.site, key: this.opts.open(pairing.key) }
+      const name = os.hostname().slice(0, 80) || 'PC'
+      const { status } = await this.request('life/pair', { name }, pairAnswer, link)
+      if (!same()) return
+      if (status === 'refused') return end('This PC wasn’t allowed on your site.')
+      if (status === 'allowed') await this.adopt(link, same)
+    } catch (error) {
+      // Offline or a busy site: ask again until the time is up.
+      if (same() && !(error instanceof SiteError)) end('This PC can’t read the saved request. Try again.')
+    }
   }
 
   async handle(op: string, data: unknown, remote = false): Promise<unknown> {
@@ -633,6 +718,14 @@ export class Life {
       case 'lifeConnect':
         if (remote) throw Error('Connect your site from the Vector desktop app.')
         return this.connect(data)
+      case 'lifePair':
+        if (remote) throw Error('Connect your site from the Vector desktop app.')
+        return this.pair(data)
+      case 'lifePairCancel':
+        if (remote) throw Error('Connect your site from the Vector desktop app.')
+        this.db.exec("DELETE FROM life_state WHERE name='pairing'")
+        this.changed()
+        return
       case 'lifeDisconnect':
         if (remote) throw Error('Disconnect your site from the Vector desktop app.')
         this.wipe()

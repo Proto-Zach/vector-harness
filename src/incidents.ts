@@ -129,7 +129,11 @@ function classify(area: Area, source: string, error: unknown): string | undefine
   )
     return
   // Connecting fails on a mistyped address or key, or in the site's own words.
-  if (source === 'lifeConnect' || (source.startsWith('life') && /^(?:Dis)?connect your site/i.test(text)))
+  if (
+    source === 'lifeConnect' ||
+    source === 'lifePair' ||
+    (source.startsWith('life') && /^(?:Dis)?connect your site/i.test(text))
+  )
     return
   if (/timed? ?out|timeout|ETIMEDOUT/i.test(text))
     return area === 'agent' && ['run', 'learn', 'life', 'work', 'send', 'unknown'].includes(source)
