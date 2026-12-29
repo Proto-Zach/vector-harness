@@ -117,7 +117,7 @@
 .browser-slot {
   flex: 1;
   min-height: 0;
-  background: #fff1;
+  background: var(--t-raise, #fff1);
 }
 .workpane .panel-menu {
   left: 0;

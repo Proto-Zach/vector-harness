@@ -1,8 +1,9 @@
 import { createRoot } from 'react-dom/client'
 import { connectBrowser } from './web-client.js'
-import { onSite } from './site.js'
+import { goEvent, onSite, siteArea } from './site.js'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
+  GraduationCap,
   Boxes,
   Puzzle,
   CircleHelp,
@@ -111,6 +112,23 @@ function App() {
     setMenu(false)
     setSpace(next)
   }
+  // The site's menu under the page (SiteBar.tsx), and going back.
+  useEffect(() => {
+    if (!onSite) return
+    const go = (event: Event) => {
+      event.preventDefault()
+      setModal({ name: '', id: '' })
+      if (drawer) sidebar(false)
+      switchSpace((event as CustomEvent<Space>).detail)
+    }
+    const back = () => setSpace(siteArea())
+    window.addEventListener(goEvent, go)
+    window.addEventListener('popstate', back)
+    return () => {
+      window.removeEventListener(goEvent, go)
+      window.removeEventListener('popstate', back)
+    }
+  }, [drawer])
   // "Teach me this" on a Work reply. useLearn opens the start view itself.
   useEffect(() => {
     const teach = () => {
@@ -418,7 +436,12 @@ function App() {
   return (
     <Ctx.Provider value={{ v, p: p!, dialog, go, select, notice, stream }}>
       <div
-        className={'board' + (browser ? ' web' : '') + (workspace ? ' workspace-active' : '')}
+        className={
+          'board' +
+          (browser ? ' web' : '') +
+          (onSite ? ' on-site' : '') +
+          (workspace ? ' workspace-active' : '')
+        }
         inert={!!mod.name || feedback}
       >
         {drawer && side && (
@@ -434,7 +457,7 @@ function App() {
                 </div>
                 {sideToggle}
               </div>
-              <SpaceSwitch space={space} onChange={switchSpace} />
+              {!onSite && <SpaceSwitch space={space} onChange={switchSpace} />}
               {space === 'learn' ? (
                 <LearnSidebar learn={learn} onNavigate={() => drawer && sidebar(false)} />
               ) : space === 'life' ? (
@@ -531,11 +554,18 @@ function App() {
             {!drawer && <div className="sash" onPointerDown={resize(true)} />}
           </>
         )}
-        <main className="grow stack" inert={drawer && side}>
+        <main className="grow stack board-main" inert={drawer && side}>
           <div className="chrome" id="mainbar">
             {(!side || drawer) && sideToggle}
             {!working ? (
-              <span className="identity grow">{spaces.find((s) => s.id === space)!.title}</span>
+              <span className="identity grow">
+                {onSite && (
+                  <span className="area-mark">
+                    <GraduationCap size={18} aria-hidden="true" />
+                  </span>
+                )}
+                {spaces.find((s) => s.id === space)!.title}
+              </span>
             ) : compact && p ? (
               <div role="group" aria-label="Project panes" className="pane-switch">
                 <button

@@ -16,7 +16,7 @@
   white-space: pre-wrap;
 }
 .schedule-panel .schedule-alert {
-  color: #efa294;
+  color: var(--t-danger, #efa294);
   margin-bottom: 14px;
 }
 .schedule-panel .schedule-empty {

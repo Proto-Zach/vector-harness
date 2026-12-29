@@ -1,6 +1,7 @@
 import type { Bridge, Live } from './shared.js'
 import { APP_NAME } from './brand.js'
 import { onSite, root } from './site.js'
+import { mountSiteBar } from './SiteBar.js'
 import './web-login.css'
 import { browserSupportsWebAuthn, startRegistration, startAuthentication } from '@simplewebauthn/browser'
 
@@ -138,12 +139,13 @@ function attachImage() {
 }
 
 export async function connectBrowser(): Promise<void> {
+  if (onSite) mountSiteBar()
   let signed = await signedIn().catch(() => null)
   while (signed === null) {
     document.getElementById('root')!.innerHTML =
       '<main class="web-pair"><div class="web-pair-card" role="status">Reconnecting to Vector…<p>' +
       (onSite
-        ? 'Check that your PC is awake and Vector is open there. <a href="/">Back to Today</a>'
+        ? 'Check that your PC is awake and Vector is open there. The rest of the menu works without it.'
         : 'Check that your PC is awake and both devices are connected to Tailscale.') +
       '</p></div></main>'
     await new Promise((resolve) => setTimeout(resolve, 3000))
