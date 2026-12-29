@@ -4,6 +4,7 @@
 import type { z } from 'zod'
 import type { Input, Job, Op, Output } from './contract.js'
 import { dietMenu } from './diet.js'
+import { rankEvents } from './social.js'
 
 export type JobContext = {
   // Aborts when Vector quits, or 18 minutes after the job was claimed.
@@ -23,4 +24,5 @@ export type Handler = { run: (job: Job, ctx: JobContext) => Promise<Record<strin
 
 export const handlers: Record<string, Handler> = {
   'diet.menu': dietMenu,
+  'social.rank': rankEvents,
 }
