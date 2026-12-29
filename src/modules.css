@@ -10,12 +10,12 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px 12px;
-  background: #1d1d1d;
+  background: var(--t-panel, #1d1d1d);
 }
 .module-row.on,
 .wizard-module.on {
-  border-color: #464b5a;
-  background: #212226;
+  border-color: var(--t-line, #464b5a);
+  background: var(--t-field, #212226);
 }
 .module-row > .flex,
 .wizard-module > label {
@@ -49,7 +49,7 @@
   min-width: 0;
   margin: 9px 0 0 43px;
   padding-top: 8px;
-  border-top: 1px solid #2c2c2c;
+  border-top: 1px solid var(--t-line, #2c2c2c);
   font-size: 13px;
 }
 .module-engine > .flex {
@@ -64,7 +64,7 @@
   font-size: 13px;
 }
 .module-status.ok {
-  color: #7fd1a6;
+  color: var(--t-ok, #7fd1a6);
 }
 .module-detail {
   overflow-wrap: anywhere;
@@ -75,7 +75,7 @@
 .module-error {
   display: flex;
   gap: 6px;
-  color: #f08c8c;
+  color: var(--t-danger, #f08c8c);
   font-size: 12.5px;
   margin-top: 6px;
   white-space: pre-wrap;
@@ -88,7 +88,7 @@
 .module-bar {
   height: 4px;
   border-radius: 2px;
-  background: #333;
+  background: var(--t-raise, #333);
   margin-top: 6px;
   overflow: hidden;
 }
@@ -99,7 +99,7 @@
   transition: width 0.4s;
 }
 .module-foot {
-  color: #8a8a8a;
+  color: var(--t-muted, #8a8a8a);
   font-size: 12px;
   margin: 4px 0 0;
   gap: 8px;
@@ -136,7 +136,7 @@ button.small {
   position: absolute;
   inset: 0;
   border-radius: 10px;
-  background: #3a3a3a;
+  background: var(--t-raise, #3a3a3a);
   transition: background 0.15s;
   pointer-events: none;
 }
@@ -148,15 +148,15 @@ button.small {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: #d8d8d8;
+  background: var(--t-primary, #d8d8d8);
   transition: transform 0.15s;
 }
 .switch input:checked + span {
-  background: #5b84d6;
+  background: var(--t-accent, #5b84d6);
 }
 .switch input:checked + span::after {
   transform: translateX(16px);
-  background: #fff;
+  background: var(--t-primary, #fff);
 }
 .switch input:focus-visible + span {
   outline: 2px solid var(--accent);
@@ -208,7 +208,7 @@ button.small {
   margin: 0 0 10px;
 }
 .wizard-logo {
-  color: #b5a7ff;
+  color: var(--t-accent, #b5a7ff);
 }
 .wizard-grid {
   display: grid;

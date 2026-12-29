@@ -33,6 +33,8 @@ With this on (Life > Setup), the owner's site opens Work and Learn from this PC,
 - **The Funnel address is public.** The listener refuses every request without the site's key before it looks at anything else, and then asks for a pairing or passkey like the private address does. Neither lock replaces the other.
 - The site names the address the browser sees in `X-Vector-Origin`. It is believed because the key is right. Pairings and passkeys belong to that address.
 - On the site, everything sits under `/pc` (`src/site.ts`). Life there is the site's own Today.
+- The site's menu is drawn under Work and Learn (`src/SiteBar.tsx`), since an installed web app has no back button. It replaces the space switch there. Its areas and order are the site's (`app/life/nav.tsx`), so change both.
+- The look chosen on the site applies too (`src/look.ts`): the site keeps finished colors in the browser. Write `var(--t-line, #393939)` in a stylesheet when no token fits: the app shows the second value, the site's look the first.
 - `X-Vector-Scope: widget` marks an iPhone widget. It and its pairing can only use `inbox`, `approve` (allow or deny, never a standing permission) and `send`.
 - It is off by default, comes back after a restart, and ends with Vector. The private address on port 443 is separate and keeps working.
 

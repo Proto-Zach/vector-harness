@@ -9,11 +9,11 @@
 .web-pair-card {
   width: min(100%, 406px);
   padding: clamp(22px, 5vw, 34px);
-  border: 1px solid #383838;
+  border: 1px solid var(--t-line, #383838);
   border-radius: 20px;
-  background: #202020;
+  background: var(--t-panel, #202020);
   box-shadow: 0 22px 72px #0003;
-  color: #f1f0ee;
+  color: var(--t-text, #f1f0ee);
 }
 .web-pair-brand {
   display: flex;
@@ -25,7 +25,7 @@
   margin-bottom: 32px;
 }
 .web-pair-brand svg {
-  color: #a5c7ff;
+  color: var(--t-accent, #a5c7ff);
 }
 .web-pair-card h1 {
   font-size: 26px;
@@ -34,12 +34,12 @@
 }
 .web-pair-card p {
   margin: 10px 0 24px;
-  color: #c7c6c4;
+  color: var(--t-text, #c7c6c4);
   font-size: 14px;
   line-height: 1.55;
 }
 .web-pair-card strong {
-  color: #eee;
+  color: var(--t-text, #eee);
 }
 .web-pair-card label {
   display: block;
@@ -56,22 +56,22 @@
   border-radius: 10px;
   letter-spacing: 0.23em;
   padding: 12px 0 12px 0.23em;
-  background: #181818;
+  background: var(--t-field, #181818);
   text-align: center;
   color: white;
-  border: 1px solid #4a4a4a;
+  border: 1px solid var(--t-line, #4a4a4a);
 }
 .web-pair-card input:focus {
-  border-color: #96bcfa;
+  border-color: var(--t-accent, #96bcfa);
   box-shadow: 0 0 0 3px #86b8fe1f;
 }
 .web-pair-card input::placeholder {
-  color: #676767;
+  color: var(--t-muted, #676767);
 }
 #web-code-error {
   font-size: 13px;
   line-height: 1.45;
-  color: #ffae9d;
+  color: var(--t-danger, #ffae9d);
   margin-top: 10px;
 }
 .web-pair-card button {
@@ -80,28 +80,28 @@
   width: 100%;
   margin-top: 18px;
   padding: 12px;
-  background: #a9ceff;
-  color: #101720;
+  background: var(--t-accent, #a9ceff);
+  color: var(--t-on, #101720);
   font-weight: 600;
   border-radius: 10px;
 }
 .web-pair-card button:hover:enabled {
-  background: #c0dbff;
+  background: var(--t-accent, #c0dbff);
 }
 .web-pair-card button[type='button'] {
   margin-top: 10px;
   background: transparent;
-  border: 1px solid #484848;
-  color: #c0dbff;
+  border: 1px solid var(--t-line, #484848);
+  color: var(--t-accent, #c0dbff);
 }
 .web-pair-card button[type='button']:hover:enabled {
-  background: #2c323b;
+  background: var(--t-raise, #2c323b);
 }
 .web-pair-card footer {
   margin-top: 24px;
   padding-top: 18px;
-  border-top: 1px solid #363636;
-  color: #a4a3a1;
+  border-top: 1px solid var(--t-line, #363636);
+  color: var(--t-muted, #a4a3a1);
   font-size: 12px;
   line-height: 1.55;
 }
@@ -114,9 +114,9 @@
   max-width: 95vw;
   padding: 8px 16px;
   font-size: 13px;
-  color: #f5dcab;
-  background: #342b1f;
-  border: 1px solid #614d30;
+  color: var(--t-warn, #f5dcab);
+  background: var(--t-raise, #342b1f);
+  border: 1px solid var(--t-line, #614d30);
   border-radius: 12px;
   pointer-events: none;
 }

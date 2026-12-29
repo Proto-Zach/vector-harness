@@ -46,8 +46,8 @@
   padding: 10px 12px;
 }
 .vector-tools form button {
-  background: #e5e4e2 !important;
-  color: #232323;
+  background: var(--t-primary, #e5e4e2) !important;
+  color: var(--t-on, #232323);
   height: 40px;
   padding: 0 15px;
 }
@@ -66,7 +66,7 @@
     monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: #111;
+  background: var(--t-field, #111);
   border-radius: 9px;
   margin-top: 18px;
   user-select: text;
@@ -78,12 +78,12 @@
   border-radius: 10px;
 }
 .vector-tools .vt-err {
-  color: #ffad9b;
+  color: var(--t-danger, #ffad9b);
 }
 .vt-grant {
   border-top: 1px solid var(--line);
   padding: 5px 0;
 }
 .vt-grant small {
-  color: #aaa;
+  color: var(--t-muted, #aaa);
 }

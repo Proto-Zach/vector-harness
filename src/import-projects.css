@@ -25,7 +25,7 @@
 .import-source > small {
   display: block;
   margin-top: 4px;
-  color: #dfb890;
+  color: var(--t-warn, #dfb890);
 }
 .import-filters label {
   position: relative;
@@ -45,8 +45,8 @@
   height: min(44vh, 385px);
   min-height: 115px;
   overscroll-behavior: contain;
-  border: 1px solid #393939;
-  background: #1d1d1d;
+  border: 1px solid var(--t-line, #393939);
+  background: var(--t-panel, #1d1d1d);
   border-radius: 11px;
   scrollbar-gutter: stable;
 }
@@ -64,13 +64,13 @@
   outline-offset: 2px;
 }
 .import-project {
-  border-bottom: 1px solid #343434;
+  border-bottom: 1px solid var(--t-line, #343434);
 }
 .import-project:last-child {
   border: 0;
 }
 .import-project.picked {
-  background: #252932;
+  background: var(--t-raise, #252932);
 }
 .import-pick {
   padding: 11px 12px;
@@ -78,11 +78,11 @@
 }
 .import-pick:hover,
 .import-chats label:hover {
-  background: #ffffff08;
+  background: var(--t-raise, #ffffff08);
 }
 .import-pick:has(:disabled) {
   cursor: default;
-  color: #b0b0b0;
+  color: var(--t-muted, #b0b0b0);
 }
 .import-list input[type='checkbox'] {
   margin: 0;
@@ -91,21 +91,21 @@
   margin: 3px 3px 0 0;
 }
 .import-title .claude {
-  background: #41322d;
-  color: #f3b9a2;
+  background: var(--t-raise, #41322d);
+  color: var(--t-danger, #f3b9a2);
 }
 .import-title .codex {
-  background: #28364b;
-  color: #aacaff;
+  background: var(--t-accent-bg, #28364b);
+  color: var(--t-accent, #aacaff);
 }
 .import-merge {
-  color: #adccff;
+  color: var(--t-accent, #adccff);
   display: block;
   font-size: 13px;
 }
 .import-path,
 .import-count {
-  color: #b5b5b5;
+  color: var(--t-muted, #b5b5b5);
   font-size: 12px;
   gap: 5px;
   margin-top: 2px;
@@ -117,11 +117,11 @@
 .import-options {
   margin: 0 12px 0 38px;
   padding: 4px 0 8px;
-  border-top: 1px solid #3b404a;
+  border-top: 1px solid var(--t-line, #3b404a);
   font-size: 13px;
 }
 .import-options > small {
-  color: #efd1a2;
+  color: var(--t-warn, #efd1a2);
 }
 .import-options .import-row {
   gap: 3px 17px;
@@ -138,7 +138,7 @@
   margin: 4px 0;
   padding: 6px;
   border-radius: 8px;
-  background: #191c22;
+  background: var(--t-panel, #191c22);
 }
 .import-chat-picker input[type='search'] {
   width: 100%;
@@ -159,14 +159,14 @@
 .import-trust,
 .import-warnings,
 .import-error {
-  color: #bbb;
+  color: var(--t-muted, #bbb);
   font-size: 12.5px;
   line-height: 1.45;
 }
 .import-warnings {
-  color: #efbe92;
+  color: var(--t-warn, #efbe92);
   padding: 9px 12px;
-  background: #332b23;
+  background: var(--t-raise, #332b23);
 }
 .import-warnings summary {
   cursor: pointer;
@@ -176,7 +176,7 @@
   padding-left: 17px;
 }
 .import-error {
-  color: #f2aaa4;
+  color: var(--t-danger, #f2aaa4);
   max-height: 65px;
   overflow: auto;
 }
@@ -186,13 +186,13 @@
   height: 100%;
   justify-content: center;
   align-items: center;
-  color: #b8b8b8;
+  color: var(--t-muted, #b8b8b8);
   padding: 15px;
   text-align: center;
 }
 .import-bottom {
   font-size: 13px;
-  border-top: 1px solid #383838;
+  border-top: 1px solid var(--t-line, #383838);
   padding-top: 11px;
 }
 .import-bottom small {
@@ -202,7 +202,7 @@
   flex-basis: 170px;
 }
 .import-result h3 svg {
-  color: #85d6b5;
+  color: var(--t-ok, #85d6b5);
 }
 .import-result dl {
   display: grid;
@@ -212,7 +212,7 @@
 .import-result dl div {
   padding: 10px;
   border-radius: 9px;
-  background: #1b1b1b;
+  background: var(--t-panel, #1b1b1b);
 }
 .import-result dt {
   font-size: 12px;

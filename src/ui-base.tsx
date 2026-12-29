@@ -1,4 +1,4 @@
-import { onSite } from './site.js'
+import { onSite, siteArea, spaceEvent } from './site.js'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import type { Project, View, Model } from './shared.js'
 import {
@@ -223,12 +223,17 @@ const SPACE_KEY = 'vector.space'
 // The space open last time. Work for a new user, or after a space is removed.
 export function savedSpace(): Space {
   // The site has an address for each.
-  if (onSite) return location.pathname === '/learn' ? 'learn' : 'work'
+  if (onSite) return siteArea()
   const saved = localStorage.getItem(SPACE_KEY)
   return spaces.find((s) => s.id === saved)?.id ?? 'work'
 }
 export function saveSpace(space: Space) {
-  if (onSite) return history.replaceState(null, '', '/' + space)
+  if (onSite) {
+    // An entry of its own, so going back returns to the space before.
+    if (location.pathname !== '/' + space) history.pushState(null, '', '/' + space)
+    window.dispatchEvent(new Event(spaceEvent))
+    return
+  }
   localStorage.setItem(SPACE_KEY, space)
 }
 export function SpaceSwitch({ space, onChange }: { space: Space; onChange: (s: Space) => void }) {

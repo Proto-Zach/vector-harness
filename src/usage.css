@@ -4,7 +4,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   padding-top: 10px;
-  border-top: 1px solid #393939;
+  border-top: 1px solid var(--t-line, #393939);
   margin-top: 10px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -27,13 +27,13 @@
 .usage small,
 .usage-summary small {
   display: block;
-  color: #adadad;
+  color: var(--t-muted, #adadad);
   font-size: 12px;
 }
 .usage-track {
   height: 5px;
   margin: 5px 0;
-  background: #424242;
+  background: var(--t-raise, #424242);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -48,13 +48,13 @@
 }
 .usage-counts {
   min-width: 0;
-  border-top: 1px solid #393939;
+  border-top: 1px solid var(--t-line, #393939);
   padding-top: 5px;
 }
 .usage-counts summary {
   cursor: pointer;
   padding-block: 5px;
-  color: #d7d7d7;
+  color: var(--t-text, #d7d7d7);
 }
 .usage-counts summary:hover {
   color: white;
@@ -69,14 +69,14 @@
   text-align: right;
   padding: 5px 0 5px 8px;
   font-weight: 400;
-  border-bottom: 1px solid #343434;
+  border-bottom: 1px solid var(--t-line, #343434);
 }
 .usage-counts tr th:first-child {
   text-align: left;
   padding-left: 0;
 }
 .usage-counts thead {
-  color: #adadad;
+  color: var(--t-muted, #adadad);
 }
 .usage-counts td:last-child {
   color: var(--usage-color);
@@ -89,7 +89,7 @@
   margin-bottom: 4px;
 }
 .usage-summary svg {
-  color: #b5b5b5;
+  color: var(--t-muted, #b5b5b5);
 }
 @media (pointer: coarse) {
   .usage-counts summary {

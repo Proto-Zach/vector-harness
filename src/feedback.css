@@ -35,7 +35,7 @@
   padding: 0 5px;
   border-radius: 9px;
   background: var(--warn);
-  color: #1d1d1d;
+  color: var(--t-on, #1d1d1d);
   font-size: 11px;
   font-weight: 700;
   text-align: center;
@@ -344,7 +344,7 @@
 .fb-updates {
   position: fixed;
   right: 46px;
-  bottom: 18px;
+  bottom: calc(18px + var(--site-bar, 0px));
   z-index: 24;
   display: flex;
   flex-direction: column;
