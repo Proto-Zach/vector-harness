@@ -21,6 +21,7 @@ const job = {
     goBack: [],
     step: 1,
     lean: 'quiet',
+    home: { area: 'Sampleville', minutes: 20 },
   },
 } as unknown as Job
 const context = (infer: JobContext['infer']) =>
@@ -37,6 +38,7 @@ test('it ranks the events the site sent, and only those', async () => {
   )
   assert.deepEqual(result, { order: ['a'], skip: ['b'], why: { a: 'Easy to join.' } })
   assert(asked.includes('Board games') && asked.includes('games'))
+  assert(asked.includes('Sampleville') && asked.includes('20 minute'))
 })
 
 test('an answer that is no use fails the job, so it is tried again', async () => {

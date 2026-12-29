@@ -25,6 +25,8 @@ const payload = z.object({
   goBack: z.array(z.string()),
   step: z.number(),
   lean: z.enum(['full', 'quiet', 'even']),
+  // Where they live, and how far they drive on a weeknight.
+  home: z.object({ area: z.string(), minutes: z.number() }).optional(),
 })
 const answer = z.object({
   order: z.array(z.string()),
@@ -69,10 +71,12 @@ export function parse(text: string, ids: string[]) {
 
 export const rankEvents: Handler = {
   async run(job, { infer, step }) {
-    const { events, step: stage, lean, ...taste } = payload.parse(job.payload)
+    const { events, step: stage, lean, home, ...taste } = payload.parse(job.payload)
     const prompt = [
       steps[stage] ?? steps[1],
       leans[lean],
+      home &&
+        `They live in or near ${home.area}. Monday to Friday, skip events that are clearly more than a ${home.minutes} minute drive away in evening traffic, going by the place names in the event. Keep an event when you can't tell where it is.`,
       `What their answers show: ${JSON.stringify(taste)}`,
       `Events: ${JSON.stringify(events)}`,
     ]
