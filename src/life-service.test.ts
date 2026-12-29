@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { z } from 'zod'
 import type { Job, Today } from './life/contract.js'
 import type { Handler } from './life/jobs.js'
 import { Life } from './life/service.js'
@@ -525,6 +526,34 @@ test('a failed job reports why, and its finished steps are kept for the next try
   assert.deepEqual(s.site.finished[1].result, { n: 7 })
   assert.deepEqual(did, ['ask', 'nothing'])
   assert.equal(a.db.prepare('SELECT count(*) AS n FROM life_steps').get()!.n, 0)
+})
+
+test('a job can use its pillar’s own address, with the same key and checks, and no other', async (t) => {
+  const s = setup(t)
+  const errors: string[] = []
+  s.site.on.pantry = () => ({ items: ['rice'] })
+  s.site.on.broken = () => ({ items: 5 })
+  const a = s.start({
+    test: {
+      run: async (_, { pillar }) => {
+        const answer = z.object({ items: z.array(z.string()) })
+        for (const path of ['diet/broken', '../login', 'diet/pantry?x=1', 'https://evil.example/a'])
+          await pillar(path, {}, answer).catch((e: Error) => errors.push(e.message))
+        return await pillar('diet/pantry', { all: true }, answer)
+      },
+    },
+  })
+  s.site.jobs = [job()]
+  await a.connect()
+  assert.deepEqual(s.site.finished[0].result, { items: ['rice'] })
+  assert.match(errors[0], /could not be read/)
+  assert.equal(errors.filter((e) => e.startsWith('Not a pillar address')).length, 3)
+  const sent = s.site.requests.filter((r) => !r.url.includes('/api/life/'))
+  assert.deepEqual(
+    sent.map((r) => r.url),
+    [SITE + '/api/diet/broken', SITE + '/api/diet/pantry'],
+  )
+  assert(sent.every((r) => r.init.redirect === 'manual'))
 })
 
 test('a crash in the middle of a job: it is claimed again and finished steps do not repeat', async (t) => {

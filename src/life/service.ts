@@ -280,16 +280,20 @@ export class Life {
 
   // One request to the site. The key goes to the saved origin only: a redirect
   // is an error, never followed.
-  private async post<K extends Op>(
-    op: K,
-    input: Input<K>,
+  private post<K extends Op>(op: K, input: Input<K>, link = this.link, signal?: AbortSignal) {
+    return this.request(`life/${op}`, input, outputs[op] as unknown as z.ZodType<Output<K>>, link, signal)
+  }
+  private async request<T>(
+    path: string,
+    input: unknown,
+    schema: z.ZodType<T>,
     link = this.link,
     signal?: AbortSignal,
-  ): Promise<Output<K>> {
+  ): Promise<T> {
     if (!link) throw Error('Connect your site first.')
     let res: Response, text: string
     try {
-      res = await this.opts.fetch(`${link.site}/api/life/${op}`, {
+      res = await this.opts.fetch(`${link.site}/api/${path}`, {
         method: 'POST',
         redirect: 'manual',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + link.key },
@@ -308,8 +312,8 @@ export class Life {
       // Not from the site's own code. The checks below say so.
     }
     if (res.ok) {
-      const answer = outputs[op].safeParse(body)
-      if (answer.success) return answer.data as Output<K>
+      const answer = schema.safeParse(body)
+      if (answer.success) return answer.data
       throw new SiteError('The site’s answer could not be read. Check the address, or update Vector.')
     }
     const words =
@@ -587,6 +591,11 @@ export class Life {
       call: async (op, input) => {
         signal.throwIfAborted()
         return this.post(op, input, this.link, signal)
+      },
+      pillar: async (path, input, schema) => {
+        signal.throwIfAborted()
+        if (!/^[a-z]+\/[a-zA-Z]+$/.test(path)) throw Error('Not a pillar address: ' + path)
+        return this.request(path, input, schema, this.link, signal)
       },
       step: async <T>(name: string, fn: () => T | Promise<T>): Promise<T> => {
         signal.throwIfAborted()
