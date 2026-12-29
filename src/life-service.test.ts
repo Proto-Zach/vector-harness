@@ -10,7 +10,7 @@ import type { Job, Today } from './life/contract.js'
 import type { Handler } from './life/jobs.js'
 import { Life } from './life/service.js'
 import type { LifeState } from './life/types.js'
-import type { Model } from './shared.js'
+import { defaults, type Model } from './shared.js'
 
 const KEY = 'device-key-1234567890'
 const SITE = 'https://life.example'
@@ -136,7 +136,10 @@ function setup(t: TestContext) {
     }
     rmSync(dir, { recursive: true, force: true })
   })
-  const start = (handlers: Record<string, Handler> = {}) => {
+  const start = (
+    handlers: Record<string, Handler> = {},
+    more: Partial<ConstructorParameters<typeof Life>[1]> = {},
+  ) => {
     const db = new DatabaseSync(file)
     const life = new Life(db, {
       fetch: site.fetch,
@@ -152,6 +155,7 @@ function setup(t: TestContext) {
       failed: (e) => failures.push(e),
       handlers,
       clock: () => clock.now,
+      ...more,
     })
     open.push({ life, db })
     return {
@@ -511,6 +515,38 @@ test('without handlers no job is claimed', async (t) => {
   await a.connect()
   await a.life.wake()
   assert.equal(s.site.ops('claim').length, 0)
+})
+
+test('Claude takes over while ChatGPT is at its usage limit, and only then', async (t) => {
+  const s = setup(t)
+  const asked: string[] = []
+  const fails: Record<string, string> = { codex: 'You’ve hit your usage limit. Try again at 1:00 AM.' }
+  const a = s.start(
+    { test: { run: async (_j, ctx) => ({ text: await ctx.infer('sys', 'ask') }) } },
+    {
+      models: () => defaults,
+      infer: async (m) => {
+        asked.push(m.id)
+        if (fails[m.id]) throw Error(fails[m.id])
+        return m.id
+      },
+    },
+  )
+  s.site.jobs = [job()]
+  await a.connect()
+  assert.deepEqual(asked, ['codex', 'claude'])
+  assert.deepEqual(s.site.finished.at(-1)!.result, { text: 'claude' })
+  // Claude is no help either: the limit is what Zach should read.
+  fails.claude = 'Sign in to Claude.'
+  s.site.jobs = [job()]
+  await a.life.wake()
+  assert.match(s.site.finished.at(-1)!.error!, /usage limit/)
+  // Any other problem is not a reason to switch.
+  fails.codex = 'Provider exited before finishing.'
+  asked.length = 0
+  s.site.jobs = [job()]
+  await a.life.wake()
+  assert.deepEqual(asked, ['codex'])
 })
 
 test('jobs run one after another until none is left, then every minute', async (t) => {
