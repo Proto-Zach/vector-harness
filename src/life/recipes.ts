@@ -61,18 +61,19 @@ Shape:
 {"foods":[{"item":"","food":1123,"sure":true}]}`
 
 // Asks up to three times, telling the model what was wrong with its last answer.
-async function answer<T, R>(
+export async function answer<T, R>(
   { step, infer }: JobContext,
   name: string,
   ask: string,
   schema: z.ZodType<T>,
   use: (value: T) => Promise<R>,
+  image?: string,
 ): Promise<R> {
   let problem = ''
   let last = ''
   for (let n = 1; n <= 3; n++) {
     const retry = `\n\nYour last answer was refused: ${problem}\nFix that and answer again in full. Your last answer:\n${last}`
-    last = await step(`${name}-${n}`, () => infer(system, problem ? ask + retry : ask))
+    last = await step(`${name}-${n}`, () => infer(system, problem ? ask + retry : ask, undefined, image))
     try {
       let data: unknown
       try {

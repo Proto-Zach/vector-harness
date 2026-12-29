@@ -602,16 +602,19 @@ export class Life {
   private context(job: Job, signal: AbortSignal, gone: () => boolean): JobContext {
     return {
       signal,
-      infer: async (system, prompt, wanted) => {
+      infer: async (system, prompt, wanted, image) => {
         signal.throwIfAborted()
-        const models = this.opts.models().filter((m) => m.provider !== 'demo')
+        const models = this.opts.models().filter((m) => m.provider !== 'demo' && (!image || m.vision))
         const model = wanted ? models.find((m) => m.id === wanted) : models[0]
-        if (!model) throw Error('No model is available for this job. Check Connections.')
+        if (!model)
+          throw Error(
+            `No model ${image ? 'that can see pictures ' : ''}is available for this job. Check Connections.`,
+          )
         return this.opts.infer(
           model,
           system,
           prompt,
-          undefined,
+          image,
           signal,
           () => {},
           (r) => {

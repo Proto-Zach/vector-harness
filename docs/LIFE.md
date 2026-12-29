@@ -13,6 +13,7 @@ The site can't reach this PC, so Vector always calls: `POST <site>/api/life/<op>
 | `src/life/jobs.ts` | The job handlers, by kind. |
 | `src/life/diet.ts` | The `diet.menu` job: writes the week's dinners. The site checks them. |
 | `src/life/recipes.ts` | `diet.inbox` turns shared text into recipes, `diet.foods` finds foods in USDA's table. The site keeps the numbers. |
+| `src/life/photos.ts` | `diet.photos` lists the food in photos of the kitchen, for Zach to check on the site. What is not theirs was painted over on the phone. |
 | `src/life/social.ts` | `social.rank`: orders the week's events. The site makes the suggestion itself and copes without this. |
 | `src/life/LifeUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `time.ts` handles the site's time zone. |
 

@@ -4,14 +4,16 @@
 import type { z } from 'zod'
 import type { Input, Job, Op, Output } from './contract.js'
 import { dietMenu } from './diet.js'
+import { dietPhotos } from './photos.js'
 import { dietFoods, dietInbox } from './recipes.js'
 import { rankEvents } from './social.js'
 
 export type JobContext = {
   // Aborts when Vector quits, or 18 minutes after the job was claimed.
   signal: AbortSignal
-  // Asks a model, without tools. Uses the first available one unless told.
-  infer: (system: string, prompt: string, model?: string) => Promise<string>
+  // Asks a model, without tools. Uses the first available one unless told. An
+  // image is a JPEG or PNG data URL, and goes to a model that can see.
+  infer: (system: string, prompt: string, model?: string, image?: string) => Promise<string>
   call: <K extends Exclude<Op, 'claim' | 'finish'>>(op: K, input: Input<K>) => Promise<Output<K>>
   // The same for a pillar's own address on the site: 'diet/pantry' is /api/diet/pantry.
   pillar: <T>(path: string, input: unknown, schema: z.ZodType<T>) => Promise<T>
@@ -27,5 +29,6 @@ export const handlers: Record<string, Handler> = {
   'diet.menu': dietMenu,
   'diet.inbox': dietInbox,
   'diet.foods': dietFoods,
+  'diet.photos': dietPhotos,
   'social.rank': rankEvents,
 }
