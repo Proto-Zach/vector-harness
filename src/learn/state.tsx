@@ -4,17 +4,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { call, errorText } from '../ui-base.js'
 import { pendingMaterial, teachEvent } from './teach.js'
-import type { KnowledgeMap, Lesson, LearnList, LearnOp } from './types.js'
+import type { Card, KnowledgeMap, Lesson, LearnList, LearnOp } from './types.js'
 
 const OPEN_KEY = 'vector.learn.lesson'
 
 // What `open` takes besides a lesson's id and '' (the start view).
-export const views = ['practice', 'map']
+export const views = ['practice', 'cards', 'map']
 
 export type LearnState = {
   list?: LearnList
   // Every concept learned so far.
   map?: KnowledgeMap
+  // Every flashcard.
+  cards?: Card[]
   // Why the list or the open lesson could not be loaded.
   error: string
   // The open lesson's id, a view's name, or '' for the start view.
@@ -41,12 +43,22 @@ type Reply = { text: string; ended: boolean }
 export function useLearn(active: boolean): LearnState {
   const [list, setList] = useState<LearnList>()
   const [map, setMap] = useState<KnowledgeMap>()
+  const [cards, setCards] = useState<Card[]>()
   const [lesson, setLesson] = useState<Lesson>()
   const [partials, setPartials] = useState<Record<string, Reply>>({})
   const [error, setError] = useState('')
   const [Prose, setProse] = useState<ComponentType<{ text: string }>>()
   const [selected, select] = useState(() => (pendingMaterial() ? '' : localStorage.getItem(OPEN_KEY) || ''))
-  const now = useRef({ selected, active, seq: 0, listSeq: 0, mapSeq: 0, lessonSeq: 0, openedAt: 0 }).current
+  const now = useRef({
+    selected,
+    active,
+    seq: 0,
+    listSeq: 0,
+    mapSeq: 0,
+    cardSeq: 0,
+    lessonSeq: 0,
+    openedAt: 0,
+  }).current
   now.active = active
 
   const open = useCallback((id: string, loaded?: Lesson) => {
@@ -82,6 +94,12 @@ export function useLearn(active: boolean): LearnState {
       // Most changes don't touch the map, and laying it out again takes a while.
       setMap((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
     }
+    const loadCards = async () => {
+      const next: Card[] = await call('learnCards')
+      if (seq < now.cardSeq) return
+      now.cardSeq = seq
+      setCards(next)
+    }
     const loadLesson = async () => {
       if (!id || views.includes(id)) return
       const next: Lesson = await call('learnGet', { lesson: id })
@@ -90,7 +108,7 @@ export function useLearn(active: boolean): LearnState {
       setLesson(next)
       setPartials(({ [id]: old, ...rest }) => (old && !old.ended ? { ...rest, [id]: old } : rest))
     }
-    const results = await Promise.allSettled([loadList(), loadLesson(), loadMap()])
+    const results = await Promise.allSettled([loadList(), loadLesson(), loadMap(), loadCards()])
     if (seq !== now.seq || id !== now.selected) return
     const failed = results.find((r) => r.status === 'rejected')
     setError(failed ? errorText(failed.reason) : '')
@@ -179,8 +197,22 @@ export function useLearn(active: boolean): LearnState {
   )
   const partial = lesson?.working ? partials[lesson.id]?.text || '' : ''
   return useMemo(
-    () => ({ list, map, error, selected, lesson, partial, Prose, open, act, request, create, refresh }),
-    [list, map, error, selected, lesson, partial, Prose, open, act, request, create, refresh],
+    () => ({
+      list,
+      map,
+      cards,
+      error,
+      selected,
+      lesson,
+      partial,
+      Prose,
+      open,
+      act,
+      request,
+      create,
+      refresh,
+    }),
+    [list, map, cards, error, selected, lesson, partial, Prose, open, act, request, create, refresh],
   )
 }
 

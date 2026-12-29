@@ -6,6 +6,7 @@ import type { Live, Model } from '../shared.js'
 import { historyBudget } from '../turn-runner.js'
 import type { UsageReport } from '../usage.js'
 import {
+  conceptId,
   mostDue,
   newConcept,
   practiced,
@@ -15,6 +16,7 @@ import {
   type Outcome,
   type StoredConcept,
 } from './concepts.js'
+import { graded, newEase } from './cards.js'
 import { demoTutor } from './demo.js'
 import { defaultProblems, moreProblems, outcomes, problems } from './practice.js'
 import {
@@ -40,12 +42,16 @@ import {
 } from './tutor.js'
 import {
   confidences,
+  grades,
+  maxBack,
+  maxFront,
   maxHints,
   maxProblems,
   maxTargets,
   maxMaterial,
   maxPages,
   maxPdfText,
+  type Card,
   type Entry,
   type Idea,
   type KnowledgeMap,
@@ -126,6 +132,16 @@ const inputs = {
   learnHint: z.object({ lesson: id }),
   learnMap: z.object({}),
   learnForget: z.object({ concept: id }),
+  learnCards: z.object({}),
+  learnMakeCards: z.object({ lesson: id }),
+  learnSaveCard: z.object({
+    card: id.optional(),
+    subject: id.optional(),
+    front: some('The question', maxFront, 'Write a question first.'),
+    back: some('The answer', maxBack, 'Write an answer first.'),
+  }),
+  learnGrade: z.object({ card: id, grade: z.enum(grades) }),
+  learnDropCard: z.object({ card: id }),
 }
 function parse<K extends keyof typeof inputs>(op: K, data: unknown): z.output<(typeof inputs)[K]> {
   const result = inputs[op].safeParse(data ?? {})
@@ -181,7 +197,11 @@ function publicLesson(l: Stored): Lesson {
 type Said = Extract<Entry, { type: 'tutor' }>['kind']
 
 // What a finished step changes on the knowledge map.
-type Learned = { landed?: Idea; practiced?: { concept: string; outcome: Outcome }[] }
+type Learned = {
+  cards?: Reply['cards']
+  landed?: Idea
+  practiced?: { concept: string; outcome: Outcome }[]
+}
 
 // Applies a finished step. The reply has passed readReply, so everything the
 // step needs is there.
@@ -272,6 +292,10 @@ function advance(l: Stored, step: Step, reply: Reply, now: number): Learned {
       say('summary', reply.say)
       l.phase = 'done'
       break
+    case 'cards':
+      learned.cards = reply.cards
+      delete l.cards
+      break
     case 'reply':
       say('reply', reply.say, l.phase === 'teach' ? idea?.id : undefined)
   }
@@ -297,6 +321,7 @@ export class Learn {
     db.exec(`CREATE TABLE IF NOT EXISTS learn_subjects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS learn_lessons(id TEXT PRIMARY KEY, subject TEXT NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS learn_pdfs(lesson TEXT PRIMARY KEY, pages TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS learn_cards(id TEXT PRIMARY KEY, subject TEXT NOT NULL, concept TEXT, added INTEGER NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS learn_concepts(id TEXT PRIMARY KEY, subject TEXT NOT NULL, learned INTEGER NOT NULL, body TEXT NOT NULL)`)
     for (const l of this.lessons()) {
       const old = !l.kind
@@ -389,12 +414,39 @@ export class Learn {
   private learn(l: Stored, idea: Idea, at: number) {
     this.keep(newConcept(l, idea, (c) => !!this.concept(c), at))
   }
-  // A subject lasts as long as it has a lesson or a concept.
+  private cards(): Card[] {
+    return this.db
+      .prepare('SELECT body FROM learn_cards ORDER BY added, rowid')
+      .all()
+      .map((r) => JSON.parse(String(r.body)))
+  }
+  private card(card: string): Card {
+    const row = this.db.prepare('SELECT body FROM learn_cards WHERE id=?').get(card)
+    if (!row) throw Error('This card no longer exists.')
+    return JSON.parse(String(row.body))
+  }
+  private keepCard(c: Card) {
+    this.db
+      .prepare(
+        `INSERT INTO learn_cards VALUES(?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET subject=excluded.subject, body=excluded.body`,
+      )
+      .run(c.id, c.subject, c.concept ?? null, c.added, JSON.stringify(c))
+  }
+  // Learned ideas that are still on the map and have no card yet.
+  private cardless(l: Stored): string[] {
+    const covered = new Set(this.cards().map((c) => c.concept))
+    return l.ideas
+      .filter((i) => i.state === 'landed')
+      .filter((i) => this.concept(conceptId(l.id, i.id)) && !covered.has(conceptId(l.id, i.id)))
+      .map((i) => i.id)
+  }
+  // A subject lasts as long as it has a lesson, a concept or a card.
   private tidy(subject: string) {
     this.db
       .prepare(
         `DELETE FROM learn_subjects WHERE id=? AND id NOT IN (SELECT subject FROM learn_lessons)
-         AND id NOT IN (SELECT subject FROM learn_concepts)`,
+         AND id NOT IN (SELECT subject FROM learn_concepts) AND id NOT IN (SELECT subject FROM learn_cards)`,
       )
       .run(subject)
   }
@@ -461,6 +513,15 @@ export class Learn {
         const learned = advance(fresh, step, reply, now)
         delete fresh.owed
         if (learned.landed) this.learn(fresh, learned.landed, now)
+        for (const { idea, front, back } of learned.cards ?? []) {
+          const concept = conceptId(fresh.id, idea)
+          // As below: it may have been taken off the map.
+          if (!this.concept(concept)) continue
+          this.keepCard({
+            ...{ id: randomUUID(), subject: fresh.subject, lesson: fresh.id, concept, front, back },
+            ...{ added: now, due: now, interval: 0, ease: newEase },
+          })
+        }
         const q = answered(fresh)
         for (const { concept, outcome } of learned.practiced ?? []) {
           const c = this.concept(concept)
@@ -499,7 +560,7 @@ export class Learn {
     const names = (l.practice?.targets ?? shownConcepts(l, step, known)).map((c) => c.id)
     // Only these steps keep the prose, so only these show it being written.
     // A hint waits until it has been checked.
-    const shown = !['measure', 'plan', 'predict', 'problem', 'hint'].includes(step)
+    const shown = !['measure', 'plan', 'predict', 'problem', 'hint', 'cards'].includes(step)
     let prompt = base
     for (let attempt = 0; ; attempt++) {
       const stream = proseStream((piece) => {
@@ -613,8 +674,48 @@ export class Learn {
         this.atomic(() => {
           for (const c of reconnect(this.concepts(), gone)) this.keep(c)
           this.db.prepare('DELETE FROM learn_concepts WHERE id=?').run(gone.id)
+          this.db.prepare('DELETE FROM learn_cards WHERE concept=?').run(gone.id)
           this.tidy(gone.subject)
         })
+        this.opts.notify(null)
+        return
+      }
+      case 'learnCards':
+        return this.cards()
+      case 'learnMakeCards': {
+        const l = this.idle(parse(op, data).lesson)
+        const wanted = this.cardless(l)
+        if (!wanted.length)
+          throw Error('There is no learned idea left in this lesson that needs a flashcard.')
+        // A lesson that is waiting for its next step would lose it.
+        if (l.owed && l.owed !== 'cards') throw Error('Finish the step this lesson stopped at first.')
+        l.cards = wanted
+        this.start(l, 'cards')
+        return
+      }
+      case 'learnSaveCard': {
+        const { card, subject, front, back } = parse(op, data)
+        const now = this.now()
+        this.keepCard(
+          card
+            ? { ...this.card(card), front, back }
+            : {
+                ...{ id: randomUUID(), subject: this.subject(subject), front, back },
+                ...{ added: now, due: now, interval: 0, ease: newEase },
+              },
+        )
+        this.opts.notify(null)
+        return
+      }
+      case 'learnGrade': {
+        const { card, grade } = parse(op, data)
+        this.keepCard(graded(this.card(card), grade, this.now()))
+        return
+      }
+      case 'learnDropCard': {
+        const c = this.card(parse(op, data).card)
+        this.db.prepare('DELETE FROM learn_cards WHERE id=?').run(c.id)
+        this.tidy(c.subject)
         this.opts.notify(null)
         return
       }

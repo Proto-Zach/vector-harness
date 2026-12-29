@@ -38,7 +38,13 @@
 //                                  due in the subject, or anywhere
 //   learnHint    {lesson}          the next, slightly larger hint for the open problem
 //   learnMap     {}                → KnowledgeMap
-//   learnForget  {concept}         take a concept off the map
+//   learnForget  {concept}         take a concept off the map, with its cards
+//   learnCards   {}                → Card[]
+//   learnMakeCards {lesson}        the tutor writes cards for the learned ideas of
+//                                  the lesson that have none
+//   learnSaveCard {card?, subject?, front, back}   change a card, or add one
+//   learnGrade   {card, grade}     how well it was remembered; sets when it is next due
+//   learnDropCard {card}
 // Requests that start the tutor return as soon as the input is saved.
 //
 // Events (window.room.subscribe) have thread 'learn:<lesson id>':
@@ -187,6 +193,26 @@ export type Concept = {
   // When it is next worth practising.
   due: number
 }
+
+export const grades = ['again', 'hard', 'good', 'easy'] as const
+export type Grade = (typeof grades)[number]
+export const maxFront = 600
+export const maxBack = 1200
+export type Card = {
+  id: string
+  subject: string
+  // What it was made from. A card the learner wrote has neither.
+  lesson?: string
+  concept?: string
+  front: string
+  back: string
+  added: number
+  due: number
+  reviewed?: number
+  // Days until it comes back, 0 until it is first remembered (cards.ts).
+  interval: number
+  ease: number
+}
 export type KnowledgeMap = { concepts: Concept[] }
 
 export const learnOps = [
@@ -206,5 +232,10 @@ export const learnOps = [
   'learnHint',
   'learnMap',
   'learnForget',
+  'learnCards',
+  'learnMakeCards',
+  'learnSaveCard',
+  'learnGrade',
+  'learnDropCard',
 ] as const
 export type LearnOp = (typeof learnOps)[number]

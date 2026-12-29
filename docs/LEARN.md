@@ -23,6 +23,10 @@ The tutor can put a graph or a sketch in an explanation, a question or a summary
 
 A practice session poses 1 to 8 problems that need ideas from earlier lessons without naming them. The learner can take up to three hints, each a little larger. Each answer updates how strong the idea is (new, shaky or solid) and when it is next worth practising: solid ideas come back after 2, 5, 12, 30, then 60 days, shaky ones within a day.
 
+## Flashcards
+
+The tutor writes one to three cards for each learned idea when the learner asks, from a finished lesson or the Flashcards view. The learner can edit, delete and add cards. A review shows the question, then the answer, and the learner says how well they remembered it: Again, Hard, Good or Easy. Each button shows when the card comes back. Reviewing needs no model, so it works offline.
+
 ## The knowledge map
 
 Every idea that lands becomes a concept on the map, linked to the ideas it rests on. Concepts outlive their lesson. The tutor sees them when it plans a new lesson, so it can build on them instead of teaching them again. The learner can take a concept off the map.
@@ -42,6 +46,7 @@ Every agent reply in Work has a "Teach me this" button. It opens Learn with the 
 | `src/learn/pdf.ts`                                 | Reads a PDF's text and bookmarks in the window. `LearnPdf.tsx` picks its pages.  |
 | `src/learn/pages.ts`                               | Chooses the pages a step needs and writes them into the prompt.                  |
 | `src/learn/practice.ts`                            | Practice prompts, reply checks and outcomes.                                     |
+| `src/learn/cards.ts`                               | When a flashcard comes back. `LearnCards.tsx` is the view.                       |
 | `src/learn/concepts.ts`                            | Strength, due dates and the links between concepts.                              |
 | `src/learn/teach.ts`                               | Hands text from Work to a new lesson.                                            |
 | `src/learn/demo.ts`                                | The offline sample lesson, used by the Demo model.                               |
@@ -57,6 +62,7 @@ Decisions worth knowing before changing it:
 - **A model's markup never reaches the page.** A sketch is read into known shapes, plain numbers and Vector's own colors, and a graph's formula is parsed, never run as code. A bad drawing gets one correction, then the reply is kept without it.
 - **The window reads the PDF**, with pdf.js, and sends only the text of the chosen pages. The file is not stored. The text has its own table and goes with its lesson.
 - **Planning sees every chosen page, teaching only the pages an idea is about.** Pages too long for the prompt keep their start. Without page numbers from the plan, the pages that share the most telling words are used (`pages.ts`).
+- **Flashcards don't change how strong an idea is.** Remembering a sentence isn't using an idea, so only practice counts. Taking an idea off the map deletes its cards; deleting a lesson keeps them.
 - **Math is rendered as MathML**, so no KaTeX fonts or styles are shipped.
 - **Work stays mounted while Learn is open**, so drafts, panels and running agents are untouched.
 

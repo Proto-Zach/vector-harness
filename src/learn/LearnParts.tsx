@@ -2,7 +2,8 @@
 import { useLayoutEffect, useState, type RefObject } from 'react'
 import { ChevronDown, Circle, CircleCheck, CircleDashed, Clock3, Quote, X } from 'lucide-react'
 import { IconBtn, useRoom } from '../ui-base.js'
-import type { Concept, Strength } from './types.js'
+import type { LearnState } from './state.js'
+import type { Card, Concept, Strength } from './types.js'
 
 const MODEL_KEY = 'vector.learn.model'
 
@@ -37,13 +38,25 @@ export const strengths: Record<Strength, { icon: typeof Circle; label: string }>
   shaky: { icon: CircleDashed, label: 'Shaky' },
   solid: { icon: CircleCheck, label: 'Solid' },
 }
-export const isDue = (concept: Concept) => concept.due <= Date.now()
+export const isDue = ({ due }: { due: number }) => due <= Date.now()
 
 const relative = new Intl.RelativeTimeFormat('en-US', { numeric: 'auto' })
+export function whenDue(due: number) {
+  const hours = Math.ceil((due - Date.now()) / 3600000)
+  return hours <= 1 ? 'within the hour' : relative.format(Math.ceil(hours / 24), 'day')
+}
 export function dueText(concept: Concept) {
   if (isDue(concept)) return 'Due for practice'
   return 'Practice ' + relative.format(Math.ceil((concept.due - Date.now()) / 86400000), 'day')
 }
+
+// Longest overdue first.
+export const cardsDue = (cards: Card[]) => cards.filter(isDue).sort((a, b) => a.due - b.due)
+// The ideas learned in a lesson that no card covers yet.
+export const cardless = ({ map, cards }: LearnState, lesson: string) =>
+  cards
+    ? (map?.concepts || []).filter((c) => c.lesson === lesson && !cards.some((k) => k.concept === c.id))
+    : []
 
 export function StrengthIcon({ concept, size = 14 }: { concept: Concept; size?: number }) {
   const { icon: Icon } = strengths[concept.strength]

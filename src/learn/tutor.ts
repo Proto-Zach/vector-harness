@@ -12,6 +12,7 @@ import {
   type Session,
 } from './practice.js'
 import { choosePages, closest, readPages, writePages } from './pages.js'
+import { maxBack, maxFront } from './types.js'
 import type { Concept, Entry, Idea, Lesson, Page, Purpose, Question } from './types.js'
 
 // What the tutor owes next. The service picks the step; the tutor only fills
@@ -28,9 +29,10 @@ export type Step =
   | 'hint'
   | 'review'
   | 'summary'
+  | 'cards'
   | 'reply'
-// Steps beside the lesson: they answer the learner and leave it where it is.
-export const isAside = (step: Step) => step === 'reply' || step === 'hint'
+// Steps beside the lesson: they leave it where it is.
+export const isAside = (step: Step) => step === 'reply' || step === 'hint' || step === 'cards'
 
 // A lesson as stored, with every answer key. It never leaves the main process
 // without publicLesson (service.ts).
@@ -41,6 +43,8 @@ export type Stored = Omit<Lesson, 'done' | 'total'> & {
   misses: Record<string, number>
   // Started but not finished. Kept after a failure, a stop or a restart.
   owed?: Step
+  // While flashcards are being written: the ideas they are for.
+  cards?: string[]
   // Only in a practice session.
   practice?: Session
 }
@@ -77,6 +81,8 @@ const tags = [
   'why',
   'known',
   'idea',
+  'card',
+  'back',
   'uses',
   'outcome',
   'summary',
@@ -164,6 +170,7 @@ export type Reply = {
   summary?: string
   uses?: string[]
   outcomes?: Record<string, Outcome>
+  cards?: { idea: string; front: string; back: string }[]
   // What is wrong, worded for the model that wrote it.
   problems: string[]
   // The same for its drawings. Worth one correction, but not worth losing the
@@ -275,6 +282,12 @@ export function parseReply(text: string, learned: string[] = [], pdf?: Lesson['p
         ...(pages.length ? { pages } : {}),
         state: 'todo',
       })
+    } else if (s.tag === 'card') {
+      ;(reply.cards ??= []).push({ idea: slug(s.head), front: s.body.trim(), back: '' })
+    } else if (s.tag === 'back') {
+      const card = reply.cards?.at(-1)
+      if (card) card.back = all
+      else problem('@@back came before @@card.')
     } else if (s.tag === 'uses') {
       const wanted = listed(all)
       for (const name of wanted)
@@ -378,9 +391,34 @@ export function landed(q: Question, reply: Reply): boolean {
   return settled === 'tutor' ? !!reply.landed : settled === 'yes'
 }
 
+const maxCards = 3
+function checkCards(l: Stored, cards: NonNullable<Reply['cards']>): string[] {
+  const wanted = l.cards ?? []
+  const found: string[] = []
+  for (const { idea, front, back } of cards) {
+    const name = `The card "${front.slice(0, 60)}"`
+    if (!wanted.includes(idea))
+      found.push(`${name} is for "${idea}", which is not one of the ideas to cover.`)
+    if (!front || !back) found.push(`${name} needs both a question and a @@back.`)
+    if (front.length > maxFront || back.length > maxBack) found.push(`${name} is too long.`)
+    if (/^\s*(?:```|~~~)\s*(?:svg|graph)/m.test(front + '\n' + back))
+      found.push(`${name} has a drawing. Use words.`)
+  }
+  for (const idea of wanted) {
+    const count = cards.filter((c) => c.idea === idea).length
+    if (!count) found.push(`There is no card for "${idea}".`)
+    if (count > maxCards) found.push(`There are ${count} cards for "${idea}". Write at most ${maxCards}.`)
+  }
+  return found
+}
+
 // Reads a reply and lists everything that keeps it from completing the step.
 export function readReply(text: string, l: Stored, step: Step, learned: string[] = []): Reply {
   const reply = parseReply(text, learned, l.pdf)
+  if (step === 'cards') {
+    const { cards = [], problems } = reply
+    return { say: '', ideas: [], drawings: [], cards, problems: [...problems, ...checkCards(l, cards)] }
+  }
   if (isAside(step)) {
     // Plain prose without tags is still an answer. Stray questions and keys
     // are dropped, since asking never moves the lesson on.
@@ -615,7 +653,7 @@ function task(l: Stored, step: Step, learned: number): string {
   const next = nextIdea(l)
   const judge = unjudged(l)
   const first: string[] = []
-  if (!l.titled && step !== 'reply') first.push('@@title\nA name for this lesson, at most 6 words.')
+  if (!l.titled && !isAside(step)) first.push('@@title\nA name for this lesson, at most 6 words.')
   if (judge)
     first.push(
       '@@verdict\nOne word, right, partly or wrong: your judgment of their last open answer. Go by its meaning, not its wording.',
@@ -706,6 +744,23 @@ ${settled === 'no' ? '' : `\nIf it landed, reply with:\n${head}${yes}\n`}${settl
 Reply with:
 ${head}@@say
 The closing words.`
+    case 'cards':
+      return `Step: write flashcards that keep these ideas from fading. The learner will see each one weeks from now, without the lesson:
+${l.ideas
+  .filter((i) => l.cards?.includes(i.id))
+  .map((i) => '- ' + ideaLine(i))
+  .join('\n')}
+Write one to ${maxCards} cards for each idea; one is enough when the idea is a single point. Together they should let the learner rebuild the reasoning, not recite your words.
+- The question makes sense by itself, names its subject, and has exactly one good answer that takes a few seconds to recall. Prefer why, how, what happens if and when does it fail over definitions. No yes or no questions, no lists to recite, nothing that gives the answer away.
+- The answer is one or two short sentences, the point first. Add the reason if the question asks for it.
+- Where the learner went wrong in the lesson, aim a card at exactly that.
+- Formulas are welcome. No drawings, and don't mention the lesson, the plan or yourself.
+
+Reply with one pair of sections per card, and nothing else:
+@@card id-of-the-idea
+The question.
+@@back
+The answer.`
     case 'reply':
       return `Step: answer the learner's newest message. This is an aside; the lesson stays where it is.
 Answer directly, usually in under 150 words, from what they hold.${
@@ -754,7 +809,11 @@ const teachPdf = 20000
 // Planning sees the whole range. Teaching sees the pages the idea is about.
 function renderPdf(l: Stored, step: Step, pages: Page[], space: number) {
   if (plans(step)) return writePages(pages, space)
-  const ideas = [currentIdea(l), ...(step === 'check' ? [nextIdea(l)] : [])].filter((i) => !!i)
+  const ideas = [
+    ...l.ideas.filter((i) => step === 'cards' && l.cards?.includes(i.id)),
+    currentIdea(l),
+    ...(step === 'check' ? [nextIdea(l)] : []),
+  ].filter((i) => !!i)
   const wanted = ideas.flatMap((i) => i.pages ?? closest(pages, `${i.title} ${i.claim}`, 3))
   const said = l.entries.at(-1)
   if (said?.type === 'learner')
