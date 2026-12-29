@@ -95,6 +95,8 @@ The right side of the window is a dockable workspace (`panels/workspace.tsx`, bu
 - **Windows.** Drag a tab outside Vector, or press the window button on a group, and the panel opens in its own window; close that window to bring it back. The desktop app loads from `vector://app/` rather than `file://` so these windows are same-origin with the app (dockview requires it). A window runs no code of its own: the panel's DOM moves into it and keeps running in the main renderer, and a browser panel's native view moves with it.
 - Agents get one tool, `panel`: `list` (open panels, kinds and their commands), `open` and `command`. The engine asks the window, the window answers through `panelReply`. The tool is offered only while the desktop window is open, and only for the project shown in it. A command may answer `{text, image}` with an image data URL; vision models receive the picture (Claude as an MCP image block, Codex as an input image), other models get the text.
 
+Work is one of three spaces. Learn (`docs/LEARN.md`) and Life (`docs/LIFE.md`), which shows a private self-care site and does background jobs for it, replace the sidebar and main area while Work stays mounted behind them.
+
 ## 9. Where to start reading
 
 1. `engine.ts`, the `run` method.

@@ -9,10 +9,12 @@ import { networkInterfaces } from 'node:os'
 import type { Live } from './shared.js'
 import { Tailnet, tailIP } from './tailnet.js'
 import { learnOps } from './learn/types.js'
+import { lifeOps } from './life/types.js'
 export { tailIP }
 
 const allowed = new Set<string>([
   ...learnOps,
+  ...lifeOps,
   'rendererFault',
   'feedbackSubmit',
   'feedbackList',

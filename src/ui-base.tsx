@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Files,
   GraduationCap,
+  HeartPulse,
   Leaf,
   Orbit,
   PanelsTopLeft,
@@ -208,11 +209,13 @@ export function Group({ title, children }: { title: string; children: ReactNode 
   )
 }
 
-// Vector's spaces: Work (projects and agents) and Learn (lessons). To add one,
-// list it here and give it a sidebar and a main view in ui.tsx.
+// Vector's spaces: Work (projects and agents), Learn (lessons) and Life
+// (self-care). To add one, list it here and give it a sidebar and a main view in
+// ui.tsx.
 export const spaces = [
   { id: 'work', title: 'Work', icon: Briefcase },
   { id: 'learn', title: 'Learn', icon: GraduationCap },
+  { id: 'life', title: 'Life', icon: HeartPulse },
 ] as const
 export type Space = (typeof spaces)[number]['id']
 const SPACE_KEY = 'vector.space'

@@ -1,0 +1,352 @@
+/* Life mode (src/life/*.tsx). Tokens only; see docs/DESIGN-STANDARD.md section 3. */
+.life {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  container: life / inline-size;
+}
+.life ul,
+.life-side-goals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.life-none,
+.life-waiting,
+.life header p {
+  color: var(--muted);
+}
+.life small,
+.life-side-goals small {
+  font-variant-numeric: tabular-nums;
+}
+.life-center {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.life button.life-quiet {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.life button.life-quiet:hover:enabled {
+  color: var(--fg);
+}
+.life-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.life input {
+  background: var(--bg);
+  border-color: var(--line);
+}
+.life input:focus-visible {
+  border-color: var(--accent);
+}
+
+/* Sidebar */
+.life-side-goals li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 10px;
+  padding: 6px 10px 9px;
+}
+.life-bar {
+  grid-column: 1 / -1;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--active);
+}
+.life-bar::-webkit-progress-bar {
+  background: var(--active);
+}
+.life-bar::-webkit-progress-value {
+  background: var(--ok);
+  border-radius: 99px;
+}
+.life-bar::-moz-progress-bar {
+  background: var(--ok);
+}
+
+/* Today */
+.life-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 28px 28px 56px;
+  display: grid;
+  gap: 14px;
+}
+.life-page header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.life-columns,
+.life-columns > div {
+  display: grid;
+  align-content: start;
+  gap: 28px;
+  min-width: 0;
+}
+.life-columns {
+  margin-top: 8px;
+}
+@container life (min-width: 860px) {
+  .life-columns {
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    gap: 44px;
+  }
+}
+.life-page section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.life-page h2 {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.life-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--warn);
+  background: var(--warn-bg);
+  font-size: 13px;
+}
+.life-notice p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.life-waiting,
+.life-none {
+  font-size: 13px;
+}
+.life-suggestion {
+  display: grid;
+  gap: 10px;
+  padding: 15px 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+.life-suggestion p {
+  color: var(--muted);
+  white-space: pre-wrap;
+  margin-top: -5px;
+}
+.life-suggestion .life-actions {
+  margin-top: 3px;
+}
+.life-chosen {
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.life-chosen svg {
+  margin-top: 3px;
+  color: var(--ok);
+}
+.life-chosen span {
+  min-width: 0;
+}
+.life-items {
+  border-top: 1px solid var(--line);
+}
+.life-item {
+  border-bottom: 1px solid var(--line);
+}
+.life-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 7px 0;
+}
+.life-time {
+  flex: 0 0 72px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.life-time small {
+  display: block;
+}
+.life-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.life-item.skipped .life-title,
+.life-item.skipped .life-time {
+  color: var(--muted);
+}
+.life-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.life-item.done .life-status {
+  color: var(--ok);
+}
+.life-item .ico {
+  color: var(--muted);
+}
+.life-change,
+.life-change form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.life-change {
+  padding: 2px 0 13px 84px;
+}
+.life-change form {
+  margin-right: auto;
+}
+.life-change input {
+  color-scheme: dark;
+  padding: 5px 9px;
+}
+.life-day {
+  display: grid;
+  gap: 7px;
+}
+.life-day + .life-day {
+  margin-top: 8px;
+}
+.life-day h3 {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.life-goals {
+  display: grid;
+  gap: 18px;
+}
+.life-goals li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+}
+.life-count {
+  font-variant-numeric: tabular-nums;
+}
+.life-activities li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 5px 0;
+}
+.life-activities li > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.life-activities li small {
+  display: block;
+}
+.life-ask {
+  display: flex;
+  gap: 4px;
+}
+.life-problems {
+  display: grid;
+  gap: 8px;
+}
+.life-problems li {
+  padding-left: 12px;
+  border-left: 2px solid var(--warn);
+  overflow-wrap: anywhere;
+}
+
+/* Setup */
+.life-setup {
+  width: min(100%, 560px);
+  margin: 0 auto;
+  padding: clamp(28px, 9vh, 90px) 24px 48px;
+}
+.life-setup,
+.life-setup section,
+.life-setup form {
+  display: grid;
+  gap: 18px;
+}
+.life-setup p:not(.error-note) {
+  color: var(--muted);
+}
+.life-setup p b {
+  color: var(--fg);
+}
+.life-setup dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 22px;
+  margin: 0;
+}
+.life-setup dt {
+  color: var(--muted);
+}
+.life-setup dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.life-good {
+  color: var(--ok);
+}
+.life-warn {
+  color: var(--warn);
+}
+.life-setup label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.life-setup label input {
+  color: var(--fg);
+  font-size: 14px;
+}
+
+/* Phones */
+.life-compact .life-page {
+  padding: 18px 16px 40px;
+}
+.life-compact .life-change {
+  padding-left: 0;
+}
+/* Day and time on one line, the buttons on the next. */
+.life-compact .life-change form {
+  display: contents;
+}
+.life-compact .life-change :is(input, button) {
+  flex: 1 1 28%;
+}
+.life-compact .life-change input {
+  flex-basis: 40%;
+}
+.life-compact input {
+  font-size: 16px;
+}
+@media (pointer: coarse) {
+  .life button {
+    min-height: 44px;
+  }
+}

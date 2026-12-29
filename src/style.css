@@ -348,6 +348,7 @@ small,
   display: none;
 }
 .space-switch {
+  container-type: inline-size;
   display: grid;
   grid-auto-columns: 1fr;
   grid-auto-flow: column;
@@ -361,8 +362,16 @@ small,
 }
 .space-switch button {
   justify-content: center;
+  gap: 5px;
+  min-width: 0;
   color: var(--muted);
-  padding: 4px 8px;
+  padding: 4px 2px;
+}
+/* The words don't fit beside the icons in a narrow sidebar. */
+@container (max-width: 190px) {
+  .space-switch svg {
+    display: none;
+  }
 }
 .space-switch button[aria-pressed='true'] {
   background: var(--active);

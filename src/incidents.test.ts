@@ -122,3 +122,14 @@ test('Learn mode refusals are not defects, but an unreadable tutor reply is', (t
   const row = db.prepare('SELECT source, kind FROM incidents').get()!
   assert.deepEqual({ ...row }, { source: 'learn', kind: 'Invalid tool reply or handoff' })
 })
+
+test('Life mode refusals are not defects, but a failed job is', (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const incidents = new Incidents(db)
+  incidents.record('desktop', 'lifeConnect', Error('The site’s own words.'))
+  incidents.record('browser', 'lifeMove', Error('Connect your site first.'))
+  assert.equal(incidents.list().length, 0)
+  incidents.record('agent', 'life', Error('Something broke.'))
+  assert.equal(incidents.list()[0].source, 'life')
+})
