@@ -384,6 +384,7 @@ function Header({ lesson, act, map }: { lesson: Lesson; act: LearnState['act']; 
     if (next && next !== lesson.title) void change('learnRename', { title: next })
   }
   const model = (id: string) => void change('learnModel', { model: id })
+  const skipped = lesson.ideas.filter((i) => i.state === 'skipped').length
   const now = phases.findIndex(([phase]) => phase === lesson.phase)
   return (
     <header className="learn-head">
@@ -459,7 +460,8 @@ function Header({ lesson, act, map }: { lesson: Lesson; act: LearnState['act']; 
             <>
               <progress aria-label="Ideas done" value={lesson.done} max={lesson.total} />
               <small>
-                {lesson.done} of {lesson.total} ideas
+                {lesson.done - skipped} of {lesson.total} ideas
+                {skipped > 0 && `, ${skipped} skipped`}
               </small>
             </>
           )}
@@ -515,12 +517,11 @@ function PracticeDone({
   const again = () => {
     if (!practiced.length) return learn.open('practice')
     void run('again', async () => {
-      const { id } = await learn.request('learnPractice', {
+      await learn.create('learnPractice', {
         concepts: practiced.map((c) => c.id),
         model: lesson.model,
         total: lesson.total,
       })
-      learn.open(id)
     })
   }
   return (

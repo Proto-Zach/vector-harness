@@ -38,14 +38,13 @@ export function LearnPractice({ learn }: { learn: LearnState }) {
   const start = () =>
     model &&
     run('start', async () => {
-      const { id } = await learn.request('learnPractice', {
+      await learn.create('learnPractice', {
         model: model.id,
         total: form.total,
         ...(picked.length ? { concepts: picked } : subject && { subject }),
       })
       remember()
       saved = { ...saved, picked: [] }
-      learn.open(id)
     })
   if (!concepts.length)
     return (

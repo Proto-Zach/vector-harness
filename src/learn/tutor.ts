@@ -508,7 +508,7 @@ title: A few words
 needs: ids of the ideas in this plan it rests on, separated by commas, or none${builds ? '\nbuilds: ids of earlier ideas it builds on, such as k1, k3, or none' : ''}
 claim: The one claim they should end up finding obvious.
 (one @@idea section per idea)`
-const planRules = `The plan is the smallest set of ideas that leads from what they hold to their goal: usually 3 to 8, never more than ${maxIdeas}. Each idea is one claim that can be understood in a few minutes. Leave out anything they already hold and anything the goal doesn't need. An idea may need only ideas that come before it.`
+const planRules = `The plan is the smallest set of ideas that leads from what they hold to their goal: usually 2 to 8, never more than ${maxIdeas}. If the goal asks for a size, such as two short ideas, keep to it. Each idea is one claim that can be understood in a few minutes. Leave out anything they already hold, anything the opening questions settled and anything the goal doesn't need. No two ideas may say the same thing in other words. An idea may need only ideas that come before it.`
 
 const quote = (s: string) => s.replace(/<(\/?lesson)/gi, '‹$1')
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -597,20 +597,20 @@ function task(l: Stored, step: Step, learned: number): string {
       ? '\nDon’t teach a solid earlier idea again: build on it with a builds: line. Where the goal rests on a new or shaky one, don’t assume it is firm: unless the answers show it, let the plan refresh it.'
       : '')
   const predict = (i: Idea) =>
-    `a prediction question that opens the idea ${ideaLine(i)}\nGive a short concrete situation built from what they hold, then ask what they think happens or follows. They haven't been taught this yet, so a sensible guess must be possible. Don't explain the idea.`
+    `a prediction question that opens the idea ${ideaLine(i)}\nGive a short concrete situation built from what they hold, then ask what they think happens or follows. They haven't been taught this yet, so a sensible guess must be possible. Don't explain the idea. Use a situation that is not in the record yet, and never ask something whose answer they have already been shown, in the opening questions or since.`
   const wrapUp =
     'Close the lesson in 60 to 180 words: how the ideas connect into an answer to their goal, in their terms, and one thing worth trying or asking next. If they skipped ideas, say plainly which part still rests on trust.'
   switch (step) {
     case 'measure':
       return `Step: find where their understanding ends.
-You have asked ${asked} of at most ${maxMeasure} questions. Aim for 3 to 6.
-${asked ? 'Use every answer so far. If the last one was solid, go clearly harder; if not, clearly easier, closing in on the edge between what they hold and what they don’t. Weigh how sure they were and how they reasoned: a right guess proves little.' : 'Start in the middle: something a person who could soon reach this goal may or may not know.'}
-Ask about what the goal rests on, not about the goal itself. Don't teach and don't comment on earlier answers.${learned ? ' Rather than ask again about a solid earlier idea, use it in a harder question; test a new or shaky one if the goal rests on it.' : ''}
-${asked < 3 ? 'Ask one more question.' : 'If you now know where the edge is, send the plan. Otherwise ask one more question.'}
+You have asked ${asked} of at most ${maxMeasure} questions. Aim for 3 to 5, or 2 when the goal is small or they ask for something short.
+${asked ? 'Use every answer so far. If the last one was solid, go clearly harder; if not, clearly easier, closing in on the edge between what they hold and what they don’t. Weigh how sure they were and how they reasoned: a right guess proves little. After each answer they read why the right one is right, so that point is explained: don’t ask it again in a new setting. Move to something else the goal rests on.' : 'Start in the middle: something a person who could soon reach this goal may or may not know.'}
+Ask about what the goal rests on, not about the goal itself: its answer would give the lesson away. Don't teach and don't comment on earlier answers.${learned ? ' Rather than ask again about a solid earlier idea, use it in a harder question; test a new or shaky one if the goal rests on it.' : ''}
+${asked < minMeasure ? 'Ask one more question.' : 'If you now know where the edge is, send the plan. Otherwise ask one more question.'}
 
 To ask, reply with:
 ${head}${aQuestion}
-${asked < 3 ? '' : `\nTo plan, reply instead with:\n${head}${planFormat(!!learned)}\n\n${rules}`}`
+${asked < minMeasure ? '' : `\nTo plan, reply instead with:\n${head}${planFormat(!!learned)}\n\n${rules}`}`
     case 'plan':
       return `Step: write the plan. The questions are over; where the answers leave a gap, assume the learner doesn't hold it, and say so in @@known.
 ${rules}
@@ -638,7 +638,7 @@ Reply with:
 ${head}@@say
 The explanation, about 60 to 180 words. Start from what they predicted and any reasoning they gave, then lead step by step to the claim. Teach only this idea.
 ${aQuestion}
-(a check: a new case that someone who only remembers your words would get wrong)`
+(a check: a new case that someone who only remembers your words would get wrong, with an answer your explanation doesn't already state)`
     case 'check': {
       const settled = landing(answered(l)!)
       const decide = {
@@ -737,9 +737,7 @@ export function buildPrompt(l: Stored, step: Step, budget: number, concepts: Con
       ? 0
       : l.phase === 'plan'
         ? lastMeasure + 1
-        : l.entries.findIndex((e) =>
-            idea ? e.type !== 'learner' && e.idea === idea.id : e.type === 'tutor' && e.kind === 'summary',
-          )
+        : l.entries.findIndex((e) => (idea ? e.idea === idea.id : e.type === 'tutor' && e.kind === 'summary'))
   const from = start < 0 ? l.entries.length : start
   // The question the step is about gets its own place, so a long exchange
   // can't push it out.
