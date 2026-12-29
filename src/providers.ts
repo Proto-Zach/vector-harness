@@ -3,9 +3,9 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import type { Readable } from 'node:stream'
 import { defaults, type Model } from './shared.js'
 import { APP_NAME } from './brand.js'
 import { unpacked } from './app-paths.js'
@@ -158,6 +158,26 @@ async function isolated<T>(fn: (cwd: string) => Promise<T>) {
   }
 }
 
+// One JSON message per line. Node's readline also ends a line at U+2028 and U+2029,
+// which JSON leaves as they are, so text copied from Instagram broke a message in two.
+async function* jsonLines(input: Readable) {
+  input.setEncoding('utf8')
+  let rest = ''
+  try {
+    for await (const chunk of input) {
+      const parts = (chunk as string).split('\n')
+      parts[0] = rest + parts[0]
+      rest = parts.pop()!
+      yield* parts
+    }
+  } catch (error) {
+    // Closed from our side. The caller knows why.
+    if ((error as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error
+    return
+  }
+  if (rest) yield rest
+}
+
 async function* stream(
   exe: string,
   args: string[],
@@ -168,15 +188,14 @@ async function* stream(
 ) {
   signal.throwIfAborted()
   const proc = spawn(exe, args, { signal, cwd, windowsHide: true, env: environment(), stdio: 'pipe' })
-  const lines = createInterface({ input: proc.stdout, crlfDelay: Infinity })
   let failure: Error | undefined
   proc.on('error', (err) => {
     failure = err
-    lines.close()
+    proc.stdout.destroy()
   })
   proc.stdin.on('error', (err) => {
     failure = err
-    lines.close()
+    proc.stdout.destroy()
   })
   proc.stderr.resume() // Avoid logging CLI diagnostics containing session data.
   const closed = new Promise<void>((resolve) => proc.once('close', () => resolve()))
@@ -184,7 +203,7 @@ async function* stream(
   try {
     init(send)
     if (end) proc.stdin.end()
-    for await (const line of lines) {
+    for await (const line of jsonLines(proc.stdout)) {
       signal.throwIfAborted()
       if (!line.trim()) continue
       let data
@@ -199,7 +218,7 @@ async function* stream(
     if (failure) throw failure
     throw Error('Provider exited before finishing. Check sign-in and installed CLI version.')
   } finally {
-    lines.close()
+    proc.stdout.destroy()
     if (proc.exitCode === null && !proc.killed) proc.kill()
     await closed
   }
