@@ -1,0 +1,121 @@
+// The start view: what do you want to understand?
+import { useState } from 'react'
+import { ChevronDown, LoaderCircle } from 'lucide-react'
+import { ModelSelect, useRoom } from '../ui-base.js'
+import { ErrorNote } from '../ui-kit.js'
+import { useAction, type LearnState } from './state.js'
+
+const MODEL_KEY = 'vector.learn.model'
+const NEW = 'new'
+
+const empty = { goal: '', background: '', subject: '', name: '' }
+// Kept while the window is open, so looking at another lesson loses nothing.
+let saved = empty
+
+export function LearnStart({ learn, compact }: { learn: LearnState; compact: boolean }) {
+  const { v } = useRoom()
+  const [form, setForm] = useState(saved)
+  const [more, setMore] = useState(!!saved.background)
+  const [chosen, choose] = useState(() => localStorage.getItem(MODEL_KEY) || '')
+  const { busy, error, run } = useAction()
+  const change = (part: Partial<typeof form>) => setForm((saved = { ...form, ...part }))
+  const model =
+    v.models.find((m) => m.id === chosen) || v.models.find((m) => m.provider !== 'demo') || v.models[0]
+  const demo = model?.provider === 'demo'
+  const subjects = learn.list?.subjects || []
+  const subject = subjects.some((s) => s.id === form.subject) || form.subject === NEW ? form.subject : ''
+  const goal = form.goal.trim()
+  const start = () =>
+    goal &&
+    model &&
+    run('start', async () => {
+      const background = more && form.background.trim()
+      const { id } = await learn.request('learnCreate', {
+        goal,
+        model: model.id,
+        ...(background && { background }),
+        ...(subject === NEW ? form.name.trim() && { subjectName: form.name.trim() } : subject && { subject }),
+      })
+      localStorage.setItem(MODEL_KEY, model.id)
+      saved = empty
+      learn.open(id)
+    })
+  return (
+    <div className="y-scroll">
+      <div
+        className="learn-start"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault()
+            void start()
+          }
+        }}
+      >
+        <h1 id="learn-goal">What do you want to understand?</h1>
+        <p>
+          The tutor finds what you already know, maps the ideas between there and your goal, then teaches them
+          one at a time.
+        </p>
+        <textarea
+          aria-labelledby="learn-goal"
+          // On a phone this would open the keyboard over the page.
+          autoFocus={!compact}
+          rows={4}
+          placeholder="For example: why a wing makes lift, well enough to explain it to a friend"
+          value={form.goal}
+          onChange={(e) => change({ goal: e.target.value })}
+        />
+        <div>
+          <button className="learn-quiet" aria-expanded={more} onClick={() => setMore(!more)}>
+            <ChevronDown size={14} className={more ? undefined : 'closed'} />
+            What do you already know?
+          </button>
+          {more && (
+            <textarea
+              aria-label="What do you already know?"
+              rows={3}
+              placeholder="Optional. Courses, projects, or the point where it stops making sense."
+              value={form.background}
+              onChange={(e) => change({ background: e.target.value })}
+            />
+          )}
+        </div>
+        <div className="learn-pair">
+          <label className="learn-field">
+            Subject
+            <select value={subject} onChange={(e) => change({ subject: e.target.value })}>
+              <option value="">No subject</option>
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+              <option value={NEW}>New subject</option>
+            </select>
+          </label>
+          <label className="learn-field">
+            Model
+            <ModelSelect value={model?.id || ''} onChange={choose} />
+          </label>
+        </div>
+        {subject === NEW && (
+          <input
+            aria-label="New subject name"
+            maxLength={100}
+            placeholder="Subject name"
+            value={form.name}
+            onChange={(e) => change({ name: e.target.value })}
+          />
+        )}
+        {demo && <small>The demo model gives an offline sample lesson, whatever you ask.</small>}
+        {(error || learn.error) && <ErrorNote>{error || learn.error}</ErrorNote>}
+        <div className="learn-actions">
+          <button className="primary" disabled={!goal || !model || !!busy} title="Ctrl+Enter" onClick={start}>
+            {busy && <LoaderCircle className="loader" size={15} />}
+            Start lesson
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

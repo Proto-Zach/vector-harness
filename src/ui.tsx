@@ -29,7 +29,22 @@ import { panelKinds } from './panels/registry.js'
 import { useModules } from './modules/client.js'
 import { SetupWizard } from './ModulesUI.js'
 import type { View } from './shared.js'
-import { Ctx, call, errorText, Group, IconBtn, Logo, ProjectIcon, type Tab, type Modal } from './ui-base.js'
+import {
+  Ctx,
+  call,
+  errorText,
+  Group,
+  IconBtn,
+  Logo,
+  ProjectIcon,
+  savedSpace,
+  saveSpace,
+  SpaceSwitch,
+  type Space,
+  type Tab,
+  type Modal,
+} from './ui-base.js'
+import { LearnMain, LearnSidebar, useLearn } from './learn/LearnUI.js'
 import { Chat } from './ui-chat.js'
 import { Dialogs, browser, onGuide, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
@@ -81,6 +96,14 @@ function App() {
     plus = useRef<HTMLDivElement>(null),
     dock = useRef<WorkspaceHandle | null>(null),
     queued = useRef<{ kind: string; state?: { url: string } } | null>(null)
+  const [space, setSpace] = useState<Space>(savedSpace)
+  const learning = space === 'learn'
+  const learn = useLearn(learning)
+  const switchSpace = (next: Space) => {
+    saveSpace(next)
+    setMenu(false)
+    setSpace(next)
+  }
   const mods = useModules(),
     [wizard, setWizard] = useState<boolean>()
   useEffect(() => {
@@ -99,6 +122,8 @@ function App() {
     setModal({ name, id })
   }
   const go = (next: Tab, id?: string) => {
+    // Anything that opens Work content (search, an approval) leaves Learn.
+    if (learning) switchSpace('work')
     if (drawer) sidebar(false)
     showWorkspace(next !== 'Threads' || id !== p?.threads[0]?.id)
     if (next === 'Threads') {
@@ -115,6 +140,7 @@ function App() {
   }
   // The guide in a browser panel of the open project's workspace.
   const openGuide = () => {
+    if (learning) switchSpace('work')
     if (drawer) sidebar(false)
     setMenu(false)
     setModal({ name: '', id: '' })
@@ -208,7 +234,11 @@ function App() {
         void refresh()
         return
       }
-      if (!evt.thread.startsWith('tool:') && !evt.thread.startsWith('browser:'))
+      if (
+        !evt.thread.startsWith('tool:') &&
+        !evt.thread.startsWith('browser:') &&
+        !evt.thread.startsWith('learn:')
+      )
         setStream((prev) => {
           // A command's output streams under its own key so it never reads as the agent talking.
           const key = (evt.output ? 'out:' : '') + evt.thread
@@ -250,12 +280,13 @@ function App() {
       if (k === 'k' || k === 'n' || k === 'b') {
         e.preventDefault()
         if (k === 'b') sidebar((a) => !a)
+        else if (learning && k === 'n') learn.open('')
         else dialog(k === 'k' ? 'search' : 'create')
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [mod, drawer])
+  }, [mod, drawer, learning, learn.open])
   // Browser panels are native views drawn above the page; hide them while a
   // dialog or menu would sit underneath.
   useEffect(() => {
@@ -264,6 +295,10 @@ function App() {
   useEffect(() => {
     recordView({ tab, dialog: mod.name || undefined })
   }, [tab, mod.name])
+  // Work stays mounted behind Learn, so its native views must hide too.
+  useEffect(() => {
+    suspendViews('learn', learning)
+  }, [learning])
   useEffect(() => {
     suspendViews('menu', menu)
   }, [menu])
@@ -353,69 +388,76 @@ function App() {
                 </div>
                 {sideToggle}
               </div>
-              <nav>
-                <button className="navrow" onClick={() => dialog('create')}>
-                  <Plus size={18} />
-                  New project<span className="hint">Ctrl N</span>
-                </button>
-                <button className="navrow" onClick={() => dialog('search')}>
-                  <Search size={17} />
-                  Search<span className="hint">Ctrl K</span>
-                </button>
-                <button className="navrow" onClick={() => dialog('projects')}>
-                  <Boxes size={17} />
-                  Projects
-                </button>
-                <button className="navrow" onClick={() => dialog('library')}>
-                  <Library size={17} />
-                  Your library
-                </button>
-                <button className="navrow" onClick={() => (p ? go('Scheduled') : dialog('create'))}>
-                  <Clock3 size={17} />
-                  Scheduled
-                </button>
-                <button className="navrow" onClick={() => (p ? go('Board') : dialog('create'))}>
-                  <SquareKanban size={17} />
-                  Board
-                </button>
-                <button className="navrow" onClick={() => dialog('connections')}>
-                  <Plug size={17} />
-                  Connections
-                </button>
-                {!browser && (
-                  <button className="navrow" onClick={() => call('pair')}>
-                    <Smartphone size={17} />
-                    Pair browser
-                  </button>
-                )}
-              </nav>
-              <div className="y-scroll sidenav">
-                {projects(true).length > 0 && <Group title="Pinned">{projects(true)}</Group>}
-                {projects(false).length > 0 && <Group title="Recent projects">{projects(false)}</Group>}
-                {!!p && p.threads.length > 1 && (
-                  <Group title="Recent threads">
-                    {p.threads
-                      .slice(1)
-                      .reverse()
-                      .slice(0, 35)
-                      .map((th) => (
-                        <button
-                          key={th.id}
-                          className={'navrow' + (t?.id === th.id && tab === 'Threads' ? ' selected' : '')}
-                          onClick={() => go('Threads', th.id)}
-                          title={th.title}
-                        >
-                          <span className="cut grow">{th.title}</span>
-                          {th.state === 'Waiting on you' || th.state === 'Needs reply' ? (
-                            <span className="badge">!</span>
-                          ) : (
-                            <MessageSquare size={14} color="#909090" />
-                          )}
-                        </button>
-                      ))}
-                  </Group>
-                )}
-              </div>
+              <SpaceSwitch space={space} onChange={switchSpace} />
+              {learning ? (
+                <LearnSidebar learn={learn} onNavigate={() => drawer && sidebar(false)} />
+              ) : (
+                <>
+                  <nav>
+                    <button className="navrow" onClick={() => dialog('create')}>
+                      <Plus size={18} />
+                      New project<span className="hint">Ctrl N</span>
+                    </button>
+                    <button className="navrow" onClick={() => dialog('search')}>
+                      <Search size={17} />
+                      Search<span className="hint">Ctrl K</span>
+                    </button>
+                    <button className="navrow" onClick={() => dialog('projects')}>
+                      <Boxes size={17} />
+                      Projects
+                    </button>
+                    <button className="navrow" onClick={() => dialog('library')}>
+                      <Library size={17} />
+                      Your library
+                    </button>
+                    <button className="navrow" onClick={() => (p ? go('Scheduled') : dialog('create'))}>
+                      <Clock3 size={17} />
+                      Scheduled
+                    </button>
+                    <button className="navrow" onClick={() => (p ? go('Board') : dialog('create'))}>
+                      <SquareKanban size={17} />
+                      Board
+                    </button>
+                    <button className="navrow" onClick={() => dialog('connections')}>
+                      <Plug size={17} />
+                      Connections
+                    </button>
+                    {!browser && (
+                      <button className="navrow" onClick={() => call('pair')}>
+                        <Smartphone size={17} />
+                        Pair browser
+                      </button>
+                    )}
+                  </nav>
+                  <div className="y-scroll sidenav">
+                    {projects(true).length > 0 && <Group title="Pinned">{projects(true)}</Group>}
+                    {projects(false).length > 0 && <Group title="Recent projects">{projects(false)}</Group>}
+                    {!!p && p.threads.length > 1 && (
+                      <Group title="Recent threads">
+                        {p.threads
+                          .slice(1)
+                          .reverse()
+                          .slice(0, 35)
+                          .map((th) => (
+                            <button
+                              key={th.id}
+                              className={'navrow' + (t?.id === th.id && tab === 'Threads' ? ' selected' : '')}
+                              onClick={() => go('Threads', th.id)}
+                              title={th.title}
+                            >
+                              <span className="cut grow">{th.title}</span>
+                              {th.state === 'Waiting on you' || th.state === 'Needs reply' ? (
+                                <span className="badge">!</span>
+                              ) : (
+                                <MessageSquare size={14} color="#909090" />
+                              )}
+                            </button>
+                          ))}
+                      </Group>
+                    )}
+                  </div>
+                </>
+              )}
               <UsageSummary />
               <div className="sidefoot flex">
                 <button className="grow" onClick={showGuide}>
@@ -425,7 +467,7 @@ function App() {
                 <IconBtn title="Modules" onClick={() => dialog('modules')}>
                   <Puzzle size={16} />
                 </IconBtn>
-                {p && (
+                {p && !learning && (
                   <IconBtn title="Project settings" onClick={() => dialog('settings')}>
                     <Settings size={16} />
                   </IconBtn>
@@ -444,7 +486,9 @@ function App() {
         <main className="grow stack" inert={drawer && side}>
           <div className="chrome" id="mainbar">
             {(!side || drawer) && sideToggle}
-            {compact && p ? (
+            {learning ? (
+              <span className="identity grow">Learn</span>
+            ) : compact && p ? (
               <div role="group" aria-label="Project panes" className="pane-switch">
                 <button
                   aria-pressed={!workspace}
@@ -530,140 +574,146 @@ function App() {
               </IconBtn>
             )}
           </div>
-          {!p ? (
-            <div className="blank" style={{ minHeight: 0, flex: 1 }}>
-              <div className="brand">
-                <Logo size={50} />
-              </div>
-              <h1>Welcome to {APP_NAME}</h1>
-              <div className="tagline">
-                <b>V</b>irtual <b>E</b>ngineering <b>C</b>ompanion for <b>T</b>ask <b>O</b>ptimization and{' '}
-                <b>R</b>esearch
-              </div>
-              <p>
-                {browser
-                  ? 'Choose a project from the sidebar or create one in Vector on your PC.'
-                  : 'Open a project folder to start a conversation, bring agents together, and follow their work.'}
-              </p>
-              <div className="options">
-                {browser ? (
-                  <button className="primary" onClick={() => dialog('projects')}>
-                    <Boxes size={17} />
-                    Projects
-                  </button>
-                ) : (
-                  <button className="primary" onClick={() => dialog('create')}>
-                    <FolderOpen size={17} />
-                    New project
-                  </button>
-                )}
-                <button className="secondary" onClick={showGuide}>
-                  Read the guide
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div key={p.id} className="deck" ref={deck}>
-              {!expanded && (
-                <section
-                  className="pane coordinator"
-                  style={
-                    right
-                      ? {
-                          width: ratio * 100 + '%',
-                          minWidth: 'min(355px,48%)',
-                          maxWidth: 'calc(100% - 345px)',
-                        }
-                      : { flex: 1 }
-                  }
-                >
-                  <div className="head">
-                    <ProjectIcon id={p.id} box />
-                    <button className="name" onClick={() => dialog('settings')} title="Project settings">
-                      <span className="cut">{p.name}</span>
-                      <Ellipsis size={15} />
+          {learning && <LearnMain learn={learn} compact={compact} />}
+          <div className="work-space" hidden={learning}>
+            {!p ? (
+              <div className="blank" style={{ minHeight: 0, flex: 1 }}>
+                <div className="brand">
+                  <Logo size={50} />
+                </div>
+                <h1>Welcome to {APP_NAME}</h1>
+                <div className="tagline">
+                  <b>V</b>irtual <b>E</b>ngineering <b>C</b>ompanion for <b>T</b>ask <b>O</b>ptimization and{' '}
+                  <b>R</b>esearch
+                </div>
+                <p>
+                  {browser
+                    ? 'Choose a project from the sidebar or create one in Vector on your PC.'
+                    : 'Open a project folder to start a conversation, bring agents together, and follow their work.'}
+                </p>
+                <div className="options">
+                  {browser ? (
+                    <button className="primary" onClick={() => dialog('projects')}>
+                      <Boxes size={17} />
+                      Projects
                     </button>
-                    <span className="grow" />
-                    <IconBtn title="Project team" onClick={() => dialog('team')}>
-                      <Users size={17} />
-                    </IconBtn>
-                    <IconBtn title="Project settings" onClick={() => dialog('settings')}>
-                      <Settings size={18} />
-                    </IconBtn>
-                    {!right && rightToggle}
-                  </div>
-                  <Chat key={p.threads[0].id} t={p.threads[0]} lead />
-                </section>
-              )}
-              {right && (
-                <>
-                  {!expanded && !compact && <div className="sash" onPointerDown={resize(false)} />}
-                  <section className="pane grow workpane">
+                  ) : (
+                    <button className="primary" onClick={() => dialog('create')}>
+                      <FolderOpen size={17} />
+                      New project
+                    </button>
+                  )}
+                  <button className="secondary" onClick={showGuide}>
+                    Read the guide
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div key={p.id} className="deck" ref={deck}>
+                {!expanded && (
+                  <section
+                    className="pane coordinator"
+                    style={
+                      right
+                        ? {
+                            width: ratio * 100 + '%',
+                            minWidth: 'min(355px,48%)',
+                            maxWidth: 'calc(100% - 345px)',
+                          }
+                        : { flex: 1 }
+                    }
+                  >
                     <div className="head">
-                      <div ref={plus} className="popwrap">
-                        <IconBtn title="New panel" selected={menu} onClick={() => setMenu(!menu)}>
-                          <Plus size={19} />
-                        </IconBtn>
-                        {menu && (
-                          <div className="popover panel-menu">
-                            {panelKinds()
-                              .filter((k) => !k.desktopOnly || !browser)
-                              .map((k) => (
-                                <button
-                                  key={k.kind}
-                                  title={k.description}
-                                  onClick={() => {
-                                    setMenu(false)
-                                    dock.current?.open(k.kind)
-                                  }}
-                                >
-                                  <k.icon size={16} />
-                                  {k.title}
-                                </button>
-                              ))}
-                            <hr />
-                            <button onClick={() => dialog('modules')}>
-                              <Puzzle size={16} />
-                              Modules…
-                            </button>
-                            <button
-                              onClick={() => {
-                                setMenu(false)
-                                dock.current?.reset()
-                              }}
+                      <ProjectIcon id={p.id} box />
+                      <button className="name" onClick={() => dialog('settings')} title="Project settings">
+                        <span className="cut">{p.name}</span>
+                        <Ellipsis size={15} />
+                      </button>
+                      <span className="grow" />
+                      <IconBtn title="Project team" onClick={() => dialog('team')}>
+                        <Users size={17} />
+                      </IconBtn>
+                      <IconBtn title="Project settings" onClick={() => dialog('settings')}>
+                        <Settings size={18} />
+                      </IconBtn>
+                      {!right && rightToggle}
+                    </div>
+                    <Chat key={p.threads[0].id} t={p.threads[0]} lead />
+                  </section>
+                )}
+                {right && (
+                  <>
+                    {!expanded && !compact && <div className="sash" onPointerDown={resize(false)} />}
+                    <section className="pane grow workpane">
+                      <div className="head">
+                        <div ref={plus} className="popwrap">
+                          <IconBtn title="New panel" selected={menu} onClick={() => setMenu(!menu)}>
+                            <Plus size={19} />
+                          </IconBtn>
+                          {menu && (
+                            <div className="popover panel-menu">
+                              {panelKinds()
+                                .filter((k) => !k.desktopOnly || !browser)
+                                .map((k) => (
+                                  <button
+                                    key={k.kind}
+                                    title={k.description}
+                                    onClick={() => {
+                                      setMenu(false)
+                                      dock.current?.open(k.kind)
+                                    }}
+                                  >
+                                    <k.icon size={16} />
+                                    {k.title}
+                                  </button>
+                                ))}
+                              <hr />
+                              <button onClick={() => dialog('modules')}>
+                                <Puzzle size={16} />
+                                Modules…
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setMenu(false)
+                                  dock.current?.reset()
+                                }}
+                              >
+                                <LayoutGrid size={16} />
+                                Reset layout
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <span className="identity-sub">Workspace</span>
+                        {p.threads.some((a) => a.state === 'Working') && (
+                          <span className="badge" title="Threads working">
+                            {p.threads.filter((a) => a.state === 'Working').length}
+                          </span>
+                        )}
+                        <span className="grow" />
+                        {!compact && (
+                          <>
+                            <IconBtn
+                              title={expanded ? 'Restore' : 'Expand'}
+                              onClick={() => expand(!expanded)}
                             >
-                              <LayoutGrid size={16} />
-                              Reset layout
-                            </button>
-                          </div>
+                              {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+                            </IconBtn>
+                            {rightToggle}
+                          </>
                         )}
                       </div>
-                      <span className="identity-sub">Workspace</span>
-                      {p.threads.some((a) => a.state === 'Working') && (
-                        <span className="badge" title="Threads working">
-                          {p.threads.filter((a) => a.state === 'Working').length}
-                        </span>
-                      )}
-                      <span className="grow" />
-                      {!compact && (
-                        <>
-                          <IconBtn title={expanded ? 'Restore' : 'Expand'} onClick={() => expand(!expanded)}>
-                            {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-                          </IconBtn>
-                          {rightToggle}
-                        </>
-                      )}
-                    </div>
-                    <WorkspaceCtx.Provider
-                      value={{ thread: t, back: () => go('Threads'), newThread: () => dialog('newThread') }}
-                    >
-                      <Workspace project={p} view={v} handle={attach} />
-                    </WorkspaceCtx.Provider>
-                  </section>
-                </>
-              )}
-            </div>
-          )}
+                      <WorkspaceCtx.Provider
+                        value={{ thread: t, back: () => go('Threads'), newThread: () => dialog('newThread') }}
+                      >
+                        <Workspace project={p} view={v} handle={attach} />
+                      </WorkspaceCtx.Provider>
+                    </section>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </main>
       </div>
       <Dialogs key={mod.name + mod.id} modal={mod.name} id={mod.id} />

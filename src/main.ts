@@ -4,7 +4,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import fs from 'node:fs'
 import { Engine, canRemember } from './engine.js'
-import { claude, closeClaudeSessions } from './providers.js'
+import { claude, closeClaudeSessions, complete } from './providers.js'
 import { resumeText } from './turn.js'
 import { ProjectImporter } from './importer.js'
 import { claudeProjects } from './import-claude.js'
@@ -30,6 +30,8 @@ import { setLatexDataDir } from './services/latex.js'
 import './services/printer.js'
 import './services/slicer.js'
 import './services/dictation.js'
+import { Learn } from './learn/service.js'
+import { learnOps } from './learn/types.js'
 import { allowMicrophone } from './media-permission.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
@@ -121,7 +123,7 @@ function renew() {
     web.error = 'Unable to check certificate expiry.'
   }
 }
-let win: BrowserWindow, engine: Engine, scheduler: Scheduler
+let win: BrowserWindow, engine: Engine, scheduler: Scheduler, learn: Learn
 let closing = false
 function show() {
   if (!win || win.isDestroyed() || closing) return
@@ -144,7 +146,7 @@ function revokeBrowsers() {
 }
 function quit() {
   if (closing) return
-  if (engine.active.size || manual.size) {
+  if (engine.active.size || manual.size || learn.busy()) {
     show()
     if (
       dialog.showMessageBoxSync(win, {
@@ -162,6 +164,7 @@ function quit() {
   tray.destroy()
   web.close()
   for (const key of engine.active.keys()) engine.stop(key)
+  learn.dispose()
   closeClaudeSessions()
   engine.panels = null
   panels?.dispose()
@@ -444,6 +447,8 @@ async function dispatch(op: string, d: any, remote = false) {
       panels?.reply(d)
       return
   }
+  // Lessons belong to no project (src/learn).
+  if ((learnOps as readonly string[]).includes(op)) return learn.handle(op, d || {})
   const p = engine.get(d.project)
   if (op.startsWith('schedule')) return scheduler.handle(op, d)
   if (op.startsWith('board')) return engine.kanban.handle(engine, op, d, boardStart)
@@ -653,6 +658,17 @@ async function open() {
     if (e === null && engine) syncFeedback()
     if (!closing) web.send(e)
     if (!closing && win && !win.isDestroyed()) win.webContents.send('activity', e)
+  })
+  learn = new Learn(db.db, {
+    infer: complete,
+    models: () => engine.models,
+    notify: (e) => engine.notify(e),
+    usage: (m, report) => engine.meter.record(m, report),
+    failed: (e) => {
+      if (closing || !engine.all().some((x) => x.lab)) return
+      engine.incidents.record('agent', 'learn', e)
+      engine.notify(null)
+    },
   })
   scheduler = new Scheduler(
     db.db,

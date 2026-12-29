@@ -5,8 +5,10 @@ import {
   Blocks,
   Bot,
   Box,
+  Briefcase,
   ChevronDown,
   Files,
+  GraduationCap,
   Leaf,
   Orbit,
   PanelsTopLeft,
@@ -203,6 +205,35 @@ export function Group({ title, children }: { title: string; children: ReactNode 
       </button>
       {open && children}
     </>
+  )
+}
+
+// Vector's spaces: Work (projects and agents) and Learn (lessons). To add one,
+// list it here and give it a sidebar and a main view in ui.tsx.
+export const spaces = [
+  { id: 'work', title: 'Work', icon: Briefcase },
+  { id: 'learn', title: 'Learn', icon: GraduationCap },
+] as const
+export type Space = (typeof spaces)[number]['id']
+const SPACE_KEY = 'vector.space'
+// The space open last time. Work for a new user, or after a space is removed.
+export function savedSpace(): Space {
+  const saved = localStorage.getItem(SPACE_KEY)
+  return spaces.find((s) => s.id === saved)?.id ?? 'work'
+}
+export function saveSpace(space: Space) {
+  localStorage.setItem(SPACE_KEY, space)
+}
+export function SpaceSwitch({ space, onChange }: { space: Space; onChange: (s: Space) => void }) {
+  return (
+    <div role="group" aria-label="Space" className="space-switch">
+      {spaces.map(({ id, title, icon: Icon }) => (
+        <button key={id} aria-pressed={space === id} onClick={() => onChange(id)}>
+          <Icon size={15} />
+          {title}
+        </button>
+      ))}
+    </div>
   )
 }
 

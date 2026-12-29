@@ -337,6 +337,42 @@ small,
 .project-tab .tab-close:hover {
   background: #ffffff1f;
 }
+.work-space {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.work-space[hidden] {
+  display: none;
+}
+.space-switch {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 3px;
+  flex-shrink: 0;
+  margin: 8px 2px 0;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.space-switch button {
+  justify-content: center;
+  color: var(--muted);
+  padding: 4px 8px;
+}
+.space-switch button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--fg);
+}
+@media (pointer: coarse) {
+  .space-switch button {
+    min-height: 40px;
+  }
+}
 .sidebar nav {
   margin: 9px 0 15px;
 }
@@ -1269,7 +1305,7 @@ small,
 .web .inputbox textarea {
   max-height: min(175px, calc(var(--visible-height, 100dvh) * 0.25));
 }
-.web main > .blank {
+.web .work-space > .blank {
   overflow-y: auto;
   justify-content: safe center;
 }

@@ -55,6 +55,8 @@ Captured errors and feedback reports become Backlog cards on the Vector Lab **Bo
 
 ## A tour of the code
 
+Vector has a second space, **Learn**: switch to it at the top of the sidebar and a tutor finds what you already know, maps the ideas to your goal and teaches them one at a time. See [docs/LEARN.md](docs/LEARN.md).
+
 For a guided walk through a message's path, read [docs/HOW-VECTOR-WORKS.md](docs/HOW-VECTOR-WORKS.md). Every addition follows [docs/DESIGN-STANDARD.md](docs/DESIGN-STANDARD.md): tool-call shapes, UI pieces, error handling, and the built-in Feedback system that sends reports to Vector Lab.
 
 - **UI** — React calls a small request and event interface in shared.ts. Electron exposes it from an isolated preload. The browser client uses same-origin requests and an event stream.

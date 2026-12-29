@@ -105,3 +105,15 @@ test('only the forty most recently updated incident groups are retained', (t) =>
   assert.equal(inbox.list()[0].source, 'version')
   assert.ok(!inbox.list().some((item) => item.source === 'read' && item.area === 'agent'))
 })
+
+test('Learn mode refusals are not defects, but an unreadable tutor reply is', (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const incidents = new Incidents(db)
+  incidents.record('desktop', 'learnAnswer', Error('You have already answered this question.'))
+  incidents.record('browser', 'learnCreate', Error('Your goal is too long. Keep it under 4,000 characters.'))
+  assert.equal(db.prepare('SELECT count(*) AS n FROM incidents').get()!.n, 0)
+  incidents.record('agent', 'learn', Error('The tutor’s reply could not be read. Try again.'))
+  const row = db.prepare('SELECT source, kind FROM incidents').get()!
+  assert.deepEqual({ ...row }, { source: 'learn', kind: 'Invalid tool reply or handoff' })
+})
