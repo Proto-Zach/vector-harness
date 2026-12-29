@@ -513,7 +513,7 @@ test('without handlers no job is claimed', async (t) => {
   assert.equal(s.site.ops('claim').length, 0)
 })
 
-test('jobs run one after another until none is left, then every five minutes', async (t) => {
+test('jobs run one after another until none is left, then every minute', async (t) => {
   const s = setup(t)
   let running = 0
   const seen: unknown[] = []
@@ -541,7 +541,7 @@ test('jobs run one after another until none is left, then every five minutes', a
     s.site.ops('claim').map((c) => c.input.started),
     [true, undefined, undefined],
   )
-  s.clock.now += 4 * 60_000
+  s.clock.now += 50_000
   await a.life.tick()
   assert.equal(s.site.ops('claim').length, 3)
   s.clock.now += 60_000

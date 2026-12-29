@@ -42,7 +42,7 @@ Everything is written to SQLite (`life_*` tables) before Vector acts on it, so t
 
 - **Changes** go into `life_outbox`, show at once, and are sent in order. They leave the outbox when the site has answered. A change may be sent twice after a crash, which the site's operations allow.
 - **Failures.** Offline and temporary errors are retried after 15 seconds, then less often, up to every 5 minutes. If the site says no, that change is dropped and the reason is shown. If it refuses the key, everything stops until it is connected again; waiting changes are kept.
-- **Jobs** run one at a time. An outcome is saved before it is reported. After a restart, saved outcomes go out first and are not run again. A job that was cut off is claimed again; the first claim says `started`, so the site releases it at once.
+- **Jobs** run one at a time. Vector asks for the next one every minute. An outcome is saved before it is reported. After a restart, saved outcomes go out first and are not run again. A job that was cut off is claimed again; the first claim says `started`, so the site releases it at once.
 - **Leases** last 20 minutes. A handler is stopped at 18. If a lease was lost anyway, the result is kept and used if the same job comes back.
 - **Quitting** doesn't ask about running jobs, because they resume.
 

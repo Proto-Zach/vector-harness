@@ -23,7 +23,7 @@ import type { Handler, JobContext } from './jobs.js'
 import type { LifeState } from './types.js'
 
 const minute = 60_000
-const pollEvery = 5 * minute
+const pollEvery = minute
 // The site leases a job for 20 minutes.
 const jobLimit = 18 * minute
 const backoff = (failures: number) => Math.min(5 * minute, 15_000 * 2 ** failures)
