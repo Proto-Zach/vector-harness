@@ -21,7 +21,7 @@
 // Requests (window.room.call). All work without an open project:
 //   learnList    {}                                     → LearnList
 //   learnGet     {lesson}                               → Lesson
-//   learnCreate  {goal, background?, material?, subject?, subjectName?, model} → Lesson
+//   learnCreate  {goal, background?, material? or pdf?, subject?, subjectName?, model} → Lesson
 //   learnAnswer  {lesson, question, answer: AnswerInput}
 //   learnAsk     {lesson, text}   a question to the tutor; does not advance.
 //                                 In the plan phase it asks for a changed plan.
@@ -53,6 +53,9 @@ export type Purpose = 'measure' | 'predict' | 'check' | 'problem'
 // Hints a problem can give before it is answered.
 export const maxHints = 3
 export const maxMaterial = 12000
+// Pages of a PDF one lesson may cover, and the characters on them together.
+export const maxPages = 60
+export const maxPdfText = 400000
 // A practice session covers at most this many concepts. Given more, it takes
 // the most due ones. It has 1 to maxProblems problems.
 export const maxTargets = 6
@@ -118,6 +121,10 @@ export type Entry =
   | { type: 'learner'; id: string; at: number; text: string; idea?: string }
   | Question
 
+// One page of a PDF, as text. n counts from the first page of the file.
+export type Page = { n: number; text: string }
+export type PdfInput = { name: string; pages: Page[] }
+
 export type Idea = {
   id: string
   title: string
@@ -127,6 +134,8 @@ export type Idea = {
   needs: string[]
   // Concepts from earlier lessons it builds on.
   builds?: string[]
+  // Pages of the lesson's PDF that cover it.
+  pages?: number[]
   state: 'todo' | 'current' | 'landed' | 'skipped'
 }
 export type LessonSummary = {
@@ -147,6 +156,8 @@ export type Lesson = LessonSummary & {
   background?: string
   // Text the lesson is about, such as a reply from a Work chat.
   material?: string
+  // The PDF the lesson is about. Its text stays in the main process.
+  pdf?: { name: string; from: number; to: number }
   model: string
   // What the tutor concluded the learner already holds, once measured.
   known?: string

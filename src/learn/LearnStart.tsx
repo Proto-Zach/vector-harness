@@ -4,6 +4,7 @@ import { ChevronDown, LoaderCircle } from 'lucide-react'
 import { ModelSelect } from '../ui-base.js'
 import { ErrorNote } from '../ui-kit.js'
 import { MaterialQuote, useModel } from './LearnParts.js'
+import { AddPdf, PdfCard, pagesProblem, type PdfChoice } from './LearnPdf.js'
 import { useAction, type LearnState } from './state.js'
 import { dropMaterial, pendingMaterial, watchMaterial } from './teach.js'
 import { maxMaterial } from './types.js'
@@ -13,32 +14,52 @@ const NEW = 'new'
 const empty = { goal: '', background: '', subject: '', name: '' }
 // Kept while the window is open, so looking at another lesson loses nothing.
 let saved = empty
+let savedPdf: PdfChoice | undefined
 
 export function LearnStart({ learn, compact }: { learn: LearnState; compact: boolean }) {
   const [form, setForm] = useState(saved)
   const [more, setMore] = useState(!!saved.background)
+  const [chosen, setChosen] = useState(savedPdf)
   const { model, choose, remember } = useModel()
   const material = useSyncExternalStore(watchMaterial, pendingMaterial)
+  // Text sent here from Work takes the PDF's place until it is removed.
+  const pdf = material ? undefined : chosen
+  const choosePdf = (next: PdfChoice | undefined) => {
+    if (chosen && next?.pdf !== chosen.pdf) chosen.pdf.close()
+    setChosen((savedPdf = next))
+  }
+  const [read, setRead] = useState(0)
   const { busy, error, run } = useAction()
   const change = (part: Partial<typeof form>) => setForm((saved = { ...form, ...part }))
   const demo = model?.provider === 'demo'
   const subjects = learn.list?.subjects || []
   const subject = subjects.some((s) => s.id === form.subject) || form.subject === NEW ? form.subject : ''
-  const goal = form.goal.trim() || (material ? 'Understand this: ' + material.label : '')
+  const goal =
+    form.goal.trim() ||
+    (material
+      ? 'Understand this: ' + material.label
+      : pdf
+        ? `Understand ${pdf.pdf.name}${pdf.pdf.count > 1 ? `, pages ${pdf.from} to ${pdf.to}` : ''}`
+        : '')
+  const ready = !!goal && !!model && !(pdf && pagesProblem(pdf))
   const start = () =>
-    goal &&
+    ready &&
     model &&
     run('start', async () => {
+      setRead(0)
+      const pages = pdf && (await pdf.pdf.read(Number(pdf.from), Number(pdf.to), setRead))
       const background = more && form.background.trim()
       await learn.create('learnCreate', {
         goal,
         model: model.id,
         ...(background && { background }),
         ...(material && { material: material.text }),
+        ...(pdf && { pdf: { name: pdf.pdf.name, pages } }),
         ...(subject === NEW ? form.name.trim() && { subjectName: form.name.trim() } : subject && { subject }),
       })
       remember()
       saved = empty
+      if (pdf) choosePdf(undefined)
       // Unless something else was sent here meanwhile.
       if (pendingMaterial() === material) dropMaterial()
     })
@@ -71,6 +92,7 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
             onRemove={dropMaterial}
           />
         )}
+        {pdf && <PdfCard choice={pdf} onChange={choosePdf} onRemove={() => choosePdf(undefined)} />}
         <textarea
           aria-labelledby="learn-goal"
           // On a phone this would open the keyboard over the page.
@@ -79,11 +101,14 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
           placeholder={
             material
               ? 'What about this do you want to understand? Leave it empty for all of it.'
-              : 'For example: why a wing makes lift, well enough to explain it to a friend'
+              : pdf
+                ? 'What in these pages do you want to understand? Leave it empty for all of it.'
+                : 'For example: why a wing makes lift, well enough to explain it to a friend'
           }
           value={form.goal}
           onChange={(e) => change({ goal: e.target.value })}
         />
+        {!material && !pdf && <AddPdf onAdd={choosePdf} />}
         <div>
           <button className="learn-quiet" aria-expanded={more} onClick={() => setMore(!more)}>
             <ChevronDown size={14} className={more ? undefined : 'closed'} />
@@ -129,9 +154,11 @@ export function LearnStart({ learn, compact }: { learn: LearnState; compact: boo
         {demo && <small>The demo model gives an offline sample lesson, whatever you ask.</small>}
         {(error || learn.error) && <ErrorNote>{error || learn.error}</ErrorNote>}
         <div className="learn-actions">
-          <button className="primary" disabled={!goal || !model || !!busy} title="Ctrl+Enter" onClick={start}>
+          <button className="primary" disabled={!ready || !!busy} title="Ctrl+Enter" onClick={start}>
             {busy && <LoaderCircle className="loader" size={15} />}
-            Start lesson
+            {busy && pdf && read < Number(pdf.to) - Number(pdf.from) + 1
+              ? `Reading page ${Number(pdf.from) + read}…`
+              : 'Start lesson'}
           </button>
         </div>
       </div>

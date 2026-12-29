@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Check,
   Dumbbell,
+  FileText,
   LoaderCircle,
   Network,
   Pencil,
@@ -21,6 +22,7 @@ import { MaterialQuote, Standing, StrengthIcon } from './LearnParts.js'
 import { choosePractice } from './LearnPractice.js'
 import { AnsweredCard, QuestionCard } from './LearnQuestion.js'
 import { openQuestion, timeline } from './layout.js'
+import { pageRanges } from './pages.js'
 import { useAction, type LearnState } from './state.js'
 import type { Concept, Entry, Lesson, Phase, Question } from './types.js'
 
@@ -563,6 +565,19 @@ function Goal({ lesson }: { lesson: Lesson }) {
   return (
     <div className="learn-goal">
       {lesson.material && <MaterialQuote title="What this lesson is about" text={lesson.material} />}
+      {lesson.pdf && (
+        <p className="learn-source">
+          <FileText size={14} />
+          <span>
+            {lesson.pdf.name}
+            <small>
+              {lesson.pdf.from === lesson.pdf.to
+                ? `Page ${lesson.pdf.from}`
+                : `Pages ${lesson.pdf.from} to ${lesson.pdf.to}`}
+            </small>
+          </span>
+        </p>
+      )}
       <small>Your goal</small>
       <p>{lesson.goal}</p>
       {lesson.background && <small>You already know: {lesson.background}</small>}
@@ -573,10 +588,12 @@ function Goal({ lesson }: { lesson: Lesson }) {
 function IdeaHeading({ lesson, id }: { lesson: Lesson; id: string }) {
   const index = lesson.ideas.findIndex((i) => i.id === id)
   if (index < 0) return null
+  const { pages } = lesson.ideas[index]
   return (
     <div className="learn-idea">
       <small>
         Idea {index + 1} of {lesson.ideas.length}
+        {pages?.length ? `, from ${pages.length > 1 ? 'pages' : 'page'} ${pageRanges(pages)}` : ''}
       </small>
       <h2>{lesson.ideas[index].title}</h2>
     </div>
