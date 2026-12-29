@@ -11,6 +11,7 @@ The site can't reach this PC, so Vector always calls: `POST <site>/api/life/<op>
 | `src/life/types.ts` | The contract between the window and the main process. |
 | `src/life/service.ts` | `Life`: the connection, the saved Today, unsent changes and the job runner. |
 | `src/life/jobs.ts` | The job handlers, by kind. |
+| `src/life/social.ts` | `social.rank`: orders the week's events. The site makes the suggestion itself and copes without this. |
 | `src/life/LifeUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `time.ts` handles the site's time zone. |
 
 - **The key** is pasted once in the desktop app and stored encrypted with Electron's `safeStorage`. It never goes back to a window and is only sent to the address it was saved with, which must be https (or this PC). Redirects are errors. A paired browser can use Life but not connect or disconnect it.

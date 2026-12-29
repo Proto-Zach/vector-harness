@@ -2,6 +2,7 @@
 // handler to `handlers`; service.ts claims, runs and reports. docs/LIFE.md has
 // the rules a handler must follow to survive a restart.
 import type { Input, Job, Op, Output } from './contract.js'
+import { rankEvents } from './social.js'
 
 export type JobContext = {
   // Aborts when Vector quits, or 18 minutes after the job was claimed.
@@ -17,4 +18,6 @@ export type JobContext = {
 // gets the message and decides whether to offer the job again.
 export type Handler = { run: (job: Job, ctx: JobContext) => Promise<Record<string, unknown> | void> }
 
-export const handlers: Record<string, Handler> = {}
+export const handlers: Record<string, Handler> = {
+  'social.rank': rankEvents,
+}
