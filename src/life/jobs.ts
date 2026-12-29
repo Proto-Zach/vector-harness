@@ -3,6 +3,7 @@
 // the rules a handler must follow to survive a restart.
 import type { z } from 'zod'
 import type { Input, Job, Op, Output } from './contract.js'
+import { dietMenu } from './diet.js'
 import { rankEvents } from './social.js'
 
 export type JobContext = {
@@ -22,5 +23,6 @@ export type JobContext = {
 export type Handler = { run: (job: Job, ctx: JobContext) => Promise<Record<string, unknown> | void> }
 
 export const handlers: Record<string, Handler> = {
+  'diet.menu': dietMenu,
   'social.rank': rankEvents,
 }
