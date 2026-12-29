@@ -44,12 +44,15 @@ import {
   maxProblems,
   maxTargets,
   maxMaterial,
+  maxPages,
+  maxPdfText,
   type Entry,
   type Idea,
   type KnowledgeMap,
   type LearnList,
   type Lesson,
   type LessonSummary,
+  type Page,
   type Subject,
 } from './types.js'
 
@@ -68,6 +71,24 @@ const inputs = {
     goal: some('Your goal', 4000, 'Write what you want to understand first.'),
     background: text('Your background', 4000).optional(),
     material: text('The material', maxMaterial).optional(),
+    pdf: z
+      .object({
+        name: some('The file name', 300, 'The PDF needs a name.'),
+        pages: z
+          .array(z.object({ n: z.number().int().min(1), text: z.string() }))
+          .min(1, 'Choose at least one page.')
+          .max(maxPages, `Choose at most ${maxPages} pages for one lesson.`)
+          .refine(
+            (pages) => pages.every((p, i) => !i || p.n === pages[i - 1].n + 1),
+            'The pages are out of order.',
+          )
+          .refine(
+            (pages) => pages.reduce((sum, p) => sum + p.text.length, 0) <= maxPdfText,
+            'There is too much text on these pages for one lesson. Choose fewer pages.',
+          )
+          .refine((pages) => pages.some((p) => p.text.trim()), 'There is no text on these pages.'),
+      })
+      .optional(),
     subject: id.optional(),
     subjectName: text('The subject name', 100).optional(),
     model: z.string().min(1).max(512),
@@ -143,6 +164,7 @@ function publicLesson(l: Stored): Lesson {
     goal: l.goal,
     background: l.background,
     material: l.material,
+    pdf: l.pdf,
     model: l.model,
     known: l.known,
     ideas: l.ideas,
@@ -274,6 +296,7 @@ export class Learn {
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS learn_subjects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS learn_lessons(id TEXT PRIMARY KEY, subject TEXT NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS learn_pdfs(lesson TEXT PRIMARY KEY, pages TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS learn_concepts(id TEXT PRIMARY KEY, subject TEXT NOT NULL, learned INTEGER NOT NULL, body TEXT NOT NULL)`)
     for (const l of this.lessons()) {
       const old = !l.kind
@@ -339,6 +362,11 @@ export class Learn {
       this.db.exec('ROLLBACK')
       throw error
     }
+  }
+  // Kept apart from the lesson, which is read again for every list.
+  private pages(l: Stored): Page[] {
+    const row = l.pdf && this.db.prepare('SELECT pages FROM learn_pdfs WHERE lesson=?').get(l.id)
+    return row ? JSON.parse(String(row.pages)) : []
   }
   private concepts(): StoredConcept[] {
     return this.db
@@ -466,7 +494,7 @@ export class Learn {
       if (!this.closed) this.opts.usage(m, r)
     }
     const known = l.practice ? [] : relevant(l, this.concepts())
-    const base = buildPrompt(l, step, historyBudget(m), known)
+    const base = buildPrompt(l, step, historyBudget(m), known, this.pages(l))
     // What k1, k2 and so on mean in this prompt.
     const names = (l.practice?.targets ?? shownConcepts(l, step, known)).map((c) => c.id)
     // Only these steps keep the prose, so only these show it being written.
@@ -525,6 +553,7 @@ export class Learn {
           goal: d.goal,
           ...(d.background ? { background: d.background } : {}),
           ...(d.material ? { material: d.material } : {}),
+          ...(d.pdf ? { pdf: { name: d.pdf.name, from: d.pdf.pages[0].n, to: d.pdf.pages.at(-1)!.n } } : {}),
           model,
           ideas: [],
           entries: [],
@@ -532,6 +561,8 @@ export class Learn {
           created: now,
           updated: now,
         }
+        if (d.pdf)
+          this.db.prepare('INSERT INTO learn_pdfs VALUES(?,?)').run(l.id, JSON.stringify(d.pdf.pages))
         this.start(l, 'measure')
         return publicLesson(l)
       }
@@ -631,6 +662,7 @@ export class Learn {
         this.running.delete(l.id)
         call?.abort()
         this.db.prepare('DELETE FROM learn_lessons WHERE id=?').run(l.id)
+        this.db.prepare('DELETE FROM learn_pdfs WHERE lesson=?').run(l.id)
         this.tidy(l.subject)
         this.opts.notify(null)
         return

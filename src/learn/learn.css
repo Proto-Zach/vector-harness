@@ -800,6 +800,57 @@
   margin-bottom: 14px;
 }
 
+/* PDFs */
+.learn-add-pdf {
+  border-radius: var(--radius);
+}
+.learn-add-pdf[data-over] {
+  outline: 1px dashed var(--accent);
+  outline-offset: 4px;
+}
+.learn-start .learn-add-pdf + div {
+  margin-top: -14px;
+}
+.learn-pdf-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 4px 0 6px;
+}
+.learn-pdf-pages .learn-field {
+  color: var(--muted);
+  font-size: 13px;
+}
+.learn-pdf-pages input {
+  width: 96px;
+}
+.learn-pdf-part {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.learn-pdf-part select {
+  width: 100%;
+  min-width: 0;
+}
+.learn-pdf-problem {
+  color: var(--warn);
+}
+.learn-source {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+.learn-source svg {
+  flex: none;
+  color: var(--muted);
+  transform: translateY(2px);
+}
+.learn-source small {
+  display: block;
+}
+
 /* How well an idea is held: always an icon and words, never color alone. */
 .learn .learn-strength {
   color: var(--muted);
