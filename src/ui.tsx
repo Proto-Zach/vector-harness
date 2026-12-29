@@ -39,12 +39,14 @@ import {
   ProjectIcon,
   savedSpace,
   saveSpace,
+  spaces,
   SpaceSwitch,
   type Space,
   type Tab,
   type Modal,
 } from './ui-base.js'
 import { LearnMain, LearnSidebar, useLearn } from './learn/LearnUI.js'
+import { LifeMain, LifeSidebar, useLife } from './life/LifeUI.js'
 import { Chat } from './ui-chat.js'
 import { Dialogs, browser, onGuide, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
@@ -97,8 +99,9 @@ function App() {
     dock = useRef<WorkspaceHandle | null>(null),
     queued = useRef<{ kind: string; state?: { url: string } } | null>(null)
   const [space, setSpace] = useState<Space>(savedSpace)
-  const learning = space === 'learn'
-  const learn = useLearn(learning)
+  const working = space === 'work'
+  const learn = useLearn(space === 'learn')
+  const life = useLife(space === 'life')
   const switchSpace = (next: Space) => {
     saveSpace(next)
     setMenu(false)
@@ -122,8 +125,8 @@ function App() {
     setModal({ name, id })
   }
   const go = (next: Tab, id?: string) => {
-    // Anything that opens Work content (search, an approval) leaves Learn.
-    if (learning) switchSpace('work')
+    // Anything that opens Work content (search, an approval) leaves the other spaces.
+    if (!working) switchSpace('work')
     if (drawer) sidebar(false)
     showWorkspace(next !== 'Threads' || id !== p?.threads[0]?.id)
     if (next === 'Threads') {
@@ -140,7 +143,7 @@ function App() {
   }
   // The guide in a browser panel of the open project's workspace.
   const openGuide = () => {
-    if (learning) switchSpace('work')
+    if (!working) switchSpace('work')
     if (drawer) sidebar(false)
     setMenu(false)
     setModal({ name: '', id: '' })
@@ -237,7 +240,8 @@ function App() {
       if (
         !evt.thread.startsWith('tool:') &&
         !evt.thread.startsWith('browser:') &&
-        !evt.thread.startsWith('learn:')
+        !evt.thread.startsWith('learn:') &&
+        evt.thread !== 'life'
       )
         setStream((prev) => {
           // A command's output streams under its own key so it never reads as the agent talking.
@@ -280,13 +284,15 @@ function App() {
       if (k === 'k' || k === 'n' || k === 'b') {
         e.preventDefault()
         if (k === 'b') sidebar((a) => !a)
-        else if (learning && k === 'n') learn.open('')
-        else dialog(k === 'k' ? 'search' : 'create')
+        else if (k === 'k') dialog('search')
+        else if (working) dialog('create')
+        // Life has nothing to create by hand.
+        else if (space === 'learn') learn.open('')
       }
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [mod, drawer, learning, learn.open])
+  }, [mod, drawer, space, learn.open])
   // Browser panels are native views drawn above the page; hide them while a
   // dialog or menu would sit underneath.
   useEffect(() => {
@@ -295,10 +301,10 @@ function App() {
   useEffect(() => {
     recordView({ tab, dialog: mod.name || undefined })
   }, [tab, mod.name])
-  // Work stays mounted behind Learn, so its native views must hide too.
+  // Work stays mounted behind the other spaces, so its native views must hide too.
   useEffect(() => {
-    suspendViews('learn', learning)
-  }, [learning])
+    suspendViews('space', !working)
+  }, [working])
   useEffect(() => {
     suspendViews('menu', menu)
   }, [menu])
@@ -389,8 +395,10 @@ function App() {
                 {sideToggle}
               </div>
               <SpaceSwitch space={space} onChange={switchSpace} />
-              {learning ? (
+              {space === 'learn' ? (
                 <LearnSidebar learn={learn} onNavigate={() => drawer && sidebar(false)} />
+              ) : space === 'life' ? (
+                <LifeSidebar life={life} onNavigate={() => drawer && sidebar(false)} />
               ) : (
                 <>
                   <nav>
@@ -467,7 +475,7 @@ function App() {
                 <IconBtn title="Modules" onClick={() => dialog('modules')}>
                   <Puzzle size={16} />
                 </IconBtn>
-                {p && !learning && (
+                {p && working && (
                   <IconBtn title="Project settings" onClick={() => dialog('settings')}>
                     <Settings size={16} />
                   </IconBtn>
@@ -486,8 +494,8 @@ function App() {
         <main className="grow stack" inert={drawer && side}>
           <div className="chrome" id="mainbar">
             {(!side || drawer) && sideToggle}
-            {learning ? (
-              <span className="identity grow">Learn</span>
+            {!working ? (
+              <span className="identity grow">{spaces.find((s) => s.id === space)!.title}</span>
             ) : compact && p ? (
               <div role="group" aria-label="Project panes" className="pane-switch">
                 <button
@@ -574,8 +582,9 @@ function App() {
               </IconBtn>
             )}
           </div>
-          {learning && <LearnMain learn={learn} compact={compact} />}
-          <div className="work-space" hidden={learning}>
+          {space === 'learn' && <LearnMain learn={learn} compact={compact} />}
+          {space === 'life' && <LifeMain life={life} compact={compact} />}
+          <div className="work-space" hidden={!working}>
             {!p ? (
               <div className="blank" style={{ minHeight: 0, flex: 1 }}>
                 <div className="brand">
