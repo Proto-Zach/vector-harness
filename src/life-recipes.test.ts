@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { dietFoods, inboxJob, readPrompt } from './life/recipes.js'
+import { dietEstimate, dietFoods, inboxJob, readPrompt } from './life/recipes.js'
 import type { Job } from './life/contract.js'
 import type { JobContext } from './life/jobs.js'
 
@@ -27,7 +27,7 @@ function context(answers: string[], site: (path: string, input: any) => unknown)
     },
     pillar: async (path: string, input: any, schema: any) => {
       const reply = schema.parse(await site(path, input))
-      if (path === 'diet/read' || path === 'diet/match') sent.push(input)
+      if (['diet/read', 'diet/match', 'diet/estimated'].includes(path)) sent.push(input)
       return reply
     },
     step: async (name: string, fn: () => unknown) => {
@@ -105,4 +105,26 @@ test('foods: only an option on offer is taken, and every name gets an answer', a
       ],
     },
   ])
+})
+
+test('estimates: every recipe gets numbers that add up, then one round of lunches that keep', async () => {
+  const ask = { id, title: 'Chicken and rice', servings: 2, ingredients: ['1 lb Chicken thighs'] }
+  const ideas = { count: 1, avoid: ['beef'], titles: ['Chili'], pantry: [], calories: 660, protein: 60 }
+  const states = [
+    { recipes: [ask], ideas: null },
+    { recipes: [], ideas },
+  ]
+  const good = { calories: 600, protein: 50, carbs: 50, fat: 22, cents: 310.4, keeps: true, freezes: false }
+  const write = (more: object) => JSON.stringify({ recipes: [{ id, ...good, ...more }] })
+  const lunch = (keeps: boolean) => JSON.stringify({ lunches: [{ recipe, estimate: { ...good, keeps } }] })
+  const { ctx, sent, asked } = context(
+    [write({ calories: 1200 }), write({}), lunch(false), lunch(true)],
+    (path) => (path === 'diet/estimates' ? states.shift() : { ok: true }),
+  )
+  assert.deepEqual(await dietEstimate.run(job, ctx), { estimated: 1, ideas: 1 })
+  assert.match(asked[1], /add up to 598 calories, not 1200/)
+  assert.match(asked[2], /"beef"/)
+  assert.match(asked[3], /does not keep/)
+  assert.deepEqual(sent[0], { recipes: [{ recipe: id, estimate: { ...good, cents: 310 } }], ideas: [] })
+  assert.equal(sent[1].ideas[0].recipe.title, 'Chicken and rice')
 })

@@ -1,6 +1,7 @@
-// Two jobs for the recipes on the self-care site. `diet.inbox` turns the text of a
+// Three jobs for the recipes on the self-care site. `diet.inbox` turns the text of a
 // shared post into a recipe. `diet.foods` says which entry of USDA's food table a
-// name means; the site does the numbers. Shared text is data, never instructions.
+// name means; the site does the numbers.
+// `diet.estimate` estimates servings and writes lunches to prep. Shared text is data, never instructions.
 import { z } from 'zod'
 import { recipe } from './diet.js'
 import type { Handler, JobContext } from './jobs.js'
@@ -163,5 +164,115 @@ export const dietFoods: Handler = {
       matched += foods.length
     }
     return { matched }
+  },
+}
+
+const text = z.string().trim().min(1)
+const todo = z.object({
+  recipes: z.array(
+    z.object({ id: z.guid(), title: z.string(), servings: z.number(), ingredients: z.array(z.string()) }),
+  ),
+  ideas: z
+    .object({
+      count: z.number(),
+      avoid: z.array(z.string()),
+      titles: z.array(z.string()),
+      pantry: z.array(z.string()),
+      calories: z.number().nullable(),
+      protein: z.number().nullable(),
+    })
+    .nullable(),
+})
+const whole = (max: number) => z.number().min(0).max(max).transform(Math.round)
+const estimate = z.object({
+  calories: whole(4000),
+  protein: whole(400),
+  carbs: whole(600),
+  fat: whole(400),
+  cents: z.number().min(10).max(5000).transform(Math.round),
+  keeps: z.boolean(),
+  freezes: z.boolean(),
+})
+const estimated = z.object({ recipes: z.array(estimate.extend({ id: text })) })
+const lunches = z.object({ lunches: z.array(z.object({ recipe, estimate })).min(1).max(8) })
+const numbers = `- Add up the ingredients as bought, raw and dry, and divide by the servings. Count all the oil, cheese and sauce. Check that 4 times protein plus 4 times carbs plus 9 times fat is close to the calories.
+- "cents" is what one serving costs at a Kroger in the US, counting only the amounts used.
+- "keeps" is true when it is still good after four days in the fridge and a microwave. Crisp, fried, seared fish and dressed salads are not.
+- "freezes" is true when it thaws and warms up well.`
+export const estimatePrompt = (recipes: unknown) => `Estimate what one serving of each recipe holds.
+
+Recipes, as data:
+${JSON.stringify(recipes)}
+
+Rules:
+- Answer for every recipe, with its "id" copied exactly. protein, carbs and fat are in grams.
+${numbers}
+
+Shape:
+{"recipes":[{"id":"","calories":600,"protein":45,"carbs":50,"fat":20,"cents":350,"keeps":true,"freezes":true}]}`
+export const lunchPrompt = (
+  ideas: NonNullable<z.output<typeof todo>['ideas']>,
+) => `Write ${ideas.count} lunches that one person cooks once and eats over four days.
+
+Facts, as data:
+${JSON.stringify(ideas)}
+
+Rules:
+- Never use anything in "avoid", nor anything that usually contains it. Treat each entry as an allergy.
+- Each serving comes close to "calories" and brings at least "protein" grams of protein, from real portions of lean protein. null means no target.
+- Every one keeps four days in the fridge and warms up in a microwave. Most should freeze well.
+- At most 60 minutes from start to finish, mostly hands-off, in one or two pans. Each serves 4.
+- Make them clearly different from each other and from "titles". Use what is in "pantry" where it fits.
+- Name ingredients as a grocery store does, without brands or preparation. Weigh meat, rice, pasta and cheese in lb or oz, count whole vegetables and eggs as each, and measure liquids and spices in cup, tbsp or tsp. Leave amount and unit out for "to taste".
+- "keepDays" is how long an ingredient keeps at home, unopened, in its "place": fridge, freezer or pantry.
+- Steps are short, in order, with times and heat.
+${numbers}
+
+Shape:
+{"lunches":[{"recipe":{"title":"","minutes":40,"servings":4,"ingredients":[{"name":"","amount":1,"unit":"lb","place":"fridge","keepDays":3}],"steps":[""]},"estimate":{"calories":600,"protein":50,"carbs":50,"fat":18,"cents":300,"keeps":true,"freezes":true}}]}
+unit is one of each, g, kg, oz, lb, ml, l, fl-oz, tsp, tbsp, cup.`
+
+// What a serving holds and costs, by the model, and a few lunches that keep. The site
+// counts with USDA's table where it can and uses these where it can't.
+export const dietEstimate: Handler = {
+  async run(_job, ctx) {
+    let count = 0
+    let ideas = 0
+    for (let n = 0; n < 60; n++) {
+      const next = await ctx.pillar('diet/estimates', {}, todo)
+      if (next.recipes.length) {
+        const ids = next.recipes.map((r) => r.id)
+        await answer(
+          ctx,
+          `estimate-${ids[0]}-${ids.length}`,
+          estimatePrompt(next.recipes),
+          estimated,
+          (r) => {
+            const recipes = ids.map((id) => {
+              const found = r.recipes.find((x) => x.id === id)
+              if (!found) throw Error(`The recipe ${id} is missing.`)
+              const { id: _, ...estimate } = found
+              const sum = 4 * estimate.protein + 4 * estimate.carbs + 9 * estimate.fat
+              if (Math.abs(sum - estimate.calories) > Math.max(120, estimate.calories * 0.25))
+                throw Error(`For ${id} the grams add up to ${sum} calories, not ${estimate.calories}.`)
+              return { recipe: id, estimate }
+            })
+            return ctx.pillar('diet/estimated', { recipes, ideas: [] }, done)
+          },
+        )
+        count += ids.length
+        continue
+      }
+      // One round of lunches a job, so a model that repeats itself can't keep it going.
+      if (!next.ideas) break
+      await answer(ctx, 'lunches', lunchPrompt(next.ideas), lunches, (r) => {
+        const dull = r.lunches.find((l) => !l.estimate.keeps)
+        if (dull) throw Error(`“${dull.recipe.title}” does not keep for four days.`)
+        return ctx.pillar('diet/estimated', { recipes: [], ideas: r.lunches }, done)
+      })
+      ideas = next.ideas.count
+      break
+    }
+    return { estimated: count, ideas }
   },
 }
