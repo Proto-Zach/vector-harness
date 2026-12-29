@@ -15,6 +15,8 @@ Learn is Vector's second space, next to Work. Switch between them at the top of 
 
 The tutor can put a graph or a sketch in an explanation, a question or a summary. Pointing at a graph shows the value of each curve there. Drawings are kept out of options, hints and answer keys.
 
+In an explanation it can also give the learner a demo: a sketch or graph with up to three sliders, and a play button when time is part of it.
+
 ## Lessons from a PDF
 
 "Learn from a PDF" on the start view takes a chapter from the PDF's bookmarks or any range of up to 60 pages. The plan notes which pages each idea comes from, and explanations name the page they rest on. Only text is read: figures are not seen, and a scan has no text to read.
@@ -45,6 +47,7 @@ Every agent reply in Work has a "Teach me this" button. It opens Learn with the 
 | `src/learn/drawing.ts`                             | Reads and checks graphs and sketches. `LearnDrawing.tsx` draws them.             |
 | `src/learn/pdf.ts`                                 | Reads a PDF's text and bookmarks in the window. `LearnPdf.tsx` picks its pages.  |
 | `src/learn/pages.ts`                               | Chooses the pages a step needs and writes them into the prompt.                  |
+| `src/learn/demos.ts`                               | Reads and checks demos. `LearnDemo.tsx` runs them.                               |
 | `src/learn/practice.ts`                            | Practice prompts, reply checks and outcomes.                                     |
 | `src/learn/cards.ts`                               | When a flashcard comes back. `LearnCards.tsx` is the view.                       |
 | `src/learn/concepts.ts`                            | Strength, due dates and the links between concepts.                              |
@@ -63,6 +66,7 @@ Decisions worth knowing before changing it:
 - **The window reads the PDF**, with pdf.js, and sends only the text of the chosen pages. The file is not stored. The text has its own table and goes with its lesson.
 - **Planning sees every chosen page, teaching only the pages an idea is about.** Pages too long for the prompt keep their start. Without page numbers from the plan, the pages that share the most telling words are used (`pages.ts`).
 - **Flashcards don't change how strong an idea is.** Remembering a sentence isn't using an idea, so only practice counts. Taking an idea off the map deletes its cards; deleting a lesson keeps them.
+- **A demo is formulas, not a program.** Each slider position fills in plain numbers, and the result goes through the same readers as any other drawing. Before the learner sees it, it is tried at the start and both ends of every slider.
 - **Math is rendered as MathML**, so no KaTeX fonts or styles are shipped.
 - **Work stays mounted while Learn is open**, so drafts, panels and running agents are untouched.
 

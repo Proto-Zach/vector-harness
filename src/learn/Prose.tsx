@@ -9,7 +9,7 @@ import katex from 'rehype-katex'
 import { LoaderCircle } from 'lucide-react'
 import { useRoom } from '../ui-base.js'
 import { Drawing } from './LearnDrawing.js'
-import { settle } from './drawing.js'
+import { settle, type Block } from './drawing.js'
 
 // Many models write \( \) and \[ \] whatever they are told; remark-math only
 // knows dollars. A formula alone on its line gets the block form, so it is drawn
@@ -60,9 +60,9 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
           ),
           pre: ({ children }) => {
             const code = (children as ReactElement<{ className?: string; children?: unknown }>)?.props
-            const kind = /\blanguage-(svg|graph)\b/i.exec(code?.className ?? '')?.[1].toLowerCase()
+            const kind = /\blanguage-(svg|graph|demo)\b/i.exec(code?.className ?? '')?.[1].toLowerCase()
             return kind ? (
-              <Drawing kind={kind as 'svg' | 'graph'} source={String(code.children ?? '')} />
+              <Drawing kind={kind as Block['kind']} source={String(code.children ?? '')} />
             ) : (
               <pre>{children}</pre>
             )

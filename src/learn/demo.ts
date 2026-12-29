@@ -86,14 +86,17 @@ Put in the two wavelengths you know:
 
 $$\\left(\\frac{650}{450}\\right)^4 \\approx 4.4$$
 
-So air scatters blue light about four times as strongly as red. Most red light carries straight on. The curve shows how steeply that falls:
+So air scatters blue light about four times as strongly as red. Most red light carries straight on. Move the slider from red toward violet and watch how steeply it climbs:
 
-\`\`\`graph
-title: How strongly air scatters each wavelength, compared with red
+\`\`\`demo
+title: How strongly air scatters light of each wavelength, compared with red
+slider Wavelength (nm) w: 400 to 700, start 650, step 10
+let s: (650/w)^4
+show Times as strong as red: s
 x: Wavelength (nm), 400 to 700
 y: Scattering, 0 to 8
 curve Scattering: (650/x)^4
-points Your two colors: (450, 4.35) (650, 1)
+points Your light: (w, s)
 \`\`\``,
     check: `@@question choice
 Light with a wavelength of 400 nm and light of 800 nm cross the same clean air. How does their scattering compare?

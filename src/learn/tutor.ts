@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { clip } from '../turn-runner.js'
 import type { Outcome } from './concepts.js'
-import { checkDrawings, describeDrawings, replaceDrawings } from './drawing.js'
+import { checkDrawings, describeDrawings, drawingsIn, replaceDrawings } from './drawing.js'
 import {
   checkHint,
   checkPractice,
@@ -206,6 +206,8 @@ export function parseReply(text: string, learned: string[] = [], pdf?: Lesson['p
 
   const limit = (name: string, value: string, max: number) => {
     reply.drawings.push(...checkDrawings(value))
+    if (name === 'The question' && drawingsIn(value).some((d) => d.kind === 'demo'))
+      reply.drawings.push('A demo can’t be part of a question. Leave it out, or use a graph or an svg block.')
     if (replaceDrawings(value, () => '').length > max)
       problem(`${name} is too long. Keep it under ${max} characters.`)
     return value
@@ -401,7 +403,7 @@ function checkCards(l: Stored, cards: NonNullable<Reply['cards']>): string[] {
       found.push(`${name} is for "${idea}", which is not one of the ideas to cover.`)
     if (!front || !back) found.push(`${name} needs both a question and a @@back.`)
     if (front.length > maxFront || back.length > maxBack) found.push(`${name} is too long.`)
-    if (/^\s*(?:```|~~~)\s*(?:svg|graph)/m.test(front + '\n' + back))
+    if (/^\s*(?:```|~~~)\s*(?:svg|graph|demo)/m.test(front + '\n' + back))
       found.push(`${name} has a drawing. Use words.`)
   }
   for (const idea of wanted) {
@@ -534,7 +536,7 @@ Questions
 - Never give away or hint at a question's answer in @@say or in the question itself.
 
 Drawings
-A drawing may stand in @@say, @@summary or a question's text, never in an option, @@why or a hint. Draw when the point is a shape, a position, a motion, forces, how parts connect, or how one quantity changes with another, and words alone would leave them picturing it. One is enough, and plain ideas need none. Refer to it in the text around it. In a question it must not give the answer away. There are two kinds, each in its own fenced block:
+A drawing may stand in @@say, @@summary or a question's text, never in an option, @@why or a hint. Draw when the point is a shape, a position, a motion, forces, how parts connect, or how one quantity changes with another, and words alone would leave them picturing it. One is enough, and plain ideas need none. Refer to it in the text around it. In a question it must not give the answer away. There are three kinds, each in its own fenced block:
 \`\`\`graph
 title: What it shows, in one sentence
 x: Time (s), 0 to 10
@@ -548,6 +550,15 @@ A graph has up to 4 curves and point sets. A formula uses x, numbers, + - * / ^,
 <svg viewBox="0 0 480 280"><title>What it shows, in one sentence</title>...</svg>
 \`\`\`
 A sketch uses only g, path, line, polyline, polygon, rect, circle, ellipse, text and tspan. Keep it 480 wide and at most 340 high, with few parts and short labels at font-size 16. Work out the positions so that no label touches another label or a line. Colors are the words ink, soft, faint, blue, orange, green and yellow, on a dark background; use one for each thing it stands for. marker-end="arrow" gives a line an arrowhead.
+\`\`\`demo
+title: What it shows, in one sentence
+slider Mass (kg) m: 1 to 10, start 2, step 0.5
+play Time (s) t: 0 to 6
+let w: sqrt(20/m)
+show Period (s): 2*pi/w
+<svg viewBox="0 0 480 200"><line x1="20" y1="100" x2="{220+80*cos(w*t)}" y2="100" stroke="soft"/><circle cx="{240+80*cos(w*t)}" cy="100" r="{12+2*m}" fill="blue"/></svg>
+\`\`\`
+A demo is a sketch, the lines of a graph, or both, that the learner changes with 1 to 3 sliders. Use one in @@say, never in a question, when playing with a cause and seeing its effect teaches more than a still picture. In the text, say what to try and what to watch for, and explain what they will see. The word before each colon is the name for formulas: m, t and w here. A formula may use only names from lines above it, and in a sketch it stands in braces, in numbers and labels alike. play is optional: a time that runs when they press a button. let and show are optional. Write formulas that hold for every slider position, keep everything inside the picture at both ends of each slider, and make the change easy to see. A graph in a demo needs a range on both axes, such as "y: Speed (m/s), 0 to 5", that fits both ends.
 
 Reply format
 Reply in plain text made of tagged sections, never JSON. A tag starts a line with @@ and its content follows on the next lines. Write nothing outside the sections, and use only the tags the step asks for. Ids such as k1 are for you: call an idea by its title when you write to the learner. A question looks like this:
@@ -705,7 +716,11 @@ They have just answered the prediction question shown under "Answer to respond t
 
 Reply with:
 ${head}@@say
-The explanation, about 60 to 180 words. Start from what they predicted and any reasoning they gave, then lead step by step to the claim. Teach only this idea.
+The explanation, about 60 to 180 words. Start from what they predicted and any reasoning they gave, then lead step by step to the claim. Teach only this idea.${
+        l.entries.some((e) => e.type === 'tutor' && drawingsIn(e.text).length)
+          ? ''
+          : ' This lesson has no drawing yet. If this idea is about something that moves, has a shape or depends on a quantity, include one: a demo if changing something shows the cause, otherwise a graph or a sketch.'
+      }
 ${aQuestion}
 (a check: a new case that someone who only remembers your words would get wrong, with an answer your explanation doesn't already state)`
     case 'check': {
@@ -954,7 +969,7 @@ ${problems
 
 It was:
 <reply>
-${clip(reply, /^[ \t]*(?:```|~~~)(?:svg|graph)/m.test(reply) ? 12000 : 3000)}
+${clip(reply, /^[ \t]*(?:```|~~~)(?:svg|graph|demo)/m.test(reply) ? 12000 : 3000)}
 </reply>
 
 Send the whole reply again with this corrected.`
