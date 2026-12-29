@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
+import { learnOps } from './learn/types.js'
 
 export type Incident = {
   id: number
@@ -12,7 +13,9 @@ type Area = 'agent' | 'desktop' | 'browser' | 'renderer'
 const areas = new Set<string>(['agent', 'desktop', 'browser', 'renderer'])
 
 // Anything outside this vocabulary may be a user-supplied file, host, message or URL.
-const sources = new Set([
+const sources = new Set<string>([
+  ...learnOps,
+  'learn',
   'run',
   'work',
   'list',
@@ -113,8 +116,16 @@ function classify(area: Area, source: string, error: unknown): string | undefine
     )
   )
     return
+  // Learn mode's own refusals (src/learn/service.ts): the person can act on them.
+  if (
+    source.startsWith('learn') &&
+    /^(?:Write (?:what you want|a message|a title|an answer)|Choose one of the options first|You have already answered this question|This question is no longer open|The tutor is still working on this lesson|This (?:lesson|subject) no longer exists|This lesson has already started|The plan isn’t ready yet|There is nothing to (?:skip here|try again)\.)|is too long\. Keep it under/i.test(
+      text,
+    )
+  )
+    return
   if (/timed? ?out|timeout|ETIMEDOUT/i.test(text))
-    return area === 'agent' && ['run', 'work', 'send', 'unknown'].includes(source)
+    return area === 'agent' && ['run', 'learn', 'work', 'send', 'unknown'].includes(source)
       ? 'Provider request timed out'
       : 'Operation timed out'
   if (/abort(?:ed|error)?\b/i.test(text)) return
@@ -130,7 +141,7 @@ function classify(area: Area, source: string, error: unknown): string | undefine
     return 'File or folder missing'
   if (/changed since|concurrent edit|changed after preview/i.test(text)) return 'File changed during edit'
   if (
-    /invalid handoff|invalid (?:tool|action)|malformed (?:tool|action)|tool (?:reply|result|response).*invalid|invalid arguments for tool|MCP error -32602/i.test(
+    /tutor’s reply could not be read|invalid handoff|invalid (?:tool|action)|malformed (?:tool|action)|tool (?:reply|result|response).*invalid|invalid arguments for tool|MCP error -32602/i.test(
       text,
     )
   )

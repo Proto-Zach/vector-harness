@@ -8,9 +8,11 @@ import path from 'node:path'
 import { networkInterfaces } from 'node:os'
 import type { Live } from './shared.js'
 import { Tailnet, tailIP } from './tailnet.js'
+import { learnOps } from './learn/types.js'
 export { tailIP }
 
-const allowed = new Set([
+const allowed = new Set<string>([
+  ...learnOps,
   'rendererFault',
   'feedbackSubmit',
   'feedbackList',
