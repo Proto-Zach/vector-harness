@@ -1,3 +1,4 @@
+import { checkDrawings, drawingsIn } from './learn/drawing.js'
 import { DatabaseSync } from 'node:sqlite'
 import { strict as assert } from 'node:assert'
 import test, { type TestContext } from 'node:test'
@@ -254,6 +255,16 @@ test('an unreadable reply is repaired once, then fails with a way to retry', asy
   await assert.rejects(s.run('learnRetry', { lesson: id }), /nothing to try again/)
 })
 
+test('a bad drawing gets one correction and never costs the reply', async (t) => {
+  const teach = '@@say\nLook:\n```graph\ntitle: T\nx: a, 0 to 1\ncurve A: x+\n```\nSo.\n' + ask('c1')
+  const s = await teaching(t, teach, teach)
+  await s.answer(s.id, 'right')
+  assert.match(s.prompts.at(-1)!, /graph can't be shown/)
+  const l = await s.get(s.id)
+  assert.equal(l.error, undefined)
+  assert.equal(last(l).prompt, 'c1?')
+})
+
 test('plans with a cycle or an unknown idea are sent back', async (t) => {
   const cycle = plan.replace('needs: none', 'needs: two')
   const s = setup(t, [ask('m1'), ask('m2'), cycle, plan, plan.replace('needs: one', 'needs: nine'), plan])
@@ -441,6 +452,9 @@ test('the offline demo teaches its whole lesson, with a repair and an aside', as
   assert.equal(l.error, undefined)
   assert.equal(l.phase, 'done')
   assert.equal(l.done, 3)
+  const said = l.entries.flatMap((e) => (e.type === 'tutor' ? e.text : []))
+  assert.equal(said.flatMap(drawingsIn).length, 2)
+  assert.deepEqual(said.flatMap(checkDrawings), [])
   assert.equal(l.entries.filter((e) => e.type === 'tutor' && e.kind === 'repair').length, 3)
   await s.run('learnAsk', { lesson: id, text: 'Thanks' })
   assert.equal((await s.get(id)).phase, 'done')

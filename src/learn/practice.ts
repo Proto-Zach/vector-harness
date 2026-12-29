@@ -1,4 +1,5 @@
 import type { Outcome } from './concepts.js'
+import { describeDrawings } from './drawing.js'
 import type { Reply, Step, Stored } from './tutor.js'
 import { maxHints, type Concept, type Question } from './types.js'
 
@@ -102,7 +103,7 @@ export const renderLog = (l: Stored, shorten: (s: string) => string) =>
     .map(({ q, i }) => {
       const result = q.skipped ? 'skipped' : (q.verdict ?? 'not judged yet')
       const hints = q.hints?.length ? `, hints: ${q.hints.length}` : ''
-      return `${i + 1}. [${result}${hints}; needed ${aliases(l, q)}] ${shorten(q.prompt)}`
+      return `${i + 1}. [${result}${hints}; needed ${aliases(l, q)}] ${shorten(describeDrawings(q.prompt))}`
     })
     .join('\n')
 

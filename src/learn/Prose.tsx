@@ -1,12 +1,15 @@
 // Tutor text: Markdown with math. Loaded on demand (state.tsx), so KaTeX costs
 // nothing until Learn mode opens. KaTeX writes MathML, which the browser draws
 // itself: no fonts or stylesheet to ship.
-import { memo } from 'react'
+import { memo, useMemo, type ReactElement } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import math from 'remark-math'
 import katex from 'rehype-katex'
+import { LoaderCircle } from 'lucide-react'
 import { useRoom } from '../ui-base.js'
+import { Drawing } from './Drawing.js'
+import { settle } from './drawing.js'
 
 // Many models write \( \) and \[ \] whatever they are told; remark-math only
 // knows dollars. A formula alone on its line gets the block form, so it is drawn
@@ -31,6 +34,7 @@ export function dollars(text: string) {
 
 export const Prose = memo(function Prose({ text }: { text: string }) {
   const { notice } = useRoom()
+  const shown = useMemo(() => settle(text), [text])
   const copyLink = async (href: string) => {
     await navigator.clipboard.writeText(href)
     notice('Link copied')
@@ -54,11 +58,26 @@ export const Prose = memo(function Prose({ text }: { text: string }) {
               {children}
             </a>
           ),
+          pre: ({ children }) => {
+            const code = (children as ReactElement<{ className?: string; children?: unknown }>)?.props
+            const kind = /\blanguage-(svg|graph)\b/i.exec(code?.className ?? '')?.[1].toLowerCase()
+            return kind ? (
+              <Drawing kind={kind as 'svg' | 'graph'} source={String(code.children ?? '')} />
+            ) : (
+              <pre>{children}</pre>
+            )
+          },
           img: ({ alt }) => <i>{alt || 'Image'}</i>,
         }}
       >
-        {dollars(text)}
+        {dollars(shown.text)}
       </Markdown>
+      {shown.drawing && (
+        <div className="learn-sketching">
+          <LoaderCircle className="loader" size={15} />
+          Drawing…
+        </div>
+      )}
     </div>
   )
 })

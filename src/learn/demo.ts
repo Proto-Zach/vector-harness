@@ -86,7 +86,15 @@ Put in the two wavelengths you know:
 
 $$\\left(\\frac{650}{450}\\right)^4 \\approx 4.4$$
 
-So air scatters blue light about four times as strongly as red. Most red light carries straight on.`,
+So air scatters blue light about four times as strongly as red. Most red light carries straight on. The curve shows how steeply that falls:
+
+\`\`\`graph
+title: How strongly air scatters each wavelength, compared with red
+x: Wavelength (nm), 400 to 700
+y: Scattering, 0 to 8
+curve Scattering: (650/x)^4
+points Your two colors: (450, 4.35) (650, 1)
+\`\`\``,
     check: `@@question choice
 Light with a wavelength of 400 nm and light of 800 nm cross the same clean air. How does their scattering compare?
 @@option right
@@ -133,6 +141,16 @@ Without air, sunlight travels straight past. No light reaches your eye from an e
 Look at a patch of sky away from the Sun. Sunlight crossing that patch was heading somewhere else. You only see light from there if something **turned it toward you**.
 
 On the Moon nothing does, so the sky is black even at noon. On Earth, air does. And you know which light air turns aside most: the short wavelengths.
+
+\`\`\`svg
+<svg viewBox="0 0 480 230"><title>Sunlight passes overhead, and air turns some of its blue toward you</title>
+<circle cx="50" cy="60" r="24" fill="yellow"/><text x="50" y="112" text-anchor="middle">Sun</text>
+<line x1="90" y1="60" x2="450" y2="60" stroke="ink" marker-end="arrow"/><text x="350" y="42">sunlight</text>
+<circle cx="240" cy="60" r="7" fill="soft"/><text x="240" y="36" text-anchor="middle" fill="soft">air</text>
+<line x1="240" y1="72" x2="240" y2="172" stroke="blue" stroke-width="3" marker-end="arrow"/><text x="254" y="126" fill="ink">mostly blue</text>
+<circle cx="240" cy="190" r="8"/><text x="260" y="196">you</text>
+<line x1="20" y1="212" x2="460" y2="212" stroke="faint"/></svg>
+\`\`\`
 
 So from every direction, scattered light that is rich in blue reaches your eye.
 
