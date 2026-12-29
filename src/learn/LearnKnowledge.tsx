@@ -446,7 +446,7 @@ function Details({
     )
   const forget = () => {
     const sure = window.confirm(
-      `Take “${c.title}” off your map? You won't practice it any more. This can't be undone.`,
+      `Take “${c.title}” off your map? You won't practice it any more, and its flashcards are deleted. This can't be undone.`,
     )
     if (sure)
       void run('forget', async () => {

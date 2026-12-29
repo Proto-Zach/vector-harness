@@ -1,12 +1,13 @@
 // Learn mode's window: the sidebar and the main area. The data is in state.tsx
 // and the contract with the main process in types.ts.
 import { Fragment } from 'react'
-import { CheckCircle2, Dumbbell, LoaderCircle, Plus, Waypoints } from 'lucide-react'
+import { CheckCircle2, Dumbbell, Layers, LoaderCircle, Plus, Waypoints } from 'lucide-react'
 import { Group } from '../ui-base.js'
 import { ErrorNote } from '../ui-kit.js'
+import { LearnCards } from './LearnCards.js'
 import { LearnKnowledge } from './LearnKnowledge.js'
 import { LearnLesson } from './LearnLesson.js'
-import { isDue } from './LearnParts.js'
+import { cardsDue, isDue } from './LearnParts.js'
 import { LearnPractice } from './LearnPractice.js'
 import { LearnStart } from './LearnStart.js'
 import { views, type LearnState } from './state.js'
@@ -28,7 +29,10 @@ export function LearnSidebar({ learn, onNavigate }: { learn: LearnState; onNavig
     const id = names.has(lesson.subject) ? lesson.subject : ''
     groups.set(id, [...(groups.get(id) || []), lesson])
   }
-  const due = learn.map?.concepts.filter(isDue).length || 0
+  const due: Record<string, number> = {
+    practice: learn.map?.concepts.filter(isDue).length || 0,
+    cards: cardsDue(learn.cards || []).length,
+  }
   return (
     <>
       <nav className="learn-views">
@@ -36,6 +40,7 @@ export function LearnSidebar({ learn, onNavigate }: { learn: LearnState; onNavig
           [
             ['', Plus, 'New lesson'],
             ['practice', Dumbbell, 'Practice'],
+            ['cards', Layers, 'Flashcards'],
             ['map', Waypoints, 'Knowledge map'],
           ] as const
         ).map(([view, Icon, label]) => (
@@ -47,9 +52,9 @@ export function LearnSidebar({ learn, onNavigate }: { learn: LearnState; onNavig
           >
             <Icon size={18} />
             <span className="grow">{label}</span>
-            {view === 'practice' && due > 0 && (
-              <small className="learn-count" aria-label={`${due} due`} title={`${due} due for practice`}>
-                {due}
+            {due[view] > 0 && (
+              <small className="learn-count" aria-label={`${due[view]} due`} title={`${due[view]} due`}>
+                {due[view]}
               </small>
             )}
           </button>
@@ -116,7 +121,9 @@ export function LearnMain({ learn, compact }: { learn: LearnState; compact: bool
     <div className={'learn' + (compact ? ' learn-compact' : '')}>
       {!selected ? (
         <LearnStart learn={learn} compact={compact} />
-      ) : views.includes(selected) && learn.map ? (
+      ) : selected === 'cards' && learn.cards && Prose ? (
+        <LearnCards learn={learn} Prose={Prose} />
+      ) : selected !== 'cards' && views.includes(selected) && learn.map ? (
         selected === 'map' ? (
           <LearnKnowledge learn={learn} compact={compact} />
         ) : (

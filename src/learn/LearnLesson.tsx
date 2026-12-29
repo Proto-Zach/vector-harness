@@ -5,6 +5,7 @@ import {
   Check,
   Dumbbell,
   FileText,
+  Layers,
   LoaderCircle,
   Network,
   Pencil,
@@ -18,7 +19,7 @@ import { errorText, IconBtn, ModelSelect, useRoom } from '../ui-base.js'
 import { ErrorNote } from '../ui-kit.js'
 import { showOnMap } from './LearnKnowledge.js'
 import { PlanMap } from './LearnMap.js'
-import { MaterialQuote, Standing, StrengthIcon } from './LearnParts.js'
+import { cardless, cardsDue, MaterialQuote, Standing, StrengthIcon } from './LearnParts.js'
 import { choosePractice } from './LearnPractice.js'
 import { AnsweredCard, QuestionCard } from './LearnQuestion.js'
 import { openQuestion, timeline } from './layout.js'
@@ -210,13 +211,15 @@ export function LearnLesson({
   // A new idea is named from the first word written about it.
   const opening = phase === 'teach' && ideas.find((i) => i.state === 'current' && !starts.has(i.id))
   const landed = concepts.filter((c) => c.lesson === lesson.id).map((c) => c.id)
+  const uncarded = cardless(learn, lesson.id).length > 0
+  const cards = (learn.cards || []).filter((c) => c.lesson === lesson.id)
   const status = working ? (
     <div className="learn-live">
       {opening && <IdeaHeading lesson={lesson} id={opening.id} />}
       {partial && <Prose text={partial} />}
       <div className="learn-working">
         <LoaderCircle className="loader" size={15} />
-        {partial ? 'Writing…' : 'Thinking…'}
+        {partial ? 'Writing…' : phase === 'done' ? 'Writing flashcards…' : 'Thinking…'}
         <button
           className="learn-quiet"
           disabled={!!stop.busy}
@@ -323,6 +326,28 @@ export function LearnLesson({
                         <button className="secondary" onClick={() => choosePractice(learn, landed)}>
                           <Dumbbell size={14} />
                           Practice these ideas
+                        </button>
+                      )}
+                      {uncarded && !working && !lesson.error && (
+                        <button
+                          className="secondary"
+                          disabled={!!step.busy}
+                          onClick={() =>
+                            void step.run('cards', async () => {
+                              reading.follow()
+                              await act('learnMakeCards')
+                            })
+                          }
+                        >
+                          <Layers size={14} />
+                          Make flashcards
+                        </button>
+                      )}
+                      {cards.length > 0 && !uncarded && (
+                        <button className="secondary" onClick={() => learn.open('cards')}>
+                          <Layers size={14} />
+                          {cardsDue(cards).length ? 'Review' : 'See'} {cards.length}{' '}
+                          {cards.length === 1 ? 'flashcard' : 'flashcards'}
                         </button>
                       )}
                     </div>
@@ -434,7 +459,10 @@ function Header({ lesson, act, map }: { lesson: Lesson; act: LearnState['act']; 
         <IconBtn
           title={lesson.kind === 'practice' ? 'Delete practice' : 'Delete lesson'}
           onClick={() => {
-            const kept = lesson.kind === 'practice' ? '' : ' Its ideas stay on your knowledge map.'
+            const kept =
+              lesson.kind === 'practice'
+                ? ''
+                : ' Its ideas stay on your knowledge map, and so do its flashcards.'
             if (window.confirm(`Delete “${lesson.title}”? This can't be undone.${kept}`))
               void change('learnDelete')
           }}

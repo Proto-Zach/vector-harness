@@ -214,6 +214,25 @@ Something to try: shine a white torch through a glass of water with a few drops 
 
 That is the end of the demo. Choose a model in a new lesson to learn something of your own.`
 
+const cards = {
+  mixture: `@@card mixture
+A prism spreads white light into colors. Where were those colors before the light met the glass?
+@@back
+Already in the light. White light is a mixture of wavelengths, and the prism only separates them.`,
+  scatter: `@@card scatter
+Why does clean air turn blue light aside far more than red?
+@@back
+Air molecules scatter short wavelengths much more strongly, as $1/\\lambda^4$, and blue is shorter than red.`,
+  sky: `@@card sky
+Why is the sky blue in a direction where there is no Sun?
+@@back
+The light from there is sunlight that air turned toward you, and air turns blue aside most.
+@@card sky
+Why does a low Sun look red?
+@@back
+Its light crosses more air, which has scattered most of the blue out of the beam.`,
+}
+
 // Practice for the concepts this demo teaches. needs holds idea ids.
 type Problem = {
   needs: string[]
@@ -400,6 +419,8 @@ ${plan}`
     }
     case 'summary':
       return wrapUp
+    case 'cards':
+      return (l.cards ?? []).map((id) => cards[id as keyof typeof cards]).join('\n')
     case 'reply':
       return `@@say
 I'm a scripted demo and can't answer questions of my own. With a real model you can ask anything here, and the lesson waits for you where it is.`
