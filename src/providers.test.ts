@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { complete } from './providers.js'
+import { codexProcess, complete } from './providers.js'
 import type { Model } from './shared.js'
 
 const model: Model = {
@@ -92,4 +92,33 @@ test('cancelled and incompatible requests fail before network access', async (t)
     /vision model/,
   )
   assert.equal(fetchMock.mock.callCount(), 0)
+})
+
+test('a message with unusual line breaks from the CLI stays whole', async () => {
+  const text = 'Burritos\u2028Serve warm\u2029\u{1f32f}'
+  const line = Buffer.from(JSON.stringify({ text }) + '\r\n')
+  // Cut in the middle of a character, and without a last newline.
+  const script = `const b = Buffer.from('${line.toString('base64')}', 'base64')
+process.stdout.write(b.subarray(0, 19)); setTimeout(() => process.stdout.write(Buffer.concat([b.subarray(19), Buffer.from('{"text":"last"}')])), 50)`
+  const got: string[] = []
+  await assert.rejects(async () => {
+    const { signal } = new AbortController()
+    for await (const { data } of codexProcess.stream(
+      process.execPath,
+      ['-e', script],
+      process.cwd(),
+      signal,
+      () => {},
+    ))
+      got.push(data.text)
+  }, /exited before finishing/)
+  assert.deepEqual(got, [text, 'last'])
+})
+
+test('a CLI that is not there says so', async () => {
+  const { signal } = new AbortController()
+  await assert.rejects(
+    codexProcess.stream('/no/such/program', [], process.cwd(), signal, () => {}).next(),
+    /ENOENT/,
+  )
 })
