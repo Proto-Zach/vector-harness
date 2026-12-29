@@ -484,13 +484,13 @@ export class Learn {
           : await this.opts.infer(m, system, prompt, undefined, signal, delta, usage)
       signal.throwIfAborted()
       const reply = readReply(raw, l, step, names)
-      if (!reply.problems.length) return reply
+      if (!reply.problems.length && (attempt || !reply.drawings.length)) return reply
       if (attempt)
         throw Error(
           'The tutor’s reply could not be read. Try again, or choose another model for this lesson.',
         )
       this.changed(l.id)
-      prompt = repairPrompt(base, raw, reply.problems)
+      prompt = repairPrompt(base, raw, [...reply.problems, ...reply.drawings])
     }
   }
 

@@ -11,6 +11,10 @@ Learn is Vector's second space, next to Work. Switch between them at the top of 
 
 "Ask the tutor" answers a side question at any point without moving the lesson on.
 
+## Drawings
+
+The tutor can put a graph or a sketch in an explanation, a question or a summary. Pointing at a graph shows the value of each curve there. Drawings are kept out of options, hints and answer keys.
+
 ## Practice
 
 A practice session poses 1 to 8 problems that need ideas from earlier lessons without naming them. The learner can take up to three hints, each a little larger. Each answer updates how strong the idea is (new, shaky or solid) and when it is next worth practising: solid ideas come back after 2, 5, 12, 30, then 60 days, shaky ones within a day.
@@ -25,16 +29,17 @@ Every agent reply in Work has a "Teach me this" button. It opens Learn with the 
 
 ## How it is built
 
-| File | What it does |
-| --- | --- |
-| `src/learn/types.ts` | The contract between the window and the main process: requests, events and data. |
-| `src/learn/service.ts` | `Learn`: storage, validation and the step machine. |
-| `src/learn/tutor.ts` | Prompts, the reply format and its parser. |
-| `src/learn/practice.ts` | Practice prompts, reply checks and outcomes. |
-| `src/learn/concepts.ts` | Strength, due dates and the links between concepts. |
-| `src/learn/teach.ts` | Hands text from Work to a new lesson. |
-| `src/learn/demo.ts` | The offline sample lesson, used by the Demo model. |
-| `src/learn/LearnUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `layout.ts` places the map. |
+| File                                               | What it does                                                                     |
+| -------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `src/learn/types.ts`                               | The contract between the window and the main process: requests, events and data. |
+| `src/learn/service.ts`                             | `Learn`: storage, validation and the step machine.                               |
+| `src/learn/tutor.ts`                               | Prompts, the reply format and its parser.                                        |
+| `src/learn/drawing.ts`                             | Reads and checks graphs and sketches. `LearnDrawing.tsx` draws them.                  |
+| `src/learn/practice.ts`                            | Practice prompts, reply checks and outcomes.                                     |
+| `src/learn/concepts.ts`                            | Strength, due dates and the links between concepts.                              |
+| `src/learn/teach.ts`                               | Hands text from Work to a new lesson.                                            |
+| `src/learn/demo.ts`                                | The offline sample lesson, used by the Demo model.                               |
+| `src/learn/LearnUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `layout.ts` places the map.        |
 
 Decisions worth knowing before changing it:
 
@@ -43,6 +48,7 @@ Decisions worth knowing before changing it:
 - **Answer keys stay in the main process** until the question is answered. `publicLesson` removes them, and the live stream carries only the tutor's prose.
 - **Replies are tagged text, not JSON.** Backslashes in formulas break JSON. A reply that can't be used gets one automatic correction request, then the lesson offers Try again.
 - **Input is saved before the tutor runs.** After a stop, a failure or a restart, Try again repeats the step that was owed.
+- **A model's markup never reaches the page.** A sketch is read into known shapes, plain numbers and Vector's own colors, and a graph's formula is parsed, never run as code. A bad drawing gets one correction, then the reply is kept without it.
 - **Math is rendered as MathML**, so no KaTeX fonts or styles are shipped.
 - **Work stays mounted while Learn is open**, so drafts, panels and running agents are untouched.
 

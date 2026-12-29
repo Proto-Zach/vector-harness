@@ -1,5 +1,14 @@
 /* Learn mode (src/learn/*.tsx). Tokens only; see docs/DESIGN-STANDARD.md section 3. */
+/* Drawings: the four hues are told apart in every kind of color blindness on this background. */
 .learn {
+  --draw-ink: var(--fg);
+  --draw-soft: var(--muted);
+  --draw-faint: #444;
+  --draw-paper: var(--bg);
+  --draw-blue: #3987e5;
+  --draw-orange: #d95926;
+  --draw-green: #199e70;
+  --draw-yellow: #c98500;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -363,6 +372,82 @@
   overflow-y: hidden;
   padding: 6px 0;
   margin-bottom: 16px;
+}
+
+.learn-prose .learn-drawing {
+  margin: 4px 0 20px;
+}
+.learn-drawing svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.learn-drawing text {
+  font-family: inherit;
+}
+.learn-drawing figcaption,
+.learn-drawing small,
+.learn-chart ul,
+.learn-sketching {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.learn-drawing figcaption {
+  margin-top: 8px;
+}
+.learn-chart {
+  max-width: 620px;
+}
+.learn-chart svg {
+  touch-action: pan-y;
+}
+.learn-chart text {
+  fill: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.learn-chart-x {
+  display: block;
+  text-align: right;
+}
+.learn-prose .learn-chart ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.learn-prose .learn-chart li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+}
+.learn-chart li i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.learn-chart li i.line {
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+}
+.learn-chart li.at {
+  min-width: 9ch;
+  font-variant-numeric: tabular-nums;
+}
+.learn-chart li b {
+  min-width: 7ch;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.learn-sketching {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* Question waiting for an answer */

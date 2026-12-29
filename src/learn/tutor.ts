@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { clip } from '../turn-runner.js'
 import type { Outcome } from './concepts.js'
+import { checkDrawings, describeDrawings, replaceDrawings } from './drawing.js'
 import {
   checkHint,
   checkPractice,
@@ -164,6 +165,9 @@ export type Reply = {
   outcomes?: Record<string, Outcome>
   // What is wrong, worded for the model that wrote it.
   problems: string[]
+  // The same for its drawings. Worth one correction, but not worth losing the
+  // rest of the reply over.
+  drawings: string[]
 }
 
 const slug = (s: string) =>
@@ -184,7 +188,7 @@ function judgment(text: string): Outcome | undefined {
 // first k1.
 export function parseReply(text: string, learned: string[] = []): Reply {
   const list = sections(text)
-  const reply: Reply = { say: '', ideas: [], problems: [] }
+  const reply: Reply = { say: '', ideas: [], problems: [], drawings: [] }
   const problem = (s: string) => void reply.problems.push(s)
   // A fence around the whole reply opens before the first tag, so its end is
   // left over in the last section.
@@ -193,7 +197,9 @@ export function parseReply(text: string, learned: string[] = []): Reply {
     last.body = last.body.replace(/\n?[ \t]*(?:```|~~~)[ \t]*$/, '').trim()
 
   const limit = (name: string, value: string, max: number) => {
-    if (value.length > max) problem(`${name} is too long. Keep it under ${max} characters.`)
+    reply.drawings.push(...checkDrawings(value))
+    if (replaceDrawings(value, () => '').length > max)
+      problem(`${name} is too long. Keep it under ${max} characters.`)
     return value
   }
   // Turns k1 into the concept it stands for.
@@ -375,8 +381,9 @@ export function readReply(text: string, l: Stored, step: Step, learned: string[]
     // Plain prose without tags is still an answer. Stray questions and keys
     // are dropped, since asking never moves the lesson on.
     const say = reply.say || (text.includes('@@') ? '' : text.trim().slice(0, 12000))
-    if (step === 'hint') return { say, ideas: [], problems: checkHint(pending(l), say) }
-    return { say, ideas: [], problems: say ? [] : ['There was no @@say section with your answer.'] }
+    const { drawings } = reply
+    if (step === 'hint') return { say, ideas: [], problems: checkHint(pending(l), say), drawings }
+    return { say, ideas: [], drawings, problems: say ? [] : ['There was no @@say section with your answer.'] }
   }
   const problem = (s: string) => void reply.problems.push(s)
   if (unjudged(l) && !reply.verdict) problem('Judge the learner’s last answer with @@verdict.')
@@ -484,6 +491,22 @@ Questions
 - @@why is shown only after they answer. In 1 to 3 sentences, say why the right answer is right. For an open question, state what a good answer contains.
 - Never give away or hint at a question's answer in @@say or in the question itself.
 
+Drawings
+A drawing may stand in @@say, @@summary or a question's text, never in an option, @@why or a hint. Draw when the point is a shape, a position, a motion, forces, how parts connect, or how one quantity changes with another, and words alone would leave them picturing it. One is enough, and plain ideas need none. Refer to it in the text around it. In a question it must not give the answer away. There are two kinds, each in its own fenced block:
+\`\`\`graph
+title: What it shows, in one sentence
+x: Time (s), 0 to 10
+y: Speed (m/s)
+curve Heavy cart: 3*(1-exp(-x/4))
+points Measured: (0, 0) (4, 1.9)
+mark Brake pressed: 6
+\`\`\`
+A graph has up to 4 curves and point sets. A formula uses x, numbers, + - * / ^, pi, e, sin, cos, tan, exp, ln, log, sqrt, abs, min, max, mod and if(x<2, a, b). Add "0 to 5" after the y label only to fix its range; marks are optional.
+\`\`\`svg
+<svg viewBox="0 0 480 280"><title>What it shows, in one sentence</title>...</svg>
+\`\`\`
+A sketch uses only g, path, line, polyline, polygon, rect, circle, ellipse, text and tspan. Keep it 480 wide and at most 340 high, with few parts and short labels at font-size 16. Work out the positions so that no label touches another label or a line. Colors are the words ink, soft, faint, blue, orange, green and yellow, on a dark background; use one for each thing it stands for. marker-end="arrow" gives a line an arrowhead.
+
 Reply format
 Reply in plain text made of tagged sections, never JSON. A tag starts a line with @@ and its content follows on the next lines. Write nothing outside the sections, and use only the tags the step asks for. Ids such as k1 are for you: call an idea by its title when you write to the learner. A question looks like this:
 @@question choice
@@ -537,7 +560,7 @@ function renderAnswer(q: Question, cut: Cut = (s) => s) {
 function renderQuestion(q: Question, max: number) {
   const write = (cut: Cut) =>
     [
-      `Question (${q.purpose}, ${q.kind}): ${cut(q.prompt, 0.25)}`,
+      `Question (${q.purpose}, ${q.kind}): ${cut(describeDrawings(q.prompt), 0.25)}`,
       ...(q.options ?? []).map(
         (o) => '- ' + cut(o.text, 0.05) + (q.answer && o.id === q.correct ? ' (the right one)' : ''),
       ),
@@ -559,7 +582,11 @@ function renderQuestion(q: Question, max: number) {
 const render = (e: Entry, max: number) =>
   isQuestion(e)
     ? renderQuestion(e, max)
-    : clip((e.type === 'learner' ? 'Learner: ' : `Tutor (${e.kind}): `) + e.text, max)
+    : clip(
+        (e.type === 'learner' ? 'Learner: ' : `Tutor (${e.kind}): `) +
+          (e.type === 'tutor' ? describeDrawings(e.text) : e.text),
+        max,
+      )
 
 // Newest first until the space runs out.
 function fit(entries: Entry[], space: number) {
@@ -793,7 +820,10 @@ export function buildPrompt(l: Stored, step: Step, budget: number, concepts: Con
     add(
       'Results of the opening questions',
       questions(l, 'measure')
-        .map((q) => `- ${clip(oneLine(q.prompt), 160)} → ${clip(oneLine(renderAnswer(q)), 260)}`)
+        .map(
+          (q) =>
+            `- ${clip(oneLine(describeDrawings(q.prompt)), 160)} → ${clip(oneLine(renderAnswer(q)), 260)}`,
+        )
         .join('\n'),
       space * 0.12,
     )
@@ -828,7 +858,7 @@ ${problems
 
 It was:
 <reply>
-${clip(reply, 3000)}
+${clip(reply, /^[ \t]*(?:```|~~~)(?:svg|graph)/m.test(reply) ? 12000 : 3000)}
 </reply>
 
 Send the whole reply again with this corrected.`
