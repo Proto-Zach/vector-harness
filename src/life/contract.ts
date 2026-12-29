@@ -163,8 +163,7 @@ function isTimezone(name: string) {
   }
 }
 
-// What the site answers. The contract gives no shape for the writes that later
-// pillars use, so those stay unknown.
+// What the site answers.
 export const outputs = {
   today: z.object({
     now: when,
@@ -186,11 +185,11 @@ export const outputs = {
   move: ok,
   mark: ok,
   dismiss: ok,
-  record: z.unknown(),
-  plan: z.unknown(),
-  goal: z.unknown(),
-  suggest: z.unknown(),
-  send: z.unknown(),
+  record: z.object({ activities: z.array(id) }),
+  plan: z.object({ items: z.number() }),
+  goal: ok,
+  suggest: z.object({ suggestion: id }),
+  send: ok,
   claim: z.object({
     job: z
       .object({
