@@ -1,10 +1,17 @@
 // Question cards: the one waiting for an answer, and the compact record of an
 // answered one.
-import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from 'react'
-import { Check, CircleDashed, CircleHelp, LoaderCircle, SkipForward } from 'lucide-react'
+import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent, type ReactNode } from 'react'
+import { Check, CircleDashed, CircleHelp, Lightbulb, LoaderCircle, SkipForward } from 'lucide-react'
 import { ErrorNote } from '../ui-kit.js'
 import { useAction, type LearnState } from './state.js'
-import { confidenceLabels, confidences, type AnswerInput, type Purpose, type Question } from './types.js'
+import {
+  confidenceLabels,
+  confidences,
+  maxHints,
+  type AnswerInput,
+  type Purpose,
+  type Question,
+} from './types.js'
 
 type Prose = ComponentType<{ text: string }>
 
@@ -12,6 +19,7 @@ const purposes: Record<Purpose, string> = {
   measure: 'Finding your starting point',
   predict: 'What do you expect?',
   check: 'Check',
+  problem: 'Problem',
 }
 
 // Unsent answers, kept while the window is open so switching lessons loses nothing.
@@ -23,6 +31,8 @@ export function QuestionCard({
   waiting,
   act,
   onAct,
+  number,
+  status,
   Prose,
 }: {
   question: Question
@@ -31,11 +41,16 @@ export function QuestionCard({
   waiting: boolean
   act: LearnState['act']
   onAct: () => void
+  // Which problem this is.
+  number?: number
+  // The hint being written, or why it wasn't.
+  status?: ReactNode
   Prose: Prose
 }) {
   const key = lesson + ' ' + q.id
   const [draft, setDraft] = useState<AnswerInput>(() => drafts.get(key) || {})
   const { busy, error, run } = useAction()
+  const hinting = useAction()
   const card = useRef<HTMLElement>(null)
   const change = (part: AnswerInput) => {
     const next = { ...draft, ...part }
@@ -92,18 +107,42 @@ export function QuestionCard({
     }
   }
   const label = 'learn-q-' + q.id
+  const title = purposes[q.purpose] + (number ? ' ' + number : '')
+  const hints = q.hints || []
   return (
-    <section
-      ref={card}
-      className="learn-card"
-      tabIndex={-1}
-      aria-label={purposes[q.purpose]}
-      onKeyDown={submitKey}
-    >
-      <small className="learn-purpose">{purposes[q.purpose]}</small>
+    <section ref={card} className="learn-card" tabIndex={-1} aria-label={title} onKeyDown={submitKey}>
+      <small className="learn-purpose">{title}</small>
       <div id={label}>
         <Prose text={q.prompt} />
       </div>
+      {q.purpose === 'problem' && (
+        <div className="learn-hints">
+          <div role="log" aria-label="Hints">
+            {hints.map((hint, i) => (
+              <div key={i} className="learn-hint">
+                <small>
+                  Hint {i + 1} of {maxHints}
+                </small>
+                <Prose text={hint} />
+              </div>
+            ))}
+          </div>
+          {status}
+          {hinting.error && <ErrorNote>{hinting.error}</ErrorNote>}
+          <button
+            className="learn-quiet"
+            disabled={waiting || !!busy || !!hinting.busy || hints.length >= maxHints}
+            onClick={() => void hinting.run('hint', () => act('learnHint'))}
+          >
+            {hinting.busy ? <LoaderCircle className="loader" size={14} /> : <Lightbulb size={14} />}
+            {!hints.length
+              ? 'Give me a hint'
+              : hints.length < maxHints
+                ? 'Give me another hint'
+                : 'No hints left'}
+          </button>
+        </div>
+      )}
       {q.kind === 'choice' ? (
         <div role="radiogroup" aria-labelledby={label} className="learn-options">
           {q.options?.map((option, i) => (
@@ -173,9 +212,10 @@ export function QuestionCard({
   )
 }
 
-// Being wrong before the explanation is expected and useful, so only a check
+// Being wrong before the explanation is expected and useful, so only a question
 // after it gets a caution, and nothing gets an alarm.
 function verdictOf(q: Question, working: boolean) {
+  const learned = q.purpose === 'check' || q.purpose === 'problem'
   if (!q.answer) return { icon: SkipForward, text: 'Skipped', tone: 'quiet' }
   if (q.answer.dontKnow) return { icon: CircleHelp, text: "You didn't know yet", tone: 'quiet' }
   if (q.verdict === 'right') return { icon: Check, text: 'Right', tone: 'ok' }
@@ -183,8 +223,8 @@ function verdictOf(q: Question, working: boolean) {
   if (q.verdict === 'wrong')
     return {
       icon: CircleDashed,
-      text: q.purpose === 'check' ? 'Not yet' : 'Not quite',
-      tone: q.purpose === 'check' ? 'near' : 'quiet',
+      text: learned ? 'Not yet' : 'Not quite',
+      tone: learned ? 'near' : 'quiet',
     }
   if (working) return { icon: LoaderCircle, text: 'Judging…', tone: 'quiet' }
   return { icon: Check, text: 'Answered', tone: 'quiet' }
@@ -193,23 +233,33 @@ function verdictOf(q: Question, working: boolean) {
 export function AnsweredCard({
   question: q,
   working,
+  number,
+  needed,
   Prose,
 }: {
   question: Question
   working: boolean
+  number?: number
+  // The concepts a problem needed.
+  needed?: ReactNode
   Prose: Prose
 }) {
   const { icon: Icon, text, tone } = verdictOf(q, working)
+  const title = purposes[q.purpose] + (number ? ' ' + number : '')
+  const hints = q.hints?.length || 0
   const chosen = q.options?.find((o) => o.id === q.answer?.choice)
   const right = q.options?.find((o) => o.id === q.correct)
   const own = q.answer?.dontKnow ? undefined : (chosen?.text ?? q.answer?.text)
   const sure = q.answer?.confidence && confidenceLabels[q.answer.confidence]
   return (
-    <section className="learn-answered" data-tone={tone} aria-label={purposes[q.purpose] + '. ' + text}>
+    <section className="learn-answered" data-tone={tone} aria-label={title + '. ' + text}>
       <div className="learn-verdict">
         <Icon size={15} className={text === 'Judging…' ? 'loader' : undefined} />
         <strong>{text}</strong>
-        <small>{purposes[q.purpose]}</small>
+        <small>
+          {title}
+          {hints > 0 && ` · ${hints} ${hints === 1 ? 'hint' : 'hints'}`}
+        </small>
       </div>
       <Prose text={q.prompt} />
       {(own || right) && (
@@ -247,6 +297,7 @@ export function AnsweredCard({
           <Prose text={q.why} />
         </div>
       )}
+      {needed}
     </section>
   )
 }

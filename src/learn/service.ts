@@ -5,11 +5,23 @@ import type { complete } from '../providers.js'
 import type { Live, Model } from '../shared.js'
 import { historyBudget } from '../turn-runner.js'
 import type { UsageReport } from '../usage.js'
+import {
+  mostDue,
+  newConcept,
+  practiced,
+  publicConcept,
+  reconnect,
+  relevant,
+  type Outcome,
+  type StoredConcept,
+} from './concepts.js'
 import { demoTutor } from './demo.js'
+import { defaultProblems, moreProblems, outcomes, problems } from './practice.js'
 import {
   answered,
   buildPrompt,
   currentIdea,
+  isAside,
   landed,
   makeQuestion,
   maxMeasure,
@@ -19,6 +31,7 @@ import {
   questions,
   readReply,
   repairPrompt,
+  shownConcepts,
   system,
   unjudged,
   type Reply,
@@ -27,7 +40,13 @@ import {
 } from './tutor.js'
 import {
   confidences,
+  maxHints,
+  maxProblems,
+  maxTargets,
+  maxMaterial,
   type Entry,
+  type Idea,
+  type KnowledgeMap,
   type LearnList,
   type Lesson,
   type LessonSummary,
@@ -41,12 +60,14 @@ const text = (what: string, max: number) =>
     .trim()
     .max(max, `${what} is too long. Keep it under ${max.toLocaleString('en-US')} characters.`)
 const some = (what: string, max: number, empty: string) => text(what, max).min(1, empty)
+const problemCount = `Choose between 1 and ${maxProblems} problems.`
 const inputs = {
   learnList: z.object({}),
   learnGet: z.object({ lesson: id }),
   learnCreate: z.object({
     goal: some('Your goal', 4000, 'Write what you want to understand first.'),
     background: text('Your background', 4000).optional(),
+    material: text('The material', maxMaterial).optional(),
     subject: id.optional(),
     subjectName: text('The subject name', 100).optional(),
     model: z.string().min(1).max(512),
@@ -70,6 +91,20 @@ const inputs = {
   learnModel: z.object({ lesson: id, model: z.string().min(1).max(512) }),
   learnRename: z.object({ lesson: id, title: some('The title', 100, 'Write a title first.') }),
   learnDelete: z.object({ lesson: id }),
+  learnPractice: z.object({
+    concepts: z.array(id).max(1000).optional(),
+    subject: id.optional(),
+    model: z.string().min(1).max(512),
+    total: z
+      .number()
+      .int(problemCount)
+      .min(1, problemCount)
+      .max(maxProblems, problemCount)
+      .default(defaultProblems),
+  }),
+  learnHint: z.object({ lesson: id }),
+  learnMap: z.object({}),
+  learnForget: z.object({ concept: id }),
 }
 function parse<K extends keyof typeof inputs>(op: K, data: unknown): z.output<(typeof inputs)[K]> {
   const result = inputs[op].safeParse(data ?? {})
@@ -82,58 +117,73 @@ const stopped = 'Stopped. Pick up here whenever you’re ready.'
 const interrupted = 'Vector closed while the tutor was working. Try again to pick up here.'
 
 function summary(l: Stored): LessonSummary {
+  const { done, total } = l.practice
+    ? { done: problems(l).filter((q) => q.answer || q.skipped).length, total: l.practice.total }
+    : {
+        done: l.ideas.filter((i) => i.state === 'landed' || i.state === 'skipped').length,
+        total: l.ideas.length,
+      }
   return {
     id: l.id,
     subject: l.subject,
+    kind: l.kind,
     title: l.title,
     phase: l.phase,
     working: l.working,
-    done: l.ideas.filter((i) => i.state === 'landed' || i.state === 'skipped').length,
-    total: l.ideas.length,
+    done,
+    total,
     updated: l.updated,
   }
 }
 // The only way a lesson reaches a window. An unanswered question goes without
-// its key.
+// its key, and an open problem without the concepts it needs.
 function publicLesson(l: Stored): Lesson {
   return {
     ...summary(l),
     goal: l.goal,
     background: l.background,
+    material: l.material,
     model: l.model,
     known: l.known,
     ideas: l.ideas,
     entries: l.entries.map((e): Entry => {
       if (e.type !== 'question' || e.answer) return e
-      const { correct: _correct, why: _why, verdict: _verdict, ...open } = e
-      return open
+      const { correct: _correct, why: _why, verdict: _verdict, concepts, ...open } = e
+      return e.skipped && concepts ? { ...open, concepts } : open
     }),
     error: l.error,
     created: l.created,
   }
 }
 
-const say = (l: Stored, kind: 'teach' | 'repair' | 'reply' | 'summary', words: string, idea?: string) =>
-  void l.entries.push({
-    type: 'tutor',
-    id: randomUUID(),
-    at: Date.now(),
-    kind,
-    text: words,
-    ...(idea ? { idea } : {}),
-  })
+type Said = Extract<Entry, { type: 'tutor' }>['kind']
+
+// What a finished step changes on the knowledge map.
+type Learned = { landed?: Idea; practiced?: { concept: string; outcome: Outcome }[] }
 
 // Applies a finished step. The reply has passed readReply, so everything the
 // step needs is there.
-function advance(l: Stored, step: Step, reply: Reply) {
+function advance(l: Stored, step: Step, reply: Reply, now: number): Learned {
+  const learned: Learned = {}
+  const say = (kind: Said, words: string, idea?: string) =>
+    void l.entries.push({
+      type: 'tutor',
+      id: randomUUID(),
+      at: now,
+      kind,
+      text: words,
+      ...(idea ? { idea } : {}),
+    })
   if (reply.title && !l.titled) {
     l.title = reply.title.slice(0, 80)
     l.titled = true
   }
-  const judged = step === 'reply' ? undefined : unjudged(l)
+  const judged = isAside(step) ? undefined : unjudged(l)
   if (judged) judged.verdict = reply.verdict
   const ask = (purpose: 'measure' | 'predict' | 'check', idea?: string) =>
-    l.entries.push(makeQuestion(reply.question!, purpose, idea))
+    l.entries.push({ ...makeQuestion(reply.question!, purpose, idea), at: now })
+  const pose = () =>
+    l.entries.push({ ...makeQuestion(reply.question!, 'problem'), at: now, concepts: reply.uses! })
   const plan = () => {
     l.phase = 'plan'
     l.known = reply.known ?? l.known
@@ -149,42 +199,61 @@ function advance(l: Stored, step: Step, reply: Reply) {
       plan()
       break
     case 'revise':
-      if (reply.say) say(l, 'reply', reply.say)
+      if (reply.say) say('reply', reply.say)
       plan()
       break
     case 'predict':
       ask('predict', idea!.id)
       break
     case 'teach':
-      say(l, 'teach', reply.say, idea!.id)
+      say('teach', reply.say, idea!.id)
       ask('check', idea!.id)
       break
     case 'check': {
       if (!landed(answered(l)!, reply)) {
         l.misses[idea!.id] = (l.misses[idea!.id] ?? 0) + 1
-        say(l, 'repair', reply.say, idea!.id)
+        say('repair', reply.say, idea!.id)
         ask('check', idea!.id)
         break
       }
       idea!.state = 'landed'
+      learned.landed = idea
       const next = nextIdea(l)
       if (next) {
-        if (reply.say) say(l, 'teach', reply.say, idea!.id)
+        if (reply.say) say('teach', reply.say, idea!.id)
         next.state = 'current'
         ask('predict', next.id)
       } else {
-        say(l, 'summary', reply.say)
+        say('summary', reply.say)
         l.phase = 'done'
       }
       break
     }
+    case 'problem':
+      pose()
+      break
+    case 'hint': {
+      const open = pending(l)!
+      open.hints = [...(open.hints ?? []), reply.say]
+      break
+    }
+    case 'review':
+      learned.practiced = outcomes(answered(l)!, reply)
+      say('feedback', reply.say)
+      if (moreProblems(l)) pose()
+      else {
+        say('summary', reply.summary!)
+        l.phase = 'done'
+      }
+      break
     case 'summary':
-      say(l, 'summary', reply.say)
+      say('summary', reply.say)
       l.phase = 'done'
       break
     case 'reply':
-      say(l, 'reply', reply.say, l.phase === 'teach' ? idea?.id : undefined)
+      say('reply', reply.say, l.phase === 'teach' ? idea?.id : undefined)
   }
+  return learned
 }
 
 export class Learn {
@@ -200,16 +269,34 @@ export class Learn {
       notify: (e: Live | null) => void
       usage: (m: Model, r: UsageReport) => void
       failed?: (error: unknown) => void
+      now?: () => number
     },
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS learn_subjects(id TEXT PRIMARY KEY, name TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS learn_lessons(id TEXT PRIMARY KEY, subject TEXT NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL)`)
-    for (const l of this.lessons())
+      CREATE TABLE IF NOT EXISTS learn_lessons(id TEXT PRIMARY KEY, subject TEXT NOT NULL, updated INTEGER NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS learn_concepts(id TEXT PRIMARY KEY, subject TEXT NOT NULL, learned INTEGER NOT NULL, body TEXT NOT NULL)`)
+    for (const l of this.lessons()) {
+      const old = !l.kind
+      if (!old && !l.working) continue
       if (l.working) {
         l.working = false
         l.error = interrupted
-        this.save(l, l.updated)
       }
+      this.atomic(() => {
+        if (old) this.adopt(l)
+        this.save(l, l.updated)
+      })
+    }
+  }
+  // A lesson from before the knowledge map puts its landed ideas on it. The
+  // kind it gets here marks it as done, so a forgotten concept stays forgotten.
+  private adopt(l: Stored) {
+    l.kind = 'lesson'
+    for (const idea of l.ideas) {
+      if (idea.state !== 'landed') continue
+      const check = questions(l, 'check').findLast((q) => q.idea === idea.id && q.answer)
+      this.learn(l, idea, check?.answer?.at ?? l.updated)
+    }
   }
 
   busy() {
@@ -237,11 +324,54 @@ export class Learn {
     if (!l) throw Error('This lesson no longer exists.')
     return l
   }
-  private save(l: Stored, updated = Date.now()) {
+  private save(l: Stored, updated = this.now()) {
     l.updated = updated
     this.db
       .prepare('INSERT OR REPLACE INTO learn_lessons VALUES(?,?,?,?)')
       .run(l.id, l.subject, l.updated, JSON.stringify(l))
+  }
+  private atomic(change: () => void) {
+    this.db.exec('BEGIN')
+    try {
+      change()
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+  private concepts(): StoredConcept[] {
+    return this.db
+      .prepare('SELECT body FROM learn_concepts ORDER BY learned, rowid')
+      .all()
+      .map((r) => JSON.parse(String(r.body)))
+  }
+  private concept(concept: string): StoredConcept | undefined {
+    const row = this.db.prepare('SELECT body FROM learn_concepts WHERE id=?').get(concept)
+    return row && JSON.parse(String(row.body))
+  }
+  private keep(c: StoredConcept) {
+    this.db
+      .prepare(
+        `INSERT INTO learn_concepts VALUES(?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET subject=excluded.subject, learned=excluded.learned, body=excluded.body`,
+      )
+      .run(c.id, c.subject, c.learned, JSON.stringify(c))
+  }
+  private learn(l: Stored, idea: Idea, at: number) {
+    this.keep(newConcept(l, idea, (c) => !!this.concept(c), at))
+  }
+  // A subject lasts as long as it has a lesson or a concept.
+  private tidy(subject: string) {
+    this.db
+      .prepare(
+        `DELETE FROM learn_subjects WHERE id=? AND id NOT IN (SELECT subject FROM learn_lessons)
+         AND id NOT IN (SELECT subject FROM learn_concepts)`,
+      )
+      .run(subject)
+  }
+  private now() {
+    return this.opts.now?.() ?? Date.now()
   }
   private subjects(): Subject[] {
     return this.db
@@ -287,9 +417,11 @@ export class Learn {
     // Read again: the learner may have renamed the lesson or changed its model.
     const settle = (change: (fresh: Stored) => void) => {
       const fresh = this.get(l.id)
-      change(fresh)
-      fresh.working = false
-      this.save(fresh)
+      this.atomic(() => {
+        change(fresh)
+        fresh.working = false
+        this.save(fresh)
+      })
       this.running.delete(l.id)
       this.changed(l.id)
     }
@@ -297,8 +429,22 @@ export class Learn {
       const reply = await this.tutor(l, step, controller.signal, current)
       if (!current()) return
       settle((fresh) => {
-        advance(fresh, step, reply)
+        const now = this.now()
+        const learned = advance(fresh, step, reply, now)
         delete fresh.owed
+        if (learned.landed) this.learn(fresh, learned.landed, now)
+        const q = answered(fresh)
+        for (const { concept, outcome } of learned.practiced ?? []) {
+          const c = this.concept(concept)
+          // The learner may have taken it off the map in the meantime.
+          if (!c) continue
+          const how = {
+            outcome,
+            hints: q?.hints?.length ?? 0,
+            guessed: q?.answer?.confidence === 'guess',
+          }
+          this.keep(practiced(c, how, now))
+        }
       })
     } catch (error) {
       if (!current()) return
@@ -319,9 +465,13 @@ export class Learn {
     const usage = (r: UsageReport) => {
       if (!this.closed) this.opts.usage(m, r)
     }
-    const base = buildPrompt(l, step, historyBudget(m))
+    const known = l.practice ? [] : relevant(l, this.concepts())
+    const base = buildPrompt(l, step, historyBudget(m), known)
+    // What k1, k2 and so on mean in this prompt.
+    const names = (l.practice?.targets ?? shownConcepts(l, step, known)).map((c) => c.id)
     // Only these steps keep the prose, so only these show it being written.
-    const shown = step !== 'measure' && step !== 'plan' && step !== 'predict'
+    // A hint waits until it has been checked.
+    const shown = !['measure', 'plan', 'predict', 'problem', 'hint'].includes(step)
     let prompt = base
     for (let attempt = 0; ; attempt++) {
       const stream = proseStream((piece) => {
@@ -333,7 +483,7 @@ export class Learn {
           ? await demoTutor(l, step, signal, delta)
           : await this.opts.infer(m, system, prompt, undefined, signal, delta, usage)
       signal.throwIfAborted()
-      const reply = readReply(raw, l, step)
+      const reply = readReply(raw, l, step, names)
       if (!reply.problems.length) return reply
       if (attempt)
         throw Error(
@@ -357,20 +507,24 @@ export class Learn {
         return { subjects: this.subjects(), lessons: this.lessons().map(summary) } satisfies LearnList
       case 'learnGet':
         return publicLesson(this.get(parse(op, data).lesson))
+      case 'learnMap':
+        return { concepts: this.concepts().map(publicConcept) } satisfies KnowledgeMap
       case 'learnCreate': {
         const d = parse(op, data)
         const model = this.model(d.model).id
-        const now = Date.now()
+        const now = this.now()
         const line = d.goal.split('\n')[0]
         const l: Stored = {
           id: randomUUID(),
           subject: this.subject(d.subject, d.subjectName),
+          kind: 'lesson',
           title: line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line,
           titled: false,
           phase: 'measure',
           working: false,
           goal: d.goal,
           ...(d.background ? { background: d.background } : {}),
+          ...(d.material ? { material: d.material } : {}),
           model,
           ideas: [],
           entries: [],
@@ -386,10 +540,10 @@ export class Learn {
       case 'learnAsk': {
         const d = parse(op, data)
         const l = this.idle(d.lesson)
-        l.entries.push({ type: 'learner', id: randomUUID(), at: Date.now(), text: d.text })
+        l.entries.push({ type: 'learner', id: randomUUID(), at: this.now(), text: d.text })
         // After an interrupted step, the message goes along with that step
         // instead of taking its place.
-        this.start(l, l.owed && l.owed !== 'reply' ? l.owed : l.phase === 'plan' ? 'revise' : 'reply')
+        this.start(l, l.owed && !isAside(l.owed) ? l.owed : l.phase === 'plan' ? 'revise' : 'reply')
         return
       }
       case 'learnBegin': {
@@ -402,6 +556,28 @@ export class Learn {
         l.phase = 'teach'
         first.state = 'current'
         this.start(l, 'predict')
+        return
+      }
+      case 'learnPractice':
+        return this.practice(parse(op, data))
+      case 'learnHint': {
+        const l = this.idle(parse(op, data).lesson)
+        const open = pending(l)
+        if (open?.purpose !== 'problem') throw Error('There is no open problem to give a hint for.')
+        if ((open.hints?.length ?? 0) >= maxHints)
+          throw Error('There are no more hints for this problem. Answer it, or skip it.')
+        this.start(l, 'hint')
+        return
+      }
+      case 'learnForget': {
+        const gone = this.concept(parse(op, data).concept)
+        if (!gone) throw Error('This idea is no longer on your map.')
+        this.atomic(() => {
+          for (const c of reconnect(this.concepts(), gone)) this.keep(c)
+          this.db.prepare('DELETE FROM learn_concepts WHERE id=?').run(gone.id)
+          this.tidy(gone.subject)
+        })
+        this.opts.notify(null)
         return
       }
       case 'learnSkip':
@@ -448,9 +624,7 @@ export class Learn {
         this.running.delete(l.id)
         call?.abort()
         this.db.prepare('DELETE FROM learn_lessons WHERE id=?').run(l.id)
-        this.db
-          .prepare('DELETE FROM learn_subjects WHERE id=? AND id NOT IN (SELECT subject FROM learn_lessons)')
-          .run(l.subject)
+        this.tidy(l.subject)
         this.opts.notify(null)
         return
       }
@@ -459,6 +633,54 @@ export class Learn {
     }
   }
 
+  private practice(d: z.output<typeof inputs.learnPractice>) {
+    const model = this.model(d.model).id
+    const now = this.now()
+    const all = this.concepts()
+    let targets: StoredConcept[]
+    if (d.concepts?.length) {
+      targets = [...new Set(d.concepts)].flatMap((wanted) => all.find((c) => c.id === wanted) ?? [])
+      if (!targets.length) throw Error('This idea is no longer on your map.')
+      if (targets.length > maxTargets) targets = mostDue(targets, now)
+    } else {
+      const subject = d.subject && this.subject(d.subject)
+      targets = mostDue(
+        all.filter((c) => !subject || c.subject === subject),
+        now,
+      )
+      if (!targets.length)
+        throw Error(
+          `There is nothing to practice ${subject ? 'in this subject ' : ''}yet. Learn an idea in a lesson first.`,
+        )
+    }
+    targets = targets.slice(0, maxTargets)
+    const subject = targets[0].subject
+    const mixed = targets.some((c) => c.subject !== subject)
+    const name = this.subjects().find((s) => s.id === subject)?.name
+    const l: Stored = {
+      id: randomUUID(),
+      subject,
+      kind: 'practice',
+      // Doesn't name the ideas: which one a problem needs is for the learner to find.
+      title: mixed || !name ? 'Mixed practice' : 'Practice: ' + name,
+      titled: true,
+      phase: 'practice',
+      working: false,
+      goal: 'Use what you have learned in new situations.',
+      model,
+      ideas: [],
+      entries: [],
+      misses: {},
+      practice: {
+        targets: targets.map(({ id, title, claim, strength }) => ({ id, title, claim, strength })),
+        total: d.total,
+      },
+      created: now,
+      updated: now,
+    }
+    this.start(l, 'problem')
+    return { id: l.id }
+  }
   private answer(d: z.output<typeof inputs.learnAnswer>) {
     const l = this.get(d.lesson)
     const asked = questions(l).find((q) => q.id === d.question)
@@ -475,7 +697,7 @@ export class Learn {
       ...given,
       ...(confidence ? { confidence } : {}),
       ...(thinking ? { thinking } : {}),
-      at: Date.now(),
+      at: this.now(),
     }
     if (dontKnow) q.verdict = 'wrong'
     else if (q.kind === 'choice') q.verdict = choice === q.correct ? 'right' : 'wrong'
@@ -487,11 +709,21 @@ export class Learn {
           : 'measure'
         : q.purpose === 'predict'
           ? 'teach'
-          : 'check',
+          : q.purpose === 'problem'
+            ? 'review'
+            : 'check',
     )
   }
   private skip(lesson: string) {
     const l = this.idle(lesson)
+    if (l.phase === 'practice') {
+      // After a failed review there is no open problem. Skipping then passes
+      // over the feedback, and the answer counts for nothing.
+      const q = pending(l) ?? (l.owed === 'review' ? answered(l) : undefined)
+      if (!q) throw Error('There is nothing to skip here.')
+      q.skipped = true
+      return this.start(l, moreProblems(l) ? 'problem' : 'summary')
+    }
     const idea = currentIdea(l)
     if (l.phase !== 'measure' && !idea) throw Error('There is nothing to skip here.')
     const open = pending(l)

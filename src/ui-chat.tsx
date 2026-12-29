@@ -10,6 +10,7 @@ import {
   Circle,
   CircleHelp,
   CircleAlert,
+  GraduationCap,
   ShieldCheck,
   LoaderCircle,
   MessageCircle,
@@ -37,6 +38,7 @@ import { call, errorText, FileCard, IconBtn, ModelIcon, useRoom, when } from './
 import { ErrorNote } from './ui-kit.js'
 import { useDictation } from './dictation/useDictation.js'
 import { insertAt } from './dictation/state.js'
+import { teachThis } from './learn/teach.js'
 
 // Allow or deny a request where it was raised: on the thread card in the
 // coordinator chat and at the bottom of the waiting thread.
@@ -145,7 +147,7 @@ function ThreadCard({ thread }: { thread: Thread }) {
   )
 }
 
-function Entry({ m }: { m: Message }) {
+function Entry({ m, title }: { m: Message; title: string }) {
   const { v, p, go, notice } = useRoom()
   const mdl = v.models.find((x) => x.id === m.model),
     thread = p.threads.find((t) => t.id === m.thread)
@@ -194,6 +196,16 @@ function Entry({ m }: { m: Message }) {
               {m.text}
             </Markdown>
           </div>
+          {m.id !== 'live' && (
+            <button
+              className="teach-this"
+              title="Start a lesson about this reply in Learn"
+              onClick={() => teachThis({ text: m.text, label: 'From ' + title })}
+            >
+              <GraduationCap size={14} />
+              Teach me this
+            </button>
+          )}
         </>
       ) : m.role === 'handoff' && thread ? (
         thread === p.threads[0] ? (
@@ -435,9 +447,14 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
               </div>
             )}
             {t.messages.map((m) => (
-              <Entry key={m.id} m={m} />
+              <Entry key={m.id} m={m} title={t.title} />
             ))}
-            {live && <Entry m={{ role: 'agent', model: t.model, id: 'live', at: Date.now(), text: live }} />}
+            {live && (
+              <Entry
+                m={{ role: 'agent', model: t.model, id: 'live', at: Date.now(), text: live }}
+                title={t.title}
+              />
+            )}
             {output && <CommandOutput text={output} />}
             {pending.map((a) => (
               <ApprovalActions key={a.id} approval={a} detail />
@@ -520,9 +537,7 @@ export function Chat({ t, lead = false }: { t: Thread; lead?: boolean }) {
             </span>
           </div>
         )}
-        {desktop && dictation.state.phase === 'error' && (
-          <ErrorNote>{dictation.state.message}</ErrorNote>
-        )}
+        {desktop && dictation.state.phase === 'error' && <ErrorNote>{dictation.state.message}</ErrorNote>}
         {desktop && (mic === 'recording' || mic === 'transcribing') && (
           <small className="dictation-status" role="status">
             {mic === 'recording' ? 'Recording. Click the mic again to stop.' : 'Transcribing…'}

@@ -11,6 +11,18 @@ Learn is Vector's second space, next to Work. Switch between them at the top of 
 
 "Ask the tutor" answers a side question at any point without moving the lesson on.
 
+## Practice
+
+A practice session poses 1 to 8 problems that need ideas from earlier lessons without naming them. The learner can take up to three hints, each a little larger. Each answer updates how strong the idea is (new, shaky or solid) and when it is next worth practising: solid ideas come back after 2, 5, 12, 30, then 60 days, shaky ones within a day.
+
+## The knowledge map
+
+Every idea that lands becomes a concept on the map, linked to the ideas it rests on. Concepts outlive their lesson. The tutor sees them when it plans a new lesson, so it can build on them instead of teaching them again. The learner can take a concept off the map.
+
+## Teach me this
+
+Every agent reply in Work has a "Teach me this" button. It opens Learn with the reply attached as material for a new lesson. Nothing is sent to a model until the learner starts the lesson.
+
 ## How it is built
 
 | File | What it does |
@@ -18,6 +30,9 @@ Learn is Vector's second space, next to Work. Switch between them at the top of 
 | `src/learn/types.ts` | The contract between the window and the main process: requests, events and data. |
 | `src/learn/service.ts` | `Learn`: storage, validation and the step machine. |
 | `src/learn/tutor.ts` | Prompts, the reply format and its parser. |
+| `src/learn/practice.ts` | Practice prompts, reply checks and outcomes. |
+| `src/learn/concepts.ts` | Strength, due dates and the links between concepts. |
+| `src/learn/teach.ts` | Hands text from Work to a new lesson. |
 | `src/learn/demo.ts` | The offline sample lesson, used by the Demo model. |
 | `src/learn/LearnUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `layout.ts` places the map. |
 

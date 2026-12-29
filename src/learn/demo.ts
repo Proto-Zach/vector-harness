@@ -1,4 +1,5 @@
 import { setTimeout as wait } from 'node:timers/promises'
+import { moreProblems, problems, type Session } from './practice.js'
 import {
   answered,
   currentIdea,
@@ -195,7 +196,146 @@ Something to try: shine a white torch through a glass of water with a few drops 
 
 That is the end of the demo. Choose a model in a new lesson to learn something of your own.`
 
+// Practice for the concepts this demo teaches. needs holds idea ids.
+type Problem = {
+  needs: string[]
+  ask: string
+  hints: string[]
+  // Words that a good open answer is likely to contain.
+  look?: RegExp
+  right: string
+  missed: string
+}
+const exercises: Problem[] = [
+  {
+    needs: ['mixture'],
+    ask: `@@question open
+A stage has only white lamps. The designer hangs a sheet of green plastic in front of one, and the floor turns green, but also clearly darker than before. Why darker?
+@@why
+A good answer says that the white light held many colors and that the plastic took most of them away, so less light is left.`,
+    hints: [
+      'Compare what enters the plastic with what comes out on the other side.',
+      'Does the plastic make any light of its own? If not, where can the green have come from?',
+      'Count the colors that arrive at the plastic. Now follow the ones that aren’t green.',
+    ],
+    look: /absorb|block|remov|filter|less light|tak(?:e|es|ing) away|other colou?rs|mix/i,
+    right:
+      'You followed the light instead of the plastic, and that settles it. **White light is a mixture**, so the sheet can only take colors away. The floor gets the green that was there all along and loses the rest, which is why it is darker.',
+    missed:
+      'Follow the light through the sheet. **White light is a mixture** of colors, and the plastic makes none of its own. It lets the green part through and absorbs most of the others. What reaches the floor is a part of what was there before, and a part is darker than the whole.',
+  },
+  {
+    needs: ['scatter'],
+    ask: `@@question choice
+Two lasers shine through the same long tube of clean air, one violet and one deep red, equally strong at the start. At the far end you measure both beams. What do you find?
+@@option right
+The violet beam has lost more of its light.
+@@option
+The red beam has lost more of its light.
+@@option
+Both beams have lost the same amount.
+@@why
+Violet has the shorter wavelength, so air turns more of it aside on the way and less arrives.`,
+    hints: [
+      'Light that is missing at the end must have gone somewhere on the way.',
+      'Ask what sets the two lasers apart, and whether a molecule of air would care.',
+      'Put the two wavelengths in order. Then recall which end of that order air disturbs more.',
+    ],
+    right:
+      'Right: you turned a fact about the side of a beam into one about its end. **Air scatters short wavelengths most**, so what leaves the violet beam sideways is missing at the far end.',
+    missed:
+      'Think of what is lost on the way. **Air scatters short wavelengths most**, and violet is the shorter of the two. Every bit of light that is turned aside is missing from the beam at the far end, so the violet one arrives weaker.',
+  },
+  {
+    needs: ['scatter', 'sky'],
+    ask: `@@question open
+Far mountains on a clear day look bluish, although close up they are dark green. What puts the blue there?
+@@why
+A good answer says that sunlight crossing the air between you and the mountain is scattered toward you, and that this scattered light is mostly blue.`,
+    hints: [
+      'The mountain itself is the same near and far. What is different about the view?',
+      'There are kilometers of sunlit air between you and the slope. What does light do in there?',
+      'Some of the light you see from that direction never touched the mountain. Which color would it mostly be?',
+    ],
+    look: /scatter|air|atmosphere|aside/i,
+    right:
+      'You looked for the light’s last turn, which is the heart of it. The air between you and the slope works like a thin piece of sky: it **scatters blue most**, and some of that **is turned toward you**. The farther the mountain, the more air, and the bluer it looks.',
+    missed:
+      'The slope is still green. What changed is the air in between. Sunlight crosses it, the air **scatters blue most**, and some of that light **is turned toward you**. So you see the dark mountain through a thin piece of sky, and more distance means more blue.',
+  },
+  {
+    needs: ['mixture', 'sky'],
+    ask: `@@question choice
+On a planet with air like ours, the star sends out only pure red light. What color is its daytime sky, away from the star?
+@@option right
+A faint red, since there is no other light to turn aside.
+@@option
+Blue as here, since air gives the sky its own color.
+@@option
+Fully black, since red light can never be scattered.
+@@why
+Air only redirects light that is there. With red alone it still turns a little of it aside, so the sky is a dim red.`,
+    hints: [
+      'List the light that enters this air before you ask what the air does to it.',
+      'Air scatters short waves more, but does that mean long ones are not scattered at all?',
+      'What reaches your eye from the empty sky has to be some of the starlight. So which colors are possible?',
+    ],
+    right:
+      'Right. You asked first which light is available. Our sky can be blue because **sunlight is a mixture** with blue in it. Air adds nothing, it only **turns some light toward you**, and here all of that light is red.',
+    missed:
+      'Start with the light that is available. Our sky is blue only because **sunlight is a mixture** that contains blue. Air makes no color. It **turns some light toward you**, a little of the red too, and here red is all there is. So the sky is a dim red.',
+  },
+]
+// For concepts from other lessons, which an offline script knows nothing about.
+const general = (concept: { id: string; title: string; claim: string }): Problem => ({
+  needs: [concept.id],
+  ask: `@@question open
+Think of something you saw or did this week that an idea from your earlier lessons would explain. What was it, and how does the idea explain it?
+@@why
+A good answer names a real situation and says step by step how the idea accounts for it.`,
+  hints: [
+    'Start from the situation, not from the idea: what was surprising or useful about it?',
+    'Say what would have happened if things worked the other way.',
+    'Write one sentence that begins with "because".',
+  ],
+  right: '',
+  missed: `I'm a scripted demo, so I can't judge this one. Compare it yourself with the idea I had in mind, **${concept.title}**: ${concept.claim}\n\nWith a real model, the feedback would speak to what you wrote.`,
+})
+const practiceEnd = `That is the end of the practice. The ideas you used without a hint come back in a few days, and the others sooner. Trying again after a pause is what makes them last.
+
+This was a scripted demo. With a real model, the problems fit whatever you have learned.`
+
+function practiceScript(l: Stored, session: Session, step: Step): string {
+  const mine = (idea: string) =>
+    session.targets.findIndex((c) => c.id === idea || (c.id.endsWith(':' + idea) && plan.includes(c.claim)))
+  const fitting = exercises.filter((e) => e.needs.every((n) => mine(n) >= 0))
+  const covered = new Set(fitting.flatMap((e) => e.needs.map(mine)))
+  const set = [...fitting, ...session.targets.filter((_, i) => !covered.has(i)).map(general)]
+  const names = (p: Problem) => p.needs.map((n) => 'k' + (mine(n) + 1))
+  const asked = problems(l).length
+  const pose = () => {
+    const next = set[asked % set.length]
+    return `@@uses\n${names(next).join(', ')}\n${next.ask}`
+  }
+  if (step === 'problem') return pose()
+  if (step === 'summary') return '@@say\n' + practiceEnd
+  const now = set[(asked - 1) % set.length]
+  const q = problems(l).at(-1)!
+  if (step === 'hint') return '@@say\n' + now.hints[(q.hints?.length ?? 0) % now.hints.length]
+  const good = q.verdict ? q.verdict === 'right' : !!now.look?.test(q.answer?.text ?? '')
+  const outcome = good ? 'right' : (q.verdict ?? 'partly')
+  return [
+    ...(q.verdict ? [] : ['@@verdict ' + outcome]),
+    '@@outcome',
+    ...names(now).map((k) => `${k}: ${outcome}`),
+    '@@say',
+    good ? now.right : now.missed,
+    moreProblems(l) ? pose() : '@@summary\n' + practiceEnd,
+  ].join('\n')
+}
+
 function script(l: Stored, step: Step): string {
+  if (l.practice && step !== 'reply') return practiceScript(l, l.practice, step)
   const judge = unjudged(l)
   // Keyword spotting is all an offline script can do.
   const good = /colou?r|spectr|rainbow|wavelength|mixture/i.test(judge?.answer?.text ?? '')
@@ -245,6 +385,8 @@ ${plan}`
     case 'reply':
       return `@@say
 I'm a scripted demo and can't answer questions of my own. With a real model you can ask anything here, and the lesson waits for you where it is.`
+    default:
+      throw Error('The demo has no script for this step.')
   }
 }
 

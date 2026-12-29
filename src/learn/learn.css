@@ -89,6 +89,18 @@
   font-size: 13px;
 }
 
+.learn-views .learn-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--active);
+  color: var(--fg);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 /* Start */
 .learn-start {
   width: min(100%, 640px);
@@ -650,6 +662,466 @@
   padding-left: 14px;
 }
 
+/* Text a lesson is about */
+.learn-quote {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.learn-quote-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.learn-quote-head svg {
+  color: var(--muted);
+}
+.learn-quote blockquote {
+  margin: 0;
+  color: var(--muted);
+}
+.learn-quote blockquote:not([data-open]) {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.learn-quote blockquote[data-open] {
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+  color: var(--fg);
+}
+.learn-quote .learn-quiet {
+  justify-self: start;
+  margin-left: -9px;
+}
+.learn-goal .learn-quote {
+  margin-bottom: 14px;
+}
+
+/* How well an idea is held: always an icon and words, never color alone. */
+.learn .learn-strength {
+  color: var(--muted);
+}
+.learn .learn-strength[data-strength='shaky'] {
+  color: var(--warn);
+}
+.learn .learn-strength[data-strength='solid'] {
+  color: var(--ok);
+}
+.learn .learn-due,
+.learn-standing [data-due] {
+  color: var(--accent);
+}
+.learn-standing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-weight: 400;
+}
+.learn-standing span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Practice */
+.learn-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.learn-search > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.learn .learn-search input {
+  width: 100%;
+  padding-left: 32px;
+  color: var(--fg);
+  font-size: 14px;
+}
+.learn-picklist {
+  display: grid;
+  gap: 14px;
+}
+.learn-picklist > .learn-quiet {
+  justify-self: start;
+}
+.learn-picks {
+  display: grid;
+  gap: 1px;
+}
+.learn-picks > small {
+  margin-bottom: 4px;
+}
+.learn-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 7px 10px;
+  margin: 0 -10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.learn-pick:hover {
+  background: var(--surface-2);
+}
+.learn-pick:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.learn-pick > span {
+  min-width: 0;
+}
+.learn-pick > :is(input, svg) {
+  flex-shrink: 0;
+  margin: 3px 0 0;
+}
+.learn .learn-pick > input {
+  min-height: 0;
+  accent-color: var(--accent);
+}
+.learn-practice .learn-segments {
+  justify-self: start;
+}
+.learn-go .learn-quiet {
+  margin-left: 0;
+}
+.learn-hints {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.learn-hints > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.learn-hints > .learn-quiet {
+  margin-left: -9px;
+}
+.learn-hints > [role='log'] {
+  display: grid;
+  gap: 12px;
+}
+.learn-hints > [role='log']:empty {
+  display: none;
+}
+.learn-hint {
+  min-width: 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.learn-needed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.learn-needed button {
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  white-space: normal;
+}
+.learn-results {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+.learn-results h2 {
+  font-size: 17px;
+}
+.learn-results ul,
+.learn-list ul,
+.learn-legend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.learn-results ul {
+  display: grid;
+  gap: 12px;
+}
+.learn-results li {
+  display: flex;
+  gap: 10px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.learn-results li > svg {
+  margin-top: 3px;
+}
+
+/* Knowledge map */
+.learn-know {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.learn-know > .error-note {
+  padding: 8px 24px;
+}
+.learn-know-head {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 10px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.learn-know-head h1 {
+  flex: 1 0 auto;
+  font-size: 17px;
+  letter-spacing: -0.2px;
+}
+.learn-know-head :is(select, input) {
+  font-size: 13px;
+  padding-block: 5px;
+  background: var(--bg);
+  border-color: var(--line);
+}
+.learn-know-head select {
+  max-width: 190px;
+}
+.learn-know-head .learn-search {
+  width: 230px;
+}
+.learn-know-head .learn-search small {
+  position: absolute;
+  right: 30px;
+  pointer-events: none;
+}
+.learn-segments button {
+  justify-content: center;
+  padding: 4px 13px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.learn-segments button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--fg);
+}
+.learn-stacked {
+  flex-direction: column;
+}
+.learn-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.learn-canvas-view {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.learn-canvas-view > div {
+  box-sizing: content-box;
+  padding: 20px 20px 64px;
+}
+.learn-canvas .learn-graph {
+  transform-origin: 0 0;
+}
+.learn-canvas .learn-graph h2 {
+  position: absolute;
+  left: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.learn-graph h2 small {
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.learn-graph > svg path.faint {
+  stroke-opacity: 0.35;
+}
+.learn-graph .learn-node {
+  position: absolute;
+  min-height: 0;
+  gap: 7px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  font-size: 12.5px;
+  line-height: 1.3;
+  white-space: normal;
+}
+.learn-canvas .learn-node {
+  scroll-margin: 36px 36px 76px;
+}
+.learn-canvas .learn-node:hover {
+  background: var(--surface-2);
+}
+.learn-node[data-strength='shaky'] {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--warn) 65%, transparent);
+}
+.learn-node[data-strength='solid'] {
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+}
+.learn-canvas .learn-node[data-near] {
+  border-color: var(--accent);
+}
+.learn-canvas .learn-node[aria-expanded='true'] {
+  background: var(--active);
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.learn-node[data-faint] {
+  color: color-mix(in srgb, var(--fg) 35%, transparent);
+}
+.learn-node[data-faint] svg {
+  opacity: 0.4;
+}
+.learn-node .learn-due {
+  margin-left: auto;
+  align-self: flex-start;
+}
+.learn-zoom {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.learn-zoom small {
+  width: 40px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.learn-details {
+  display: grid;
+  gap: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.learn-details > * {
+  min-width: 0;
+}
+.learn-details > p {
+  max-width: 64ch;
+}
+.learn-details h2 {
+  font-size: 16px;
+  line-height: 1.35;
+  outline: none;
+}
+.learn-details > .secondary {
+  justify-self: start;
+}
+.learn-details-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.learn-details-standing {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: -8px;
+}
+.learn-links {
+  display: grid;
+  gap: 1px;
+}
+.learn-links > small {
+  margin-bottom: 3px;
+}
+.learn-links button {
+  margin-left: -9px;
+  white-space: normal;
+  line-height: 1.35;
+}
+.learn-links button span {
+  min-width: 0;
+}
+.learn-legend {
+  display: grid;
+  gap: 8px;
+}
+.learn-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.learn-legend small {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.learn-sheet {
+  flex-shrink: 0;
+  max-height: 56%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 20px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.learn-list {
+  flex: 1;
+  min-width: 0;
+  padding: 20px 24px 40px;
+}
+.learn-list section {
+  max-width: 720px;
+  margin-bottom: 28px;
+}
+.learn-list h2 {
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+.learn-list li button {
+  width: calc(100% + 18px);
+  margin-left: -9px;
+  min-height: 44px;
+  align-items: flex-start;
+  white-space: normal;
+  line-height: 1.4;
+  scroll-margin: 20px;
+}
+.learn-list li svg {
+  margin-top: 2px;
+}
+.learn-list li .learn-standing svg {
+  margin-top: 0;
+}
+.learn-list li button > span {
+  min-width: 0;
+}
+.learn-list li button[aria-expanded='true'] {
+  background: var(--active);
+}
+
 /* One narrow column: the header scrolls away with the lesson. */
 .learn-column .learn-head {
   padding: 10px 16px 12px;
@@ -723,6 +1195,37 @@
 .learn-compact .learn-segments label {
   flex: 1;
   min-height: 44px;
+}
+.learn-compact .learn-know-head {
+  padding: 10px 16px;
+}
+.learn-compact .learn-know-head > :is(.learn-search, select) {
+  flex: 1 1 40%;
+  max-width: none;
+  width: auto;
+  order: 1;
+}
+.learn-compact .learn-know-head .learn-segments {
+  flex: 0 0 auto;
+}
+.learn-compact .learn-know-head :is(input, select) {
+  font-size: 16px;
+}
+.learn-compact .learn-graph .learn-node {
+  min-height: 0;
+}
+.learn-compact .learn-list {
+  padding: 16px;
+}
+.learn-compact .learn-progress.learn-problems small {
+  margin-left: 0;
+}
+.learn-compact .learn-progress.learn-problems progress {
+  display: block;
+  flex: 1;
+}
+.learn-compact .learn-practice .learn-segments {
+  justify-self: stretch;
 }
 @media (pointer: coarse) {
   .learn :is(button, select) {

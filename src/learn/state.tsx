@@ -3,15 +3,21 @@
 // types.ts.
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { call, errorText } from '../ui-base.js'
-import type { Lesson, LearnList, LearnOp } from './types.js'
+import { pendingMaterial, teachEvent } from './teach.js'
+import type { KnowledgeMap, Lesson, LearnList, LearnOp } from './types.js'
 
 const OPEN_KEY = 'vector.learn.lesson'
 
+// What `open` takes besides a lesson's id and '' (the start view).
+export const views = ['practice', 'map']
+
 export type LearnState = {
   list?: LearnList
+  // Every concept learned so far.
+  map?: KnowledgeMap
   // Why the list or the open lesson could not be loaded.
   error: string
-  // The open lesson's id, '' for the start view.
+  // The open lesson's id, a view's name, or '' for the start view.
   selected: string
   lesson?: Lesson
   // The tutor's reply so far, while it is being written.
@@ -32,12 +38,13 @@ type Reply = { text: string; ended: boolean }
 
 export function useLearn(active: boolean): LearnState {
   const [list, setList] = useState<LearnList>()
+  const [map, setMap] = useState<KnowledgeMap>()
   const [lesson, setLesson] = useState<Lesson>()
   const [partials, setPartials] = useState<Record<string, Reply>>({})
   const [error, setError] = useState('')
   const [Prose, setProse] = useState<ComponentType<{ text: string }>>()
-  const [selected, select] = useState(() => localStorage.getItem(OPEN_KEY) || '')
-  const now = useRef({ selected, active, seq: 0, listSeq: 0, lessonSeq: 0, openedAt: 0 }).current
+  const [selected, select] = useState(() => (pendingMaterial() ? '' : localStorage.getItem(OPEN_KEY) || ''))
+  const now = useRef({ selected, active, seq: 0, listSeq: 0, mapSeq: 0, lessonSeq: 0, openedAt: 0 }).current
   now.active = active
 
   const open = useCallback((id: string) => {
@@ -63,22 +70,36 @@ export function useLearn(active: boolean): LearnState {
       setList(next)
       // Deleted from another window. A list asked for before the lesson was
       // opened may be too old to have it.
-      if (now.selected && seq > now.openedAt && !next.lessons.some((l) => l.id === now.selected)) open('')
+      const lesson = now.selected && !views.includes(now.selected)
+      if (lesson && seq > now.openedAt && !next.lessons.some((l) => l.id === now.selected)) open('')
+    }
+    const loadMap = async () => {
+      const next: KnowledgeMap = await call('learnMap')
+      if (seq < now.mapSeq) return
+      now.mapSeq = seq
+      // Most changes don't touch the map, and laying it out again takes a while.
+      setMap((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next))
     }
     const loadLesson = async () => {
-      if (!id) return
+      if (!id || views.includes(id)) return
       const next: Lesson = await call('learnGet', { lesson: id })
       if (id !== now.selected || seq < now.lessonSeq || seq <= now.openedAt) return
       now.lessonSeq = seq
       setLesson(next)
       setPartials(({ [id]: old, ...rest }) => (old && !old.ended ? { ...rest, [id]: old } : rest))
     }
-    const results = await Promise.allSettled([loadList(), loadLesson()])
+    const results = await Promise.allSettled([loadList(), loadLesson(), loadMap()])
     if (seq !== now.seq || id !== now.selected) return
     const failed = results.find((r) => r.status === 'rejected')
     setError(failed ? errorText(failed.reason) : '')
   }, [open])
 
+  // Text to learn about can come from Work at any time (teach.ts).
+  useEffect(() => {
+    const start = () => open('')
+    window.addEventListener(teachEvent, start)
+    return () => window.removeEventListener(teachEvent, start)
+  }, [open])
   useEffect(() => {
     if (!active) return
     void refresh()
@@ -147,8 +168,8 @@ export function useLearn(active: boolean): LearnState {
   )
   const partial = lesson?.working ? partials[lesson.id]?.text || '' : ''
   return useMemo(
-    () => ({ list, error, selected, lesson, partial, Prose, open, act, request, refresh }),
-    [list, error, selected, lesson, partial, Prose, open, act, request, refresh],
+    () => ({ list, map, error, selected, lesson, partial, Prose, open, act, request, refresh }),
+    [list, map, error, selected, lesson, partial, Prose, open, act, request, refresh],
   )
 }
 

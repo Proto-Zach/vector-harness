@@ -718,6 +718,28 @@ small,
   border-radius: 9px;
   margin-top: 7px;
 }
+.entry .teach-this {
+  color: var(--muted);
+  font-size: 12px;
+  gap: 6px;
+  margin: 2px 0 0 -9px;
+  padding: 3px 9px;
+}
+/* Quiet until the reply is pointed at or tabbed to. Touch has no pointing. */
+@media (hover: hover) {
+  .entry .teach-this {
+    opacity: 0;
+  }
+  .entry:hover .teach-this,
+  .entry .teach-this:focus-visible {
+    opacity: 1;
+  }
+}
+@media (pointer: coarse) {
+  .entry .teach-this {
+    min-height: 40px;
+  }
+}
 .entry .stamp {
   color: var(--muted);
   font-size: 12px;
