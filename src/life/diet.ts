@@ -22,10 +22,25 @@ export const brief = z.union([
     budget: z.number().nullable(),
     favorites: z.array(z.string()),
     recent: z.array(z.object({ title: z.string(), outcome: z.string() })),
+    // Sites from before recipes could be saved leave these out.
+    targets: z.object({ calories: z.number().nullable(), protein: z.number().nullable() }).optional(),
+    saved: z
+      .array(
+        z.object({
+          id: z.guid(),
+          title: z.string(),
+          minutes: z.number(),
+          servings: z.number(),
+          calories: z.number().optional(),
+          protein: z.number().optional(),
+          ingredients: z.array(z.string()),
+        }),
+      )
+      .default([]),
   }),
 ])
 type Week = Exclude<z.output<typeof brief>, { off: string }>
-const recipe = z.object({
+export const recipe = z.object({
   title: line(80),
   minutes: z.number().int().min(5).max(240),
   servings: z.number().int().min(1).max(12),
@@ -48,9 +63,13 @@ const recipe = z.object({
     .max(25),
   steps: z.array(line(400)).min(1).max(15),
 })
+const dish = z.union([z.object({ saved: z.guid() }), recipe])
 const menu = z.object({
-  dinners: z.array(z.object({ day, recipe })).min(1).max(7),
-  spares: z.array(recipe).max(4),
+  dinners: z
+    .array(z.object({ day, recipe: dish }))
+    .min(1)
+    .max(7),
+  spares: z.array(dish).max(4),
   prep: z.array(line(200)).max(8),
 })
 
@@ -70,6 +89,8 @@ Rules:
 - Share fresh ingredients between dinners so that little is left over. "budget" is dollars for the whole shop; null means no limit.
 - Food that spoils soonest goes on the earliest evenings.
 - Vary the main ingredient and the style. You may bring back a favorite, but nothing from "recent" that is not one. An outcome of "out" or "skipped" says little about the dish.
+- "saved" are recipes this household chose. Use them first where they fit the evening, the pantry and the variety, about half the dinners when there are enough. Give one as {"saved":"its id"} in place of a recipe, and don't write it out or change it.
+- "targets" is what one portion of dinner should bring, on average over the week. Build the dinners you write around enough lean protein to come close, with real portions. null or absent means no target.
 - Real food that is satisfying after training and simple to cook well. Each recipe serves "servings".
 - Name ingredients as a grocery store does, without brands or preparation: "Yellow onion", not "1 onion, diced".
 - Weigh meat, rice, pasta and cheese in lb or oz, count whole vegetables and eggs as each, and measure liquids and spices in cup, tbsp or tsp. Leave amount and unit out for "to taste".
@@ -99,7 +120,11 @@ export function read(text: string, week: Week): z.output<typeof menu> {
   if (days.length !== wanted.length || wanted.some((d) => !days.includes(d)))
     throw Error(`There must be one dinner for each of ${wanted.join(', ')}.`)
   const shortest = Math.min(...week.evenings.map((e) => e.minutes))
-  const slow = result.data.spares.find((s) => s.minutes > shortest)
+  const dishes = [...result.data.dinners.map((d) => d.recipe), ...result.data.spares]
+  const unknown = dishes.find((d) => 'saved' in d && !week.saved.some((s) => s.id === d.saved))
+  if (unknown && 'saved' in unknown) throw Error(`There is no saved recipe ${unknown.saved}.`)
+  const spares = result.data.spares.map((s) => ('saved' in s ? week.saved.find((x) => x.id === s.saved)! : s))
+  const slow = spares.find((s) => s.minutes > shortest)
   if (slow) throw Error(`The spare “${slow.title}” takes ${slow.minutes} minutes; ${shortest} is the most.`)
   return result.data
 }
