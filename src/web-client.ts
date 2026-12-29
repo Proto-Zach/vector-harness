@@ -1,5 +1,6 @@
 import type { Bridge, Live } from './shared.js'
 import { APP_NAME } from './brand.js'
+import { onSite, root } from './site.js'
 import './web-login.css'
 import { browserSupportsWebAuthn, startRegistration, startAuthentication } from '@simplewebauthn/browser'
 
@@ -12,14 +13,14 @@ const sameOrigin: RequestInit = {
   cache: 'no-store',
 }
 async function signedIn() {
-  const res = await fetch('/session', { ...sameOrigin, signal: AbortSignal.timeout(8000) })
+  const res = await fetch(root + '/session', { ...sameOrigin, signal: AbortSignal.timeout(8000) })
   if (res.status === 401 || res.status === 403) return false
   if (!res.ok) throw Error('Could not check this browser session.')
   return (await res.json()).ok === true
 }
 
 function post(path: string, body: unknown, signal?: AbortSignal) {
-  return fetch(path, {
+  return fetch(root + path, {
     ...sameOrigin,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Vector': '1' },
@@ -140,7 +141,11 @@ export async function connectBrowser(): Promise<void> {
   let signed = await signedIn().catch(() => null)
   while (signed === null) {
     document.getElementById('root')!.innerHTML =
-      '<main class="web-pair"><div class="web-pair-card" role="status">Reconnecting to Vector…<p>Check that your PC is awake and both devices are connected to Tailscale.</p></div></main>'
+      '<main class="web-pair"><div class="web-pair-card" role="status">Reconnecting to Vector…<p>' +
+      (onSite
+        ? 'Check that your PC is awake and Vector is open there. <a href="/">Back to Today</a>'
+        : 'Check that your PC is awake and both devices are connected to Tailscale.') +
+      '</p></div></main>'
     await new Promise((resolve) => setTimeout(resolve, 3000))
     signed = await signedIn().catch(() => null)
   }
@@ -165,7 +170,7 @@ export async function connectBrowser(): Promise<void> {
   const publish = (event: Live | null) => listeners.forEach((fn) => fn(event))
   const openEvents = () => {
     if (expired || events || !listeners.size) return
-    const source = (events = new EventSource('/events'))
+    const source = (events = new EventSource(root + '/events'))
     source.onmessage = (event) => {
       if (source !== events) return
       try {
@@ -235,7 +240,7 @@ export async function connectBrowser(): Promise<void> {
         data.confirmed = true
       }
       if (op === 'guide') {
-        window.open('/guide', '_blank', 'noopener,noreferrer')
+        window.open(root + '/guide', '_blank', 'noopener,noreferrer')
         return
       }
       const logout = op === 'logout'

@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { connectBrowser } from './web-client.js'
+import { onSite } from './site.js'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
   Boxes,
@@ -104,6 +105,8 @@ function App() {
   const learn = useLearn(space === 'learn')
   const life = useLife(space === 'life')
   const switchSpace = (next: Space) => {
+    // Life is the site's own Today, which also works while this PC is off.
+    if (onSite && next === 'life') return location.assign('/')
     saveSpace(next)
     setMenu(false)
     setSpace(next)

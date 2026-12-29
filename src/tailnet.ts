@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Server } from 'node:https'
 
 const exe = join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')
+export const tailscale = exe
 const run = promisify(execFile)
 const status = async () =>
   JSON.parse((await run(exe, ['serve', 'status', '--json'], { windowsHide: true, timeout: 5000 })).stdout)

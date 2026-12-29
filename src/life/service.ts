@@ -33,6 +33,10 @@ type Link = { site: string; key: string }
 // why it is over; then the key is worthless.
 type Pairing = { site: string; key: string; code: string; expires: number; ended?: string }
 const pairAnswer = z.object({ status: z.enum(['waiting', 'allowed', 'refused']) })
+const doorAnswer = z.object({
+  state: z.enum(['off', 'waiting', 'allowed']),
+  key: z.string().min(32).max(200).optional(),
+})
 type TapOp = 'choose' | 'move' | 'mark' | 'dismiss'
 type Tap = { [K in TapOp]: { op: K; input: Input<K> } }[TapOp]
 type Outcome = { result?: Record<string, unknown>; error?: string }
@@ -356,6 +360,14 @@ export class Life {
       words || `The site has a problem (error ${res.status}). Vector will try again.`,
       !!words && res.status < 500 && ![408, 429].includes(res.status),
     )
+  }
+
+  // Tells the site where this PC can be reached (door.ts), or that it can't be.
+  door(address: string | null) {
+    return this.request('vector/pc', { address }, doorAnswer)
+  }
+  get site() {
+    return this.link?.site ?? ''
   }
 
   private refresh(): Promise<void> {

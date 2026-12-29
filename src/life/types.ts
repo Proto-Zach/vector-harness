@@ -10,6 +10,8 @@
 //   lifePairCancel  {}                desktop only
 //   lifeConnect     {site, key}       desktop only
 //   lifeDisconnect  {}                desktop only
+//   lifeDoor        {on?}             desktop only → DoorState (door.ts). on: turn it
+//                                     on or off
 //   lifeChoose      {suggestion, option}
 //   lifeMove        {item, startsAt}
 //   lifeMark        {item, status}
@@ -48,5 +50,11 @@ export const lifeOps = [
   'lifeSeen',
 ] as const
 // Not offered to a paired browser (web.ts).
-export const lifeDesktopOps = ['lifePair', 'lifePairCancel', 'lifeConnect', 'lifeDisconnect'] as const
+export const lifeDesktopOps = [
+  'lifePair',
+  'lifePairCancel',
+  'lifeConnect',
+  'lifeDisconnect',
+  'lifeDoor',
+] as const
 export type LifeOp = (typeof lifeOps)[number] | (typeof lifeDesktopOps)[number]

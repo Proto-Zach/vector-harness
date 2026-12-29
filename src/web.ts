@@ -1,6 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http'
 import https from 'node:https'
-import { randomBytes, randomInt, createHash } from 'node:crypto'
+import { randomBytes, randomInt, createHash, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { Passkeys } from './passkeys.js'
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs'
@@ -26,6 +26,7 @@ const allowed = new Set<string>([
   'feedbackCapture',
   'labSetup',
   'view',
+  'inbox',
   'modules',
   'update',
   'select',
@@ -71,6 +72,8 @@ const allowed = new Set<string>([
   'environmentApply',
   'sharedWindow',
 ])
+// All that a home screen widget may do, however it got its pairing.
+const widgetOps = new Set(['inbox', 'approve', 'send'])
 const policy =
   "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 type Endpoint = { ip: string; host: string; port: number; tls?: { key: Buffer; cert: Buffer } }
@@ -108,6 +111,17 @@ const textDelay = 40
 const refreshGap = 400
 // The packaged page forbids network access; the browser build talks back to this server.
 const allowConnect = (s: string) => s.replace("connect-src 'none'", "connect-src 'self'")
+// Compares without telling how much matched.
+function sameSecret(given: string | string[] | undefined, key: string) {
+  const hash = (text: string) => createHash('sha256').update(text).digest()
+  return typeof given === 'string' && timingSafeEqual(hash(given), hash(key))
+}
+function siteOrigin(given: string | string[] | undefined): string {
+  if (typeof given !== 'string' || !URL.canParse(given)) return ''
+  const url = new URL(given)
+  const local = url.protocol === 'http:' && url.hostname === '127.0.0.1'
+  return url.origin === given && (url.protocol === 'https:' || local) ? given : ''
+}
 export class Web {
   private forward?: Tailnet
   private passkeys: Passkeys
@@ -141,14 +155,21 @@ export class Web {
     db.exec(
       'CREATE TABLE IF NOT EXISTS web_sessions (digest TEXT PRIMARY KEY, origin TEXT NOT NULL, expires INTEGER NOT NULL, paired INTEGER NOT NULL)',
     )
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('web_sessions') WHERE name='widget'").get())
+      db.exec('ALTER TABLE web_sessions ADD COLUMN widget INTEGER NOT NULL DEFAULT 0')
     db.prepare('DELETE FROM web_sessions WHERE expires <= ?').run(Date.now())
     this.passkeys = new Passkeys(db)
   }
-  private session(key: string) {
+  // Without an origin: is this device still paired at all? Its stream was opened
+  // with the origin checked.
+  private session(key: string, origin?: string) {
     return key
       ? (this.db
-          .prepare('SELECT expires, paired FROM web_sessions WHERE digest=? AND origin=? AND expires>?')
-          .get(key, this.origin, Date.now()) as { expires: number; paired: number } | undefined)
+          .prepare(
+            'SELECT expires, paired, widget FROM web_sessions WHERE digest=? AND origin=coalesce(?,origin) AND expires>?',
+          )
+          .get(key, origin ?? null, Date.now()) as
+          { expires: number; paired: number; widget: number } | undefined)
       : undefined
   }
   issue() {
@@ -242,174 +263,193 @@ export class Web {
     for (const key of new Set(this.streams.values())) if (!this.session(key)) this.disconnect(key)
     for (const res of this.streams.keys()) res.write(': keepalive\n\n')
   }
-  async listen(endpoint: Endpoint) {
-    const { ip, host, port, tls } = endpoint
-    this.error = ''
-    const cookie = tls ? '__Host-Vector' : 'VectorDevice'
-    const request = async (req: IncomingMessage, res: ServerResponse) => {
-      res.setHeader('Content-Security-Policy', policy)
-      res.setHeader('X-Content-Type-Options', 'nosniff')
-      res.setHeader('Cache-Control', 'no-store')
-      res.setHeader('Referrer-Policy', 'same-origin')
-      res.setHeader('X-Frame-Options', 'DENY')
-      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
-      const json = (status: number, data: unknown) => {
-        res.writeHead(status, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify(data))
-      }
-      const encoding = pickEncoding(req.headers['accept-encoding'])
-      const packed = async (status: number, type: string, body: Buffer, as: Encoding) => {
-        const headers: Record<string, string | number> = { 'Content-Type': type, Vary: 'Accept-Encoding' }
-        if (as) headers['Content-Encoding'] = as
-        headers['Content-Length'] = body.length
-        res.writeHead(status, headers)
-        res.end(body)
-      }
-      const deny = (error = 'Access denied') => json(403, { error })
-      const remote = req.socket.remoteAddress || ''
-      if (!this.origin || req.headers.host !== new URL(this.origin).host || !remote || remote !== '127.0.0.1')
-        return deny()
-      if (req.headers.origin && req.headers.origin !== this.origin)
-        return deny(
-          'Open the Vector address directly in Safari and reload. The browser sent a different origin.',
-        )
-      if (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/') return deny()
-      const url = req.url || ''
-      const token =
-        req.headers.cookie
-          ?.split(/;\s*/)
-          .find((s) => s.startsWith(cookie + '='))
-          ?.slice(cookie.length + 1) || ''
-      const key = /^[a-f0-9]{64}$/.test(token) ? digest(token) : ''
-      const signed = this.session(key)
-      const setCookie = (value: string, seconds = lifetime / 1000) =>
-        res.setHeader(
-          'Set-Cookie',
-          cookie +
-            '=' +
-            value +
-            '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' +
-            seconds +
-            (tls ? '; Secure' : ''),
-        )
-      if (
-        signed &&
-        signed.expires <= Date.now() + lifetime - day &&
-        (url === '/session' || url === '/events' || url === '/rpc')
-      ) {
-        this.db.prepare('UPDATE web_sessions SET expires=? WHERE digest=?').run(Date.now() + lifetime, key)
-        setCookie(token)
-      }
-      if (req.method === 'GET') {
-        if (url === '/session') return json(200, { ok: !!signed })
-        if (url === '/events') {
-          if (!signed) return json(401, { error: 'Pair your browser.' })
-          if (this.streams.size >= 16) return json(429, { error: 'Too many connections.' })
-          res.writeHead(200, { 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' })
-          res.write('data: null\n\n')
-          this.streams.set(res, key)
-          res.on('close', () => this.streams.delete(res))
-          return
-        }
-        if (url === '/guide' && !signed) return deny()
-        const asset = /^\/assets\/[a-z0-9_-]+\.(css|js)$/i.test(url)
-        if (!asset && url !== '/' && url !== '/guide') return json(404, { error: 'Unknown page' })
-        const file =
-          url === '/guide'
-            ? path.join(this.home, 'GUIDE.html')
-            : path.join(this.home, 'dist', asset ? url.slice(1) : 'index.html')
-        const type = url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html'
-        // Built assets carry a content hash, so the phone can keep them. The page
-        // itself stays uncached so a desktop update reaches the browser.
-        if (asset) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
-        const out = await this.asset(file, encoding)
-        return packed(200, type + '; charset=utf-8', out.body, out.encoding)
-      }
-      if (
-        req.method !== 'POST' ||
-        req.headers.origin !== this.origin ||
-        req.headers['x-vector'] !== '1' ||
-        req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json'
-      )
-        return deny(
-          'The browser did not send the required request headers. Reload the page directly in Safari.',
-        )
-      const signin = url === '/passkey/signin' || url === '/passkey/signin/options'
-      if (!signed && url !== '/pair' && !signin) return json(401, { error: 'Pair your browser.' })
-      const generation = this.generation
-      if (signin) {
-        this.loginAttempts = this.loginAttempts.filter((at) => at > Date.now() - 60000)
-        if (this.loginAttempts.length >= 60) return json(429, { error: 'Wait a minute before trying again.' })
-        this.loginAttempts.push(Date.now())
-      }
-      let bytes = 0
-      const chunks = []
-      for await (const chunk of req) {
-        bytes += chunk.length
-        if (bytes > (url === '/pair' ? 128 : url.startsWith('/passkey/') ? 65536 : 10_000_000))
-          return json(413, { error: 'Message too large.' })
-        chunks.push(chunk)
-      }
-      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-      if (generation !== this.generation || !this.origin) return deny()
-      const trust = (paired: number) => {
-        const token = randomBytes(32).toString('hex')
-        this.db
-          .prepare('INSERT INTO web_sessions(digest,origin,expires,paired) VALUES(?,?,?,?)')
-          .run(digest(token), this.origin, Date.now() + lifetime, paired)
-        if (key) this.revoke(key)
-        setCookie(token)
-        return json(200, { ok: true })
-      }
-      if (url === '/pair') {
-        if (this.attempts >= 5) return json(429, { error: 'Request a new code.' })
-        if (!this.code || this.expires <= Date.now() || payload.code !== this.code) {
-          this.attempts++
-          return deny(
-            !this.code
-              ? 'No active code. Click Pair browser in Vector on the PC.'
-              : this.expires <= Date.now()
-                ? 'The code expired. Request a new one on the PC.'
-                : 'That code does not match the latest code on the PC.',
-          )
-        }
-        this.code = ''
-        return trust(Date.now())
-      }
-      if (signin) {
-        try {
-          if (url.endsWith('/options')) return json(200, await this.passkeys.beginLogin(this.origin))
-          await this.passkeys.finishLogin(this.origin, payload.id, payload.response)
-          if (generation !== this.generation || !this.origin) return deny()
-          return trust(0)
-        } catch {
-          return deny('Could not verify a passkey for this desktop. Try again or pair with a code.')
-        }
-      }
-      const current = this.session(key)
-      if (!current) return deny()
-      if (url === '/passkey/register/options' || url === '/passkey/register') {
-        if (!current.paired || current.paired + 600000 <= Date.now())
-          return deny('For security, sign out and pair with a new desktop code before adding a passkey.')
-        if (url.endsWith('/options'))
-          return json(200, await this.passkeys.beginRegistration(this.origin, key))
-        await this.passkeys.finishRegistration(this.origin, key, payload.response)
-        this.db.prepare('UPDATE web_sessions SET paired=0 WHERE digest=?').run(key)
-        return json(200, { ok: true })
-      }
-      if (url === '/logout') {
-        this.revoke(key)
-        setCookie('', 0)
-        return json(200, { ok: true })
-      }
-      if (url !== '/rpc' || !allowed.has(payload.op)) return deny()
-      const result = await this.route(payload.op, payload.data || {})
-      const body = Buffer.from(JSON.stringify({ result }))
-      if (!encoding || body.length < 2048) return packed(200, 'application/json', body, '')
-      return packed(200, 'application/json', await compress(body, encoding), encoding)
+  private async request(req: IncomingMessage, res: ServerResponse, door: boolean) {
+    res.setHeader('Content-Security-Policy', policy)
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Referrer-Policy', 'same-origin')
+    res.setHeader('X-Frame-Options', 'DENY')
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+    const json = (status: number, data: unknown) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(data))
     }
-    const handler = (req: IncomingMessage, res: ServerResponse) =>
-      void request(req, res).catch((e) => {
+    const encoding = pickEncoding(req.headers['accept-encoding'])
+    const packed = async (status: number, type: string, body: Buffer, as: Encoding) => {
+      const headers: Record<string, string | number> = { 'Content-Type': type, Vary: 'Accept-Encoding' }
+      if (as) headers['Content-Encoding'] = as
+      headers['Content-Length'] = body.length
+      res.writeHead(status, headers)
+      res.end(body)
+    }
+    const deny = (error = 'Access denied') => json(403, { error })
+    if (req.socket.remoteAddress !== '127.0.0.1') return deny()
+    // The door's requests come from the site, which says where the browser is.
+    // It is believed because only the site has the key.
+    if (door && !(this.door && sameSecret(req.headers['x-vector-door'], this.door.key))) return deny()
+    const origin = door ? siteOrigin(req.headers['x-vector-origin']) : this.origin
+    if (!origin || (!door && req.headers.host !== new URL(origin).host)) return deny()
+    const open = () => (door ? !!this.door : !!this.origin)
+    const secure = origin.startsWith('https:') || door
+    const cookie = secure ? '__Host-Vector' : 'VectorDevice'
+    if (req.headers.origin && req.headers.origin !== origin)
+      return deny(
+        'Open the Vector address directly in Safari and reload. The browser sent a different origin.',
+      )
+    if (req.headers['sec-fetch-site'] === 'cross-site' && req.url !== '/') return deny()
+    const url = req.url || ''
+    const token =
+      req.headers.cookie
+        ?.split(/;\s*/)
+        .find((s) => s.startsWith(cookie + '='))
+        ?.slice(cookie.length + 1) || ''
+    const key = /^[a-f0-9]{64}$/.test(token) ? digest(token) : ''
+    const signed = this.session(key, origin)
+    // The site says when the caller is a widget. Its pairing stays a widget's.
+    const widget = (door && req.headers['x-vector-scope'] === 'widget') || !!signed?.widget
+    if (widget && !['/pair', '/rpc', '/logout'].includes(url)) return deny()
+    const setCookie = (value: string, seconds = lifetime / 1000) =>
+      res.setHeader(
+        'Set-Cookie',
+        cookie +
+          '=' +
+          value +
+          '; HttpOnly; SameSite=Strict; Path=/; Max-Age=' +
+          seconds +
+          (secure ? '; Secure' : ''),
+      )
+    if (
+      signed &&
+      signed.expires <= Date.now() + lifetime - day &&
+      (url === '/session' || url === '/events' || url === '/rpc')
+    ) {
+      this.db.prepare('UPDATE web_sessions SET expires=? WHERE digest=?').run(Date.now() + lifetime, key)
+      setCookie(token)
+    }
+    if (req.method === 'GET') {
+      if (url === '/session') return json(200, { ok: !!signed })
+      if (url === '/events') {
+        if (!signed) return json(401, { error: 'Pair your browser.' })
+        if (this.streams.size >= 16) return json(429, { error: 'Too many connections.' })
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'X-Accel-Buffering': 'no',
+          // A proxy that compresses would hold small events back.
+          'Cache-Control': 'no-store, no-transform',
+        })
+        res.write('data: null\n\n')
+        this.streams.set(res, key)
+        res.on('close', () => this.streams.delete(res))
+        return
+      }
+      if (url === '/guide' && !signed) return deny()
+      const asset = /^\/assets\/[a-z0-9_-]+\.(css|js)$/i.test(url)
+      if (!asset && url !== '/' && url !== '/guide') return json(404, { error: 'Unknown page' })
+      const file =
+        url === '/guide'
+          ? path.join(this.home, 'GUIDE.html')
+          : path.join(this.home, 'dist', asset ? url.slice(1) : 'index.html')
+      const type = url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html'
+      // Built assets carry a content hash, so the phone can keep them. The page
+      // itself stays uncached so a desktop update reaches the browser.
+      if (asset) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+      if (door && !asset) {
+        // On the site everything of Vector's sits under /pc (web-client.ts).
+        const page = allowConnect(readFileSync(file, 'utf8'))
+          .replaceAll('"./assets/', '"/pc/assets/')
+          .replace('<title>', '<meta name="vector-root" content="/pc" />\n    <title>')
+        return packed(200, type + '; charset=utf-8', Buffer.from(page), '')
+      }
+      const out = await this.asset(file, encoding)
+      return packed(200, type + '; charset=utf-8', out.body, out.encoding)
+    }
+    if (
+      req.method !== 'POST' ||
+      req.headers.origin !== origin ||
+      req.headers['x-vector'] !== '1' ||
+      req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json'
+    )
+      return deny(
+        'The browser did not send the required request headers. Reload the page directly in Safari.',
+      )
+    const signin = url === '/passkey/signin' || url === '/passkey/signin/options'
+    if (!signed && url !== '/pair' && !signin) return json(401, { error: 'Pair your browser.' })
+    const generation = this.generation
+    if (signin) {
+      this.loginAttempts = this.loginAttempts.filter((at) => at > Date.now() - 60000)
+      if (this.loginAttempts.length >= 60) return json(429, { error: 'Wait a minute before trying again.' })
+      this.loginAttempts.push(Date.now())
+    }
+    let bytes = 0
+    const chunks = []
+    for await (const chunk of req) {
+      bytes += chunk.length
+      if (bytes > (url === '/pair' ? 128 : url.startsWith('/passkey/') ? 65536 : 10_000_000))
+        return json(413, { error: 'Message too large.' })
+      chunks.push(chunk)
+    }
+    const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (generation !== this.generation || !open()) return deny()
+    const trust = (paired: number) => {
+      const token = randomBytes(32).toString('hex')
+      this.db
+        .prepare('INSERT INTO web_sessions(digest,origin,expires,paired,widget) VALUES(?,?,?,?,?)')
+        .run(digest(token), origin, Date.now() + lifetime, paired, widget ? 1 : 0)
+      if (key) this.revoke(key)
+      setCookie(token)
+      return json(200, { ok: true })
+    }
+    if (url === '/pair') {
+      if (this.attempts >= 5) return json(429, { error: 'Request a new code.' })
+      if (!this.code || this.expires <= Date.now() || payload.code !== this.code) {
+        this.attempts++
+        return deny(
+          !this.code
+            ? 'No active code. Click Pair browser in Vector on the PC.'
+            : this.expires <= Date.now()
+              ? 'The code expired. Request a new one on the PC.'
+              : 'That code does not match the latest code on the PC.',
+        )
+      }
+      this.code = ''
+      return trust(Date.now())
+    }
+    if (signin) {
+      try {
+        if (url.endsWith('/options')) return json(200, await this.passkeys.beginLogin(origin))
+        await this.passkeys.finishLogin(origin, payload.id, payload.response)
+        if (generation !== this.generation || !open()) return deny()
+        return trust(0)
+      } catch {
+        return deny('Could not verify a passkey for this desktop. Try again or pair with a code.')
+      }
+    }
+    const current = this.session(key, origin)
+    if (!current) return deny()
+    if (url === '/passkey/register/options' || url === '/passkey/register') {
+      if (!current.paired || current.paired + 600000 <= Date.now())
+        return deny('For security, sign out and pair with a new desktop code before adding a passkey.')
+      if (url.endsWith('/options')) return json(200, await this.passkeys.beginRegistration(origin, key))
+      await this.passkeys.finishRegistration(origin, key, payload.response)
+      this.db.prepare('UPDATE web_sessions SET paired=0 WHERE digest=?').run(key)
+      return json(200, { ok: true })
+    }
+    if (url === '/logout') {
+      this.revoke(key)
+      setCookie('', 0)
+      return json(200, { ok: true })
+    }
+    if (url !== '/rpc' || !allowed.has(payload.op)) return deny()
+    // A widget answers once. Standing permissions are given in Vector itself.
+    if (widget && (!widgetOps.has(payload.op) || payload.data?.decision === 'save')) return deny()
+    const result = await this.route(payload.op, payload.data || {})
+    const body = Buffer.from(JSON.stringify({ result }))
+    if (!encoding || body.length < 2048) return packed(200, 'application/json', body, '')
+    return packed(200, 'application/json', await compress(body, encoding), encoding)
+  }
+  private handler(door: boolean) {
+    return (req: IncomingMessage, res: ServerResponse) =>
+      void this.request(req, res, door).catch((e) => {
         if (res.headersSent) {
           res.end()
           return
@@ -421,6 +461,38 @@ export class Web {
           }),
         )
       })
+  }
+  // The way in for the self-care site, which forwards a signed-in owner's
+  // browser here through a tunnel (door.ts). The tunnel's address is public, so
+  // nothing is answered without the key.
+  private door?: { key: string; server: http.Server }
+  async openDoor(key: string): Promise<number> {
+    if (key.length < 32) throw Error('The site’s key is too short.')
+    this.closeDoor()
+    const server = http.createServer(this.handler(true))
+    server.keepAliveTimeout = 65_000
+    server.headersTimeout = 70_000
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', () => resolve())
+    })
+    this.door = { key, server }
+    this.beat()
+    this.warm()
+    return (server.address() as { port: number }).port
+  }
+  closeDoor() {
+    this.door?.server.close()
+    this.door?.server.closeAllConnections()
+    this.door = undefined
+  }
+  private beat() {
+    this.heartbeat ??= setInterval(() => this.sweep(), 18000).unref()
+  }
+  async listen(endpoint: Endpoint) {
+    const { ip, host, port, tls } = endpoint
+    this.error = ''
+    const handler = this.handler(false)
     const server = (this.server = tls
       ? https.createServer({ ...tls, minVersion: 'TLSv1.2' }, handler)
       : http.createServer(handler))
@@ -450,7 +522,7 @@ export class Web {
       if (!addr || typeof addr === 'string') throw Error('Web address unavailable.')
       this.origin = new URL('http://' + host + ':' + addr.port).origin
     }
-    this.heartbeat = setInterval(() => this.sweep(), 18000).unref()
+    this.beat()
     this.warm()
     return this.origin
   }
@@ -464,7 +536,10 @@ export class Web {
     this.disconnect()
     this.forward?.close()
     this.forward = undefined
-    clearInterval(this.heartbeat)
+    if (!this.door) {
+      clearInterval(this.heartbeat)
+      this.heartbeat = undefined
+    }
     this.server?.close()
     this.server?.closeAllConnections()
     this.origin = ''

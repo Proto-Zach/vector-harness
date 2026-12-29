@@ -31,6 +31,7 @@ import {
   ProjectIcon,
   useRoom,
 } from './ui-base.js'
+import { root } from './site.js'
 import { modeLabels, modes, type Project } from './shared.js'
 import { reviewPolicies, reviewPolicy, tier, type ReviewPolicy } from './team-models.js'
 import { ModulesManager } from './ModulesUI.js'
@@ -43,7 +44,7 @@ export function onGuide(open: (() => void) | undefined) {
   guidePanel = open
 }
 export function showGuide() {
-  if (browser) window.open('/guide', '_blank', 'noopener,noreferrer')
+  if (browser) window.open(root + '/guide', '_blank', 'noopener,noreferrer')
   else if (guidePanel) guidePanel()
   else void call('guide')
 }
