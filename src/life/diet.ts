@@ -88,7 +88,7 @@ Rules:
 - Use up what is in the pantry, soonest "daysLeft" first, and call it by exactly the same name as there.
 - Share fresh ingredients between dinners so that little is left over. "budget" is dollars for the whole shop; null means no limit.
 - Food that spoils soonest goes on the earliest evenings.
-- Vary the main ingredient and the style. You may bring back a favorite, but nothing from "recent" that is not one. An outcome of "out" or "skipped" says little about the dish.
+- Vary the main ingredient and the style. You may bring back a favorite, but nothing from "recent" that is not one. An outcome of "out" or "skipped" says little about the dish. "turned down" means this week's menu was just refused: never repeat those, and pick clearly different dishes.
 - "saved" are recipes this household chose. Use them first where they fit the evening, the pantry and the variety, about half the dinners when there are enough. Give one as {"saved":"its id"} in place of a recipe, and don't write it out or change it.
 - "targets" is what one portion of dinner should bring, on average over the week. Build the dinners you write around enough lean protein to come close, with real portions. null or absent means no target.
 - Real food that is satisfying after training and simple to cook well. Each recipe serves "servings".
