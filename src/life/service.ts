@@ -605,22 +605,37 @@ export class Life {
       infer: async (system, prompt, wanted, image) => {
         signal.throwIfAborted()
         const models = this.opts.models().filter((m) => m.provider !== 'demo' && (!image || m.vision))
-        const model = wanted ? models.find((m) => m.id === wanted) : models[0]
-        if (!model)
+        // Without a wish: ChatGPT, and Claude while ChatGPT is at its usage limit.
+        const order = wanted
+          ? models.filter((m) => m.id === wanted)
+          : models.filter((m, n) => !n || (m.id === 'claude' && models[0].provider === 'codex'))
+        if (!order.length)
           throw Error(
             `No model ${image ? 'that can see pictures ' : ''}is available for this job. Check Connections.`,
           )
-        return this.opts.infer(
-          model,
-          system,
-          prompt,
-          image,
-          signal,
-          () => {},
-          (r) => {
-            if (!gone()) this.opts.usage(model, r)
-          },
-        )
+        let limited: unknown
+        for (const model of order) {
+          try {
+            return await this.opts.infer(
+              model,
+              system,
+              prompt,
+              image,
+              signal,
+              () => {},
+              (r) => {
+                if (!gone()) this.opts.usage(model, r)
+              },
+            )
+          } catch (error) {
+            signal.throwIfAborted()
+            // The limit is the reason to show, also when the second one can't help.
+            if (limited) throw limited
+            if (!/usage limit/i.test((error as Error)?.message ?? '')) throw error
+            limited = error
+          }
+        }
+        throw limited
       },
       call: async (op, input) => {
         signal.throwIfAborted()

@@ -65,6 +65,7 @@ handlers['diet.week'] = {
 - Put slow or costly work in `step(name, fn)`. When the job runs again, a finished step returns its saved value (JSON) instead of running.
 - A crash between an effect and the end of its step repeats the effect. Build `sourceId` from the job, not from the time or a random number, so the site updates instead of adding.
 - For what doesn't fit the site's shared records, `pillar('diet/pantry', input, schema)` posts to the pillar's own `/api/diet/pantry` with the same key and rules.
+- `infer` asks ChatGPT, and Claude while ChatGPT is at its usage limit. Name a model to get only that one.
 - Pass `signal` to anything else that takes long.
 - Throw an error to fail. The site gets the message and decides whether to offer the job again. Finished steps are kept.
 - Check model output against `inputs` in `contract.ts` before sending it.
