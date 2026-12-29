@@ -116,7 +116,15 @@ test('web authentication restricts RPC, origins, pairing attempts and logout', a
   assert.deepEqual(await (await post('/rpc', { op: 'view' })).json(), { result: 'view' })
   assert.equal((await post('/rpc', { op: 'loginClaude' })).status, 403)
   assert.equal((await post('/rpc', { op: 'pair' })).status, 403)
-  for (const op of ['importScan', 'importExport', 'importProjects', 'importClear'])
+  assert.deepEqual(await (await post('/rpc', { op: 'lifeState' })).json(), { result: 'lifeState' })
+  for (const op of [
+    'importScan',
+    'importExport',
+    'importProjects',
+    'importClear',
+    'lifeConnect',
+    'lifeDisconnect',
+  ])
     assert.equal((await post('/rpc', { op })).status, 403)
   assert.equal((await post('/rpc', { op: 'view' }, 'https://example.org')).status, 403)
   assert.equal((await post('/logout', {})).status, 200)
@@ -148,8 +156,10 @@ for (const [width, height] of [
     await page.getByText('Connect to desktop').click()
     await page.getByText('What are we working on?').waitFor()
     assert.ok(await page.locator('.pane-switch').isVisible(), 'pane switch visible')
-    const shown = async () =>
-      [await page.locator('.coordinator').isVisible(), await page.locator('.workpane').isVisible()]
+    const shown = async () => [
+      await page.locator('.coordinator').isVisible(),
+      await page.locator('.workpane').isVisible(),
+    ]
     assert.equal((await shown()).filter(Boolean).length, 1, 'exactly one pane shown')
     const box = await page.locator('.composer').first().boundingBox()
     assert.ok(box, 'composer rendered')

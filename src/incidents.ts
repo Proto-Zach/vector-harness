@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { learnOps } from './learn/types.js'
+import { lifeDesktopOps, lifeOps } from './life/types.js'
 
 export type Incident = {
   id: number
@@ -16,6 +17,9 @@ const areas = new Set<string>(['agent', 'desktop', 'browser', 'renderer'])
 const sources = new Set<string>([
   ...learnOps,
   'learn',
+  ...lifeOps,
+  ...lifeDesktopOps,
+  'life',
   'run',
   'work',
   'list',
@@ -124,8 +128,11 @@ function classify(area: Area, source: string, error: unknown): string | undefine
     )
   )
     return
+  // Connecting fails on a mistyped address or key, or in the site's own words.
+  if (source === 'lifeConnect' || (source.startsWith('life') && /^(?:Dis)?connect your site/i.test(text)))
+    return
   if (/timed? ?out|timeout|ETIMEDOUT/i.test(text))
-    return area === 'agent' && ['run', 'learn', 'work', 'send', 'unknown'].includes(source)
+    return area === 'agent' && ['run', 'learn', 'life', 'work', 'send', 'unknown'].includes(source)
       ? 'Provider request timed out'
       : 'Operation timed out'
   if (/abort(?:ed|error)?\b/i.test(text)) return

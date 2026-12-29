@@ -1,4 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, session, powerMonitor, protocol, net } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  shell,
+  session,
+  powerMonitor,
+  protocol,
+  net,
+  safeStorage,
+} from 'electron'
 import { createTray } from './tray.js'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -32,6 +43,9 @@ import './services/slicer.js'
 import './services/dictation.js'
 import { Learn } from './learn/service.js'
 import { learnOps } from './learn/types.js'
+import { Life } from './life/service.js'
+import { handlers } from './life/jobs.js'
+import { lifeDesktopOps, lifeOps } from './life/types.js'
 import { allowMicrophone } from './media-permission.js'
 
 const home = fileURLToPath(new URL('..', import.meta.url))
@@ -123,7 +137,7 @@ function renew() {
     web.error = 'Unable to check certificate expiry.'
   }
 }
-let win: BrowserWindow, engine: Engine, scheduler: Scheduler, learn: Learn
+let win: BrowserWindow, engine: Engine, scheduler: Scheduler, learn: Learn, life: Life
 let closing = false
 function show() {
   if (!win || win.isDestroyed() || closing) return
@@ -165,6 +179,8 @@ function quit() {
   web.close()
   for (const key of engine.active.keys()) engine.stop(key)
   learn.dispose()
+  // Life's jobs don't ask first: they pick up where they were next time.
+  life.dispose()
   closeClaudeSessions()
   engine.panels = null
   panels?.dispose()
@@ -449,6 +465,8 @@ async function dispatch(op: string, d: any, remote = false) {
   }
   // Lessons belong to no project (src/learn).
   if ((learnOps as readonly string[]).includes(op)) return learn.handle(op, d || {})
+  if ((lifeOps as readonly string[]).includes(op) || (lifeDesktopOps as readonly string[]).includes(op))
+    return life.handle(op, d || {}, remote)
   const p = engine.get(d.project)
   if (op.startsWith('schedule')) return scheduler.handle(op, d)
   if (op.startsWith('board')) return engine.kanban.handle(engine, op, d, boardStart)
@@ -670,6 +688,27 @@ async function open() {
       engine.notify(null)
     },
   })
+  life = new Life(db.db, {
+    fetch,
+    seal: (text) => {
+      if (!safeStorage.isEncryptionAvailable())
+        throw Error(
+          'This PC can’t store the key safely right now. Sign out of the PC and in again, then retry.',
+        )
+      return safeStorage.encryptString(text).toString('base64')
+    },
+    open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
+    infer: complete,
+    models: () => engine.models,
+    notify: (e) => engine.notify(e),
+    usage: (m, report) => engine.meter.record(m, report),
+    failed: (e) => {
+      if (closing || !engine.all().some((x) => x.lab)) return
+      engine.incidents.record('agent', 'life', e)
+      engine.notify(null)
+    },
+    handlers,
+  })
   scheduler = new Scheduler(
     db.db,
     (pid, model, prompt, title) => {
@@ -787,8 +826,12 @@ async function open() {
     powerMonitor.on('resume', checkWeb)
   }
   await engine.refresh()
+  // After the models are known, which its jobs need.
+  void life.wake()
+  powerMonitor.on('resume', () => void life.wake())
   setInterval(() => {
     if (closing) return
+    void life.tick()
     scheduler.tick()
     engine.kanban.tick(engine, boardStart)
   }, 15000).unref()

@@ -1,0 +1,20 @@
+// The background jobs Vector can do for the site, by kind. A pillar adds its
+// handler to `handlers`; service.ts claims, runs and reports. docs/LIFE.md has
+// the rules a handler must follow to survive a restart.
+import type { Input, Job, Op, Output } from './contract.js'
+
+export type JobContext = {
+  // Aborts when Vector quits, or 18 minutes after the job was claimed.
+  signal: AbortSignal
+  // Asks a model, without tools. Uses the first available one unless told.
+  infer: (system: string, prompt: string, model?: string) => Promise<string>
+  call: <K extends Exclude<Op, 'claim' | 'finish'>>(op: K, input: Input<K>) => Promise<Output<K>>
+  // Runs fn once per job and name, and saves what it returns (as JSON). When
+  // the job runs again, the saved value comes back instead.
+  step: <T>(name: string, fn: () => T | Promise<T>) => Promise<T>
+}
+// What run returns goes to the site as the job's result. If it throws, the site
+// gets the message and decides whether to offer the job again.
+export type Handler = { run: (job: Job, ctx: JobContext) => Promise<Record<string, unknown> | void> }
+
+export const handlers: Record<string, Handler> = {}
