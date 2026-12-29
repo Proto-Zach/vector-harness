@@ -1,5 +1,7 @@
 // Draws the sketches and graphs that drawing.ts has read from tutor text.
 import { createElement, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { readDemo } from './demos.js'
+import { DemoView } from './LearnDemo.js'
 import {
   colors,
   readGraph,
@@ -19,18 +21,21 @@ const camel = (name: string) => name.replace(/-([a-z])/g, (_, c: string) => c.to
 export function Drawing({ kind, source }: Block) {
   const read = useMemo(() => {
     try {
+      if (kind === 'demo') return { demo: readDemo(source) }
       return kind === 'graph' ? { graph: readGraph(source) } : { sketch: readSketch(source) }
     } catch {
       return {}
     }
   }, [kind, source])
-  const title = (read.graph ?? read.sketch)?.title
+  const title = (read.graph ?? read.sketch ?? read.demo)?.title
   return (
     <figure className="learn-drawing">
       {read.graph ? (
         <GraphView graph={read.graph} />
       ) : read.sketch ? (
         <SketchView sketch={read.sketch} />
+      ) : read.demo ? (
+        <DemoView demo={read.demo} />
       ) : (
         <small>There was a drawing here, but it couldn’t be shown.</small>
       )}
@@ -51,12 +56,14 @@ function shape(s: Shape | string, key: number, arrow: string): any {
   return createElement(s.tag, props, ...s.children.map((c, i) => shape(c, i, arrow)))
 }
 
-function SketchView({ sketch }: { sketch: Sketch }) {
+// still: the frame stays as it is, because the shapes in it move.
+export function SketchView({ sketch, still }: { sketch: Sketch; still?: boolean }) {
   const arrow = 'draw' + useId().replace(/\W/g, '') + '-'
   const content = useRef<SVGGElement>(null)
   const [box, setBox] = useState(sketch.box)
   // Models misjudge how wide a label gets, so nothing may be cut off.
   useLayoutEffect(() => {
+    if (still) return
     const b = content.current!.getBBox()
     const [x, y, w, h] = sketch.box
     const left = Math.max(x - w / 2, Math.min(x, b.x - 4)),
@@ -64,12 +71,12 @@ function SketchView({ sketch }: { sketch: Sketch }) {
     const right = Math.min(x + w * 1.5, Math.max(x + w, b.x + b.width + 4)),
       bottom = Math.min(y + h * 1.5, Math.max(y + h, b.y + b.height + 4))
     setBox([left, top, right - left, bottom - top])
-  }, [sketch])
+  }, [sketch, still])
   return (
     <svg
       role="img"
       aria-label={sketch.title || 'Drawing'}
-      viewBox={box.join(' ')}
+      viewBox={(still ? sketch.box : box).join(' ')}
       // About 480 wide is asked for; other sizes still fill the column.
       style={{ maxWidth: 560, maxHeight: 460 }}
       fontSize={16}
@@ -100,9 +107,9 @@ function SketchView({ sketch }: { sketch: Sketch }) {
 
 const plain = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4 })
 const small = new Intl.NumberFormat('en-US', { notation: 'scientific', maximumSignificantDigits: 3 })
-const say = (n: number) => (n && (Math.abs(n) >= 1e6 || Math.abs(n) < 1e-3) ? small : plain).format(n)
+export const say = (n: number) => (n && (Math.abs(n) >= 1e6 || Math.abs(n) < 1e-3) ? small : plain).format(n)
 
-function GraphView({ graph }: { graph: Graph }) {
+export function GraphView({ graph }: { graph: Graph }) {
   const { x, y, curves, points, marks } = graph
   const frame = useRef<HTMLDivElement>(null)
   const clip = 'draw' + useId().replace(/\W/g, '')

@@ -377,7 +377,7 @@
 .learn-prose .learn-drawing {
   margin: 4px 0 20px;
 }
-.learn-drawing svg {
+.learn-drawing svg[role='img'] {
   display: block;
   width: 100%;
   height: auto;
@@ -443,6 +443,75 @@
   min-width: 7ch;
   color: var(--fg);
   font-variant-numeric: tabular-nums;
+}
+.learn-demo {
+  max-width: 560px;
+  display: grid;
+  gap: 12px;
+}
+.learn-demo > svg {
+  background: var(--panel);
+  border-radius: var(--radius);
+}
+.learn-prose .learn-demo dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 0;
+}
+.learn-prose .learn-demo dt {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: normal;
+}
+.learn-prose .learn-demo dd {
+  margin: 0;
+  /* Room for a longer number, so the next one stays put. */
+  min-width: 6ch;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.learn-demo-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 10px 24px;
+  align-items: end;
+}
+.learn-demo-controls label {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.learn-demo-controls label span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.learn-demo-controls b {
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+.learn-demo-controls input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+/* Always there, so the sliders don't move when it is needed. */
+.learn-demo > .learn-quiet {
+  justify-self: start;
+  margin-left: -9px;
+}
+.learn-demo-play {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: end;
+  gap: 8px;
 }
 .learn-sketching {
   display: flex;

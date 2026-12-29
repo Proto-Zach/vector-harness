@@ -1,8 +1,11 @@
-// Drawings in tutor text: a fenced block marked "svg" holds a sketch and one
-// marked "graph" holds curves over an axis. A model's markup is never put on the
+// Drawings in tutor text: a fenced block marked "svg" holds a sketch, one
+// marked "graph" holds curves over an axis, and one marked "demo" holds either
+// or both with sliders that change them (demos.ts reads those). A model's markup is never put on the
 // page. This file reads it into plain data that keeps only known shapes, plain
 // numbers and Vector's own colors; LearnDrawing.tsx draws that data. It touches no DOM, so the
 // service can check a drawing before the learner sees it.
+
+import { checkDemo, describeDemo } from './demos.js'
 
 export const colors = ['ink', 'soft', 'faint', 'paper', 'blue', 'orange', 'green', 'yellow'] as const
 export type Color = (typeof colors)[number]
@@ -27,10 +30,10 @@ const maxSeries = 4
 // Finding drawings in text
 // ---------------------------------------------------------------------------
 
-const block = /^([ \t]*)(```+|~~~+)[ \t]*(svg|graph)[ \t]*\n([\s\S]*?)\n?^[ \t]*\2[ \t]*$/gim
+const block = /^([ \t]*)(```+|~~~+)[ \t]*(svg|graph|demo)[ \t]*\n([\s\S]*?)\n?^[ \t]*\2[ \t]*$/gim
 const code = /^[ \t]*(```+|~~~+)[\s\S]*?(?:^[ \t]*\1[ \t]*$|$(?![\s\S]))/gm
 
-export type Block = { kind: 'svg' | 'graph'; source: string }
+export type Block = { kind: 'svg' | 'graph' | 'demo'; source: string }
 export function drawingsIn(text: string): Block[] {
   return [...text.matchAll(block)].map((m) => ({
     kind: m[3].toLowerCase() as Block['kind'],
@@ -58,7 +61,9 @@ export function settle(text: string): { text: string; drawing: boolean } {
   }
   out += bare(text.slice(from))
   const open =
-    /^[ \t]*(```+|~~~+)[ \t]*(?:svg|graph)[ \t]*(?:\n(?![\s\S]*^[ \t]*\1[ \t]*$)|$(?![\s\S]))/im.exec(out)
+    /^[ \t]*(```+|~~~+)[ \t]*(?:svg|graph|demo)[ \t]*(?:\n(?![\s\S]*^[ \t]*\1[ \t]*$)|$(?![\s\S]))/im.exec(
+      out,
+    )
   const loose = open ? -1 : out.replace(code, (s) => ' '.repeat(s.length)).search(/<svg[\s>]/i)
   const cut = open ? open.index : loose
   return cut < 0 ? { text: out, drawing: false } : { text: out.slice(0, cut), drawing: true }
@@ -312,8 +317,19 @@ const functions: Record<string, [number, (...n: number[]) => number]> = {
 }
 const constants: Record<string, number> = { pi: Math.PI, e: Math.E }
 
-// Reads a formula in x. Nothing in it is ever run as code.
-export function formula(source: string): (x: number) => number {
+// Values a formula may use besides x, by name.
+export type Values = Record<string, number>
+export const isTaken = (name: string) =>
+  [name, name.toLowerCase()].some(
+    (n) => n === 'x' || Object.hasOwn(constants, n) || Object.hasOwn(functions, n),
+  )
+
+// Reads a formula in x and the names given. Nothing in it is ever run as code.
+export function formula(
+  source: string,
+  names: readonly string[] = [],
+): (x: number, values?: Values) => number {
+  let values: Values = {}
   if (source.length > 300) throw Error('A formula is too long.')
   const text = source
     .replace(/\*\*/g, '^')
@@ -395,6 +411,10 @@ export function formula(source: string): (x: number) => number {
       need(')')
       return a
     }
+    if (names.includes(t)) {
+      at++
+      return () => values[t]
+    }
     const name = t.toLowerCase()
     if (name === 'x') {
       at++
@@ -417,11 +437,16 @@ export function formula(source: string): (x: number) => number {
   }
   const all = compare()
   if (at < tokens.length) throw bad()
-  return all
+  return (x, given = {}) => {
+    values = given
+    return all(x)
+  }
 }
 
 export const samples = 320
-export function readGraph(source: string): Graph {
+// With values, the graph belongs to a demo. It is drawn again for each change, so
+// a curve may leave the picture for a while and the axes may not move.
+export function readGraph(source: string, values?: Values): Graph {
   if (source.length > maxDrawing) throw Error('It is too long.')
   const graph: Graph = {
     title: '',
@@ -431,8 +456,13 @@ export function readGraph(source: string): Graph {
     points: [],
     marks: [],
   }
+  const names = Object.keys(values ?? {})
+  const read = (s: string) => {
+    const f = formula(s, names)
+    return (x: number) => f(x, values)
+  }
   const value = (s: string) => {
-    const n = formula(s)(NaN)
+    const n = read(s)(NaN)
     if (!Number.isFinite(n)) throw Error(`"${s.trim().slice(0, 40)}" is not a number.`)
     return n
   }
@@ -456,7 +486,7 @@ export function readGraph(source: string): Graph {
         if (graph[kind].from >= graph[kind].to) throw Error(`The ${kind} range must go up.`)
       }
     } else if (kind === 'curve')
-      graph.curves.push({ name, at: formula(rest.replace(/^(?:y|f\s*\(\s*x\s*\))\s*=/i, '')) })
+      graph.curves.push({ name, at: read(rest.replace(/^(?:y|f\s*\(\s*x\s*\))\s*=/i, '')) })
     else if (kind === 'points') {
       const at = [...rest.matchAll(/\(\s*([^(),]+),\s*([^(),]+)\)/g)].map(
         (p) => [value(p[1]), value(p[2])] as [number, number],
@@ -469,6 +499,11 @@ export function readGraph(source: string): Graph {
   if (!series) throw Error('It has no curve or points.')
   if (series > maxSeries) throw Error(`It has ${series} curves and point sets. Use at most ${maxSeries}.`)
   const { x, y } = graph
+  if (values) {
+    if (![x.from, y.from].every(Number.isFinite))
+      throw Error('In a demo both x: and y: need a range, such as "y: Speed (m/s), 0 to 5".')
+    return graph
+  }
   const dots = graph.points.flatMap((p) => p.at)
   if (!Number.isFinite(x.from)) {
     if (graph.curves.length || dots.length < 2)
@@ -521,37 +556,41 @@ export function checkDrawings(text: string): string[] {
   if (all.length > maxDrawings) found.push(`There are ${all.length} drawings together. Use one.`)
   for (const b of all) {
     try {
-      if (b.kind === 'graph') {
+      if (b.kind === 'demo') found.push(...checkDemo(b.source))
+      else if (b.kind === 'graph') {
         if (!readGraph(b.source).title) found.push('The graph has no title: line.')
-        continue
-      }
-      const sketch = readSketch(b.source)
-      if (!sketch.title) found.push('The drawing has no <title> saying what it shows.')
-      const texts = labels(sketch)
-      const [left, top, width, height] = sketch.box
-      const out = texts.filter(
-        (t) =>
-          t.x < left - t.h ||
-          t.y < top - t.h ||
-          t.x + t.w > left + width + t.h ||
-          t.y + t.h > top + height + t.h,
-      )
-      if (out.length) found.push(`In the drawing, the label "${out[0].text.slice(0, 40)}" runs off the edge.`)
-      for (const [i, a] of texts.entries()) {
-        const hit = texts.slice(i + 1).find((c) => {
-          const w = Math.min(a.x + a.w, c.x + c.w) - Math.max(a.x, c.x)
-          const h = Math.min(a.y + a.h, c.y + c.h) - Math.max(a.y, c.y)
-          return w > 0 && h > 0 && w * h > 0.2 * Math.min(a.w * a.h, c.w * c.h)
-        })
-        if (!hit) continue
-        found.push(
-          `In the drawing, the labels "${a.text.slice(0, 40)}" and "${hit.text.slice(0, 40)}" overlap.`,
-        )
-        break
+      } else {
+        const sketch = readSketch(b.source)
+        if (!sketch.title) found.push('The drawing has no <title> saying what it shows.')
+        found.push(...checkLabels(sketch))
       }
     } catch (err) {
-      found.push(`The ${b.kind === 'svg' ? 'drawing' : 'graph'} can't be shown. ${(err as Error).message}`)
+      const what = { svg: 'drawing', graph: 'graph', demo: 'demo' }[b.kind]
+      found.push(`The ${what} can't be shown. ${(err as Error).message}`)
     }
+  }
+  return found
+}
+
+// Labels that leave the picture or cover each other.
+export function checkLabels(sketch: Sketch): string[] {
+  const found: string[] = []
+  const texts = labels(sketch)
+  const [left, top, width, height] = sketch.box
+  const out = texts.find(
+    (t) =>
+      t.x < left - t.h || t.y < top - t.h || t.x + t.w > left + width + t.h || t.y + t.h > top + height + t.h,
+  )
+  if (out) found.push(`In the drawing, the label "${out.text.slice(0, 40)}" runs off the edge.`)
+  for (const [i, a] of texts.entries()) {
+    const hit = texts.slice(i + 1).find((c) => {
+      const w = Math.min(a.x + a.w, c.x + c.w) - Math.max(a.x, c.x)
+      const h = Math.min(a.y + a.h, c.y + c.h) - Math.max(a.y, c.y)
+      return w > 0 && h > 0 && w * h > 0.2 * Math.min(a.w * a.h, c.w * c.h)
+    })
+    if (!hit) continue
+    found.push(`In the drawing, the labels "${a.text.slice(0, 40)}" and "${hit.text.slice(0, 40)}" overlap.`)
+    break
   }
   return found
 }
@@ -565,6 +604,7 @@ export const describeDrawings = (text: string) =>
         .trim()
         .slice(0, 700)}]`
     try {
+      if (b.kind === 'demo') return describeDemo(b.source)
       const sketch = readSketch(b.source)
       const names = labels(sketch).map((l) => l.text)
       return `[Drawing: ${sketch.title}${names.length ? ' Labels: ' + names.join(', ').slice(0, 300) : ''}]`
