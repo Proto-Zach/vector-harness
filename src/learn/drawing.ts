@@ -1,7 +1,7 @@
 // Drawings in tutor text: a fenced block marked "svg" holds a sketch and one
 // marked "graph" holds curves over an axis. A model's markup is never put on the
 // page. This file reads it into plain data that keeps only known shapes, plain
-// numbers and Vector's own colors; Drawing.tsx draws that data. It touches no DOM, so the
+// numbers and Vector's own colors; LearnDrawing.tsx draws that data. It touches no DOM, so the
 // service can check a drawing before the learner sees it.
 
 export const colors = ['ink', 'soft', 'faint', 'paper', 'blue', 'orange', 'green', 'yellow'] as const

@@ -8,7 +8,7 @@ import math from 'remark-math'
 import katex from 'rehype-katex'
 import { LoaderCircle } from 'lucide-react'
 import { useRoom } from '../ui-base.js'
-import { Drawing } from './Drawing.js'
+import { Drawing } from './LearnDrawing.js'
 import { settle } from './drawing.js'
 
 // Many models write \( \) and \[ \] whatever they are told; remark-math only

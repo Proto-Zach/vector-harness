@@ -34,7 +34,7 @@ Every agent reply in Work has a "Teach me this" button. It opens Learn with the 
 | `src/learn/types.ts`                               | The contract between the window and the main process: requests, events and data. |
 | `src/learn/service.ts`                             | `Learn`: storage, validation and the step machine.                               |
 | `src/learn/tutor.ts`                               | Prompts, the reply format and its parser.                                        |
-| `src/learn/drawing.ts`                             | Reads and checks graphs and sketches. `Drawing.tsx` draws them.                  |
+| `src/learn/drawing.ts`                             | Reads and checks graphs and sketches. `LearnDrawing.tsx` draws them.                  |
 | `src/learn/practice.ts`                            | Practice prompts, reply checks and outcomes.                                     |
 | `src/learn/concepts.ts`                            | Strength, due dates and the links between concepts.                              |
 | `src/learn/teach.ts`                               | Hands text from Work to a new lesson.                                            |
