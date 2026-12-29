@@ -97,7 +97,7 @@ class Site {
     move: () => ({ ok: true }),
     mark: () => ({ ok: true }),
     dismiss: () => ({ ok: true }),
-    plan: () => ({ ok: true }),
+    plan: (d) => ({ items: d.items.length }),
     claim: () => ({ job: this.jobs.shift() ?? null }),
     finish: (d) => {
       this.finished.push(d)
