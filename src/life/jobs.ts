@@ -5,7 +5,7 @@ import type { z } from 'zod'
 import type { Input, Job, Op, Output } from './contract.js'
 import { dietMenu } from './diet.js'
 import { dietPhotos } from './photos.js'
-import { dietFoods, dietInbox } from './recipes.js'
+import { dietEstimate, dietFoods, dietInbox } from './recipes.js'
 import { rankEvents } from './social.js'
 
 export type JobContext = {
@@ -29,6 +29,7 @@ export const handlers: Record<string, Handler> = {
   'diet.menu': dietMenu,
   'diet.inbox': dietInbox,
   'diet.foods': dietFoods,
+  'diet.estimate': dietEstimate,
   'diet.photos': dietPhotos,
   'social.rank': rankEvents,
 }
