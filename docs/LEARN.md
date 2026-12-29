@@ -21,6 +21,10 @@ In an explanation it can also give the learner a demo: a sketch or graph with up
 
 "Learn from a PDF" on the start view takes a chapter from the PDF's bookmarks or any range of up to 60 pages. The plan notes which pages each idea comes from, and explanations name the page they rest on. Only text is read: figures are not seen, and a scan has no text to read.
 
+## Looking things up on the web
+
+With "Look it up on the web" checked, the lesson's goal is searched for while the learner answers the opening questions. The plan waits for the result, and the learner can go on without it. The lesson then lists its sources, and small numbers in an explanation point to them. It works with Claude and Codex models, for a goal without a PDF or a text from Work. A search that fails never stops the lesson.
+
 ## Practice
 
 A practice session poses 1 to 8 problems that need ideas from earlier lessons without naming them. The learner can take up to three hints, each a little larger. Each answer updates how strong the idea is (new, shaky or solid) and when it is next worth practising: solid ideas come back after 2, 5, 12, 30, then 60 days, shaky ones within a day.
@@ -48,6 +52,7 @@ Every agent reply in Work has a "Teach me this" button. It opens Learn with the 
 | `src/learn/pdf.ts`                                 | Reads a PDF's text and bookmarks in the window. `LearnPdf.tsx` picks its pages.  |
 | `src/learn/pages.ts`                               | Chooses the pages a step needs and writes them into the prompt.                  |
 | `src/learn/demos.ts`                               | Reads and checks demos. `LearnDemo.tsx` runs them.                               |
+| `src/learn/research.ts`                            | The web search's prompt, its notes and citations. `LearnSources.tsx` shows them. |
 | `src/learn/practice.ts`                            | Practice prompts, reply checks and outcomes.                                     |
 | `src/learn/cards.ts`                               | When a flashcard comes back. `LearnCards.tsx` is the view.                       |
 | `src/learn/concepts.ts`                            | Strength, due dates and the links between concepts.                              |
@@ -59,6 +64,7 @@ Decisions worth knowing before changing it:
 
 - **The service picks each step, not the model.** The tutor only fills in the step it is given, so it can't skip a check or end early.
 - **The tutor has no tools.** It gets text and returns text. It can't read files, run commands or browse.
+- **A web search is a separate call** that gets the goal and nothing else about the learner, with the provider's own search as its only tool. Claude may also open the pages it found. Vector answers each of those requests and refuses any other address, so a page can't send the model elsewhere. A source that wasn't in the results is dropped. Codex may not report them, so its sources can't be checked that way.
 - **Answer keys stay in the main process** until the question is answered. `publicLesson` removes them, and the live stream carries only the tutor's prose.
 - **Replies are tagged text, not JSON.** Backslashes in formulas break JSON. A reply that can't be used gets one automatic correction request, then the lesson offers Try again.
 - **Input is saved before the tutor runs.** After a stop, a failure or a restart, Try again repeats the step that was owed.

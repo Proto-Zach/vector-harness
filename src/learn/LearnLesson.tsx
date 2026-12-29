@@ -1,5 +1,13 @@
 // An open lesson: header, reading column, plan map and the box to ask the tutor.
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react'
 import {
   ArrowUp,
   Check,
@@ -23,9 +31,10 @@ import { cardless, cardsDue, MaterialQuote, Standing, StrengthIcon } from './Lea
 import { choosePractice } from './LearnPractice.js'
 import { AnsweredCard, QuestionCard } from './LearnQuestion.js'
 import { openQuestion, timeline } from './layout.js'
+import { LookedUp, Sources } from './LearnSources.js'
 import { pageRanges } from './pages.js'
 import { useAction, type LearnState } from './state.js'
-import type { Concept, Entry, Lesson, Phase, Question } from './types.js'
+import type { Concept, Entry, Lesson, Phase, Question, Source } from './types.js'
 
 const MAP_KEY = 'vector.learn.map'
 // Room for the reading column and the map side by side.
@@ -138,6 +147,9 @@ export function LearnLesson({
     return () => watch.disconnect()
   }, [compact])
 
+  // The same list between fetches, so finished text isn't drawn again.
+  const known = JSON.stringify(lesson.research?.sources ?? [])
+  const sources = useMemo<Source[]>(() => JSON.parse(known), [known])
   const open = openQuestion(lesson.entries)
   const entries = timeline(lesson.entries)
   // Where each idea's part of the lesson starts.
@@ -213,13 +225,21 @@ export function LearnLesson({
   const landed = concepts.filter((c) => c.lesson === lesson.id).map((c) => c.id)
   const uncarded = cardless(learn, lesson.id).length > 0
   const cards = (learn.cards || []).filter((c) => c.lesson === lesson.id)
+  // The plan is due and waits for the web search.
+  const searching = lesson.research?.state === 'working' && !!lesson.research.awaited
   const status = working ? (
     <div className="learn-live">
       {opening && <IdeaHeading lesson={lesson} id={opening.id} />}
       {partial && <Prose text={partial} />}
       <div className="learn-working">
         <LoaderCircle className="loader" size={15} />
-        {partial ? 'Writing…' : phase === 'done' ? 'Writing flashcards…' : 'Thinking…'}
+        {partial
+          ? 'Writing…'
+          : searching
+            ? 'Finishing the web search…'
+            : phase === 'done'
+              ? 'Writing flashcards…'
+              : 'Thinking…'}
         <button
           className="learn-quiet"
           disabled={!!stop.busy}
@@ -228,6 +248,15 @@ export function LearnLesson({
           <Square size={12} />
           Stop
         </button>
+        {searching && !partial && (
+          <button
+            className="learn-quiet"
+            disabled={!!stop.busy}
+            onClick={() => void stop.run('stop', () => act('learnNoResearch'))}
+          >
+            Go on without it
+          </button>
+        )}
       </div>
     </div>
   ) : lesson.error ? (
@@ -245,153 +274,155 @@ export function LearnLesson({
     </div>
   )
   return (
-    <div className="learn-lesson" ref={root}>
-      {wide && header}
-      <div className="learn-body">
-        <div className="learn-column">
-          <div className="y-scroll" ref={reading.scroller} onScroll={reading.onScroll}>
-            {!wide && header}
-            {!wide && mappable && above && (
-              <section className="learn-above" aria-label="Plan">
-                {map(false)}
-              </section>
-            )}
-            <div className="learn-reading">
-              {!practice && item('goal', <Goal lesson={lesson} />)}
-              {entries.map((entry) => {
-                if (entry === open) return null
-                return item(
-                  entry.id,
-                  <>
-                    {heading(entry)}
-                    <Passage
-                      entry={entry}
-                      working={working}
-                      number={number(entry.id)}
-                      needed={
-                        entry.type === 'question' && (
-                          <Needed ids={entry.concepts} concepts={concepts} learn={learn} />
-                        )
-                      }
-                      Prose={Prose}
-                    />
-                  </>,
-                )
-              })}
-              {planning &&
-                item(
-                  'plan',
-                  <PlanReview
-                    lesson={lesson}
-                    learn={learn}
-                    Prose={Prose}
-                    map={map(false)}
-                    busy={step.busy === 'begin'}
-                    onBegin={() => void go('begin', 'learnBegin')}
-                    onAsk={() => reading.follow()}
-                  />,
-                )}
-              {!hinting && status && item(working ? 'live' : 'error', status)}
-              {open &&
-                item(
-                  open.id,
-                  <>
-                    {heading(open)}
-                    <QuestionCard
-                      question={open}
-                      lesson={lesson.id}
-                      waiting={working}
-                      act={act}
-                      onAct={() => reading.follow(open.id)}
-                      number={number(open.id)}
-                      status={hinting && status}
-                      Prose={Prose}
-                    />
-                  </>,
-                )}
-              {phase === 'done' &&
-                practice &&
-                item('done', <PracticeDone lesson={lesson} concepts={concepts} learn={learn} />)}
-              {phase === 'done' &&
-                !practice &&
-                item(
-                  'done',
-                  <div className="learn-done">
-                    <Tally lesson={lesson} />
-                    <div className="learn-actions">
-                      <button className="primary" onClick={() => learn.open('')}>
-                        Start another lesson
-                      </button>
-                      {landed.length > 0 && (
-                        <button className="secondary" onClick={() => choosePractice(learn, landed)}>
-                          <Dumbbell size={14} />
-                          Practice these ideas
-                        </button>
-                      )}
-                      {uncarded && !working && !lesson.error && (
-                        <button
-                          className="secondary"
-                          disabled={!!step.busy}
-                          onClick={() =>
-                            void step.run('cards', async () => {
-                              reading.follow()
-                              await act('learnMakeCards')
-                            })
-                          }
-                        >
-                          <Layers size={14} />
-                          Make flashcards
-                        </button>
-                      )}
-                      {cards.length > 0 && !uncarded && (
-                        <button className="secondary" onClick={() => learn.open('cards')}>
-                          <Layers size={14} />
-                          {cardsDue(cards).length ? 'Review' : 'See'} {cards.length}{' '}
-                          {cards.length === 1 ? 'flashcard' : 'flashcards'}
-                        </button>
-                      )}
-                    </div>
-                  </div>,
-                )}
-              {(step.error || stop.error || learn.error) && (
-                <ErrorNote>{step.error || stop.error || learn.error}</ErrorNote>
+    <Sources value={sources}>
+      <div className="learn-lesson" ref={root}>
+        {wide && header}
+        <div className="learn-body">
+          <div className="learn-column">
+            <div className="y-scroll" ref={reading.scroller} onScroll={reading.onScroll}>
+              {!wide && header}
+              {!wide && mappable && above && (
+                <section className="learn-above" aria-label="Plan">
+                  {map(false)}
+                </section>
               )}
-              {(phase === 'measure' || phase === 'teach' || hinting) && !working && (
-                <button
-                  className="learn-quiet learn-skip"
-                  disabled={!!step.busy}
-                  onClick={() => void go('skip', 'learnSkip')}
-                >
-                  <SkipForward size={14} />
-                  {practice
-                    ? 'Skip this problem'
-                    : phase === 'measure'
-                      ? 'Skip to the plan'
-                      : 'Skip this idea'}
-                </button>
-              )}
+              <div className="learn-reading">
+                {!practice && item('goal', <Goal lesson={lesson} act={act} />)}
+                {entries.map((entry) => {
+                  if (entry === open) return null
+                  return item(
+                    entry.id,
+                    <>
+                      {heading(entry)}
+                      <Passage
+                        entry={entry}
+                        working={working}
+                        number={number(entry.id)}
+                        needed={
+                          entry.type === 'question' && (
+                            <Needed ids={entry.concepts} concepts={concepts} learn={learn} />
+                          )
+                        }
+                        Prose={Prose}
+                      />
+                    </>,
+                  )
+                })}
+                {planning &&
+                  item(
+                    'plan',
+                    <PlanReview
+                      lesson={lesson}
+                      learn={learn}
+                      Prose={Prose}
+                      map={map(false)}
+                      busy={step.busy === 'begin'}
+                      onBegin={() => void go('begin', 'learnBegin')}
+                      onAsk={() => reading.follow()}
+                    />,
+                  )}
+                {!hinting && status && item(working ? 'live' : 'error', status)}
+                {open &&
+                  item(
+                    open.id,
+                    <>
+                      {heading(open)}
+                      <QuestionCard
+                        question={open}
+                        lesson={lesson.id}
+                        waiting={working}
+                        act={act}
+                        onAct={() => reading.follow(open.id)}
+                        number={number(open.id)}
+                        status={hinting && status}
+                        Prose={Prose}
+                      />
+                    </>,
+                  )}
+                {phase === 'done' &&
+                  practice &&
+                  item('done', <PracticeDone lesson={lesson} concepts={concepts} learn={learn} />)}
+                {phase === 'done' &&
+                  !practice &&
+                  item(
+                    'done',
+                    <div className="learn-done">
+                      <Tally lesson={lesson} />
+                      <div className="learn-actions">
+                        <button className="primary" onClick={() => learn.open('')}>
+                          Start another lesson
+                        </button>
+                        {landed.length > 0 && (
+                          <button className="secondary" onClick={() => choosePractice(learn, landed)}>
+                            <Dumbbell size={14} />
+                            Practice these ideas
+                          </button>
+                        )}
+                        {uncarded && !working && !lesson.error && (
+                          <button
+                            className="secondary"
+                            disabled={!!step.busy}
+                            onClick={() =>
+                              void step.run('cards', async () => {
+                                reading.follow()
+                                await act('learnMakeCards')
+                              })
+                            }
+                          >
+                            <Layers size={14} />
+                            Make flashcards
+                          </button>
+                        )}
+                        {cards.length > 0 && !uncarded && (
+                          <button className="secondary" onClick={() => learn.open('cards')}>
+                            <Layers size={14} />
+                            {cardsDue(cards).length ? 'Review' : 'See'} {cards.length}{' '}
+                            {cards.length === 1 ? 'flashcard' : 'flashcards'}
+                          </button>
+                        )}
+                      </div>
+                    </div>,
+                  )}
+                {(step.error || stop.error || learn.error) && (
+                  <ErrorNote>{step.error || stop.error || learn.error}</ErrorNote>
+                )}
+                {(phase === 'measure' || phase === 'teach' || hinting) && !working && (
+                  <button
+                    className="learn-quiet learn-skip"
+                    disabled={!!step.busy}
+                    onClick={() => void go('skip', 'learnSkip')}
+                  >
+                    <SkipForward size={14} />
+                    {practice
+                      ? 'Skip this problem'
+                      : phase === 'measure'
+                        ? 'Skip to the plan'
+                        : 'Skip this idea'}
+                  </button>
+                )}
+              </div>
             </div>
+            {(phase === 'teach' || phase === 'practice') && (
+              <AskBox
+                lesson={lesson}
+                act={act}
+                onAsk={() => reading.follow()}
+                label="Ask the tutor"
+                placeholder={practice ? 'Ask the tutor about this problem' : 'Ask the tutor about this idea'}
+              />
+            )}
           </div>
-          {(phase === 'teach' || phase === 'practice') && (
-            <AskBox
-              lesson={lesson}
-              act={act}
-              onAsk={() => reading.follow()}
-              label="Ask the tutor"
-              placeholder={practice ? 'Ask the tutor about this problem' : 'Ask the tutor about this idea'}
-            />
+          {wide && mappable && side && (
+            <aside className="learn-side" aria-label="Plan">
+              {map(true)}
+            </aside>
           )}
         </div>
-        {wide && mappable && side && (
-          <aside className="learn-side" aria-label="Plan">
-            {map(true)}
-          </aside>
-        )}
+        <div className="learn-hidden" role="status">
+          {working ? 'The tutor is working.' : open ? 'A question is waiting for you.' : ''}
+        </div>
       </div>
-      <div className="learn-hidden" role="status">
-        {working ? 'The tutor is working.' : open ? 'A question is waiting for you.' : ''}
-      </div>
-    </div>
+    </Sources>
   )
 }
 
@@ -589,7 +620,7 @@ function PracticeDone({
   )
 }
 
-function Goal({ lesson }: { lesson: Lesson }) {
+function Goal({ lesson, act }: { lesson: Lesson; act: LearnState['act'] }) {
   return (
     <div className="learn-goal">
       {lesson.material && <MaterialQuote title="What this lesson is about" text={lesson.material} />}
@@ -609,6 +640,7 @@ function Goal({ lesson }: { lesson: Lesson }) {
       <small>Your goal</small>
       <p>{lesson.goal}</p>
       {lesson.background && <small>You already know: {lesson.background}</small>}
+      {lesson.research && <LookedUp research={lesson.research} act={act} />}
     </div>
   )
 }

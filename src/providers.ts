@@ -31,6 +31,9 @@ type Request = {
   tools?: AgentTool[]
   maxTurns?: number
   turn?: () => void
+  // Lets the provider search the web and open what it found, and nothing else. Gets the addresses in
+  // each batch of results; Codex may not report any.
+  web?: (addresses: string[]) => void
 }
 const run = promisify(execFile)
 
@@ -48,15 +51,42 @@ export class StepLimit extends Error {
 export const claude = unpacked(
   fileURLToPath(new URL('../node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe', import.meta.url)),
 )
-const claudeIsolation = [
+const claudeFlags = (tools: string, mode: string) => [
   '--restricted',
   '--safe-mode',
   '--strict-mcp-config',
   '--tools',
-  '',
+  tools,
   '--permission-mode',
-  'dontAsk',
+  mode,
 ]
+const claudeIsolation = claudeFlags('', 'dontAsk')
+// Every use of these two tools is first put to Vector (webPermission).
+const webTools = ['WebSearch', 'WebFetch']
+const claudeSearch = [
+  ...claudeFlags(webTools.join(), 'default'),
+  '--permission-prompt-tool',
+  'stdio',
+  '--max-turns',
+  '20',
+]
+const addressesIn = (found: unknown) => [
+  ...new Set(JSON.stringify(found ?? '').match(/https?:\/\/[^\s"\\<>]+/g)),
+]
+// The addresses a WebSearch returned. The text beside them is a model's, and an
+// opened page's text is a stranger's, so neither counts.
+export const claudeFound = (result: any): string[] =>
+  Array.isArray(result?.results)
+    ? result.results.flatMap((r: any) =>
+        Array.isArray(r?.content) ? r.content.map((p: any) => String(p?.url)) : [],
+      )
+    : []
+// Only pages the search returned may be opened. Otherwise a page could talk the
+// model into an address that carries something out or lies on the home network.
+export const webPermission = (tool: string, input: any, found: Set<string>) =>
+  tool === 'WebSearch' || (tool === 'WebFetch' && found.has(input?.url))
+    ? { behavior: 'allow', updatedInput: input }
+    : { behavior: 'deny', message: 'Open only pages from your search results, with their exact address.' }
 const codexOff = [
   'apps',
   'browser_use',
@@ -198,12 +228,14 @@ function codexInit(send: (data: unknown) => void) {
     },
   })
 }
-async function codexConnect(cwd: string, signal: AbortSignal): Promise<CodexLink> {
+// Codex's own index of the web. It doesn't open pages live.
+const codexSearch = (web: unknown) => (web ? 'cached' : 'disabled')
+async function codexConnect(cwd: string, signal: AbortSignal, web = false): Promise<CodexLink> {
   const exe = await codexProcess.path(signal)
   const config = [
     'notify=[]',
     'model_provider="openai"',
-    'web_search="disabled"',
+    `web_search="${codexSearch(web)}"`,
     'sandbox_mode="read-only"',
     'approval_policy="never"',
     'project_doc_max_bytes=0',
@@ -251,7 +283,7 @@ async function codex(
   discovery?: { models?: Model[]; usage: ProviderUsage },
   kept?: CodexLink,
 ): Promise<string> {
-  const link = kept ?? (await codexConnect(cwd, signal))
+  const link = kept ?? (await codexConnect(cwd, signal, !!req?.web))
   try {
     return await codexTurn(link, cwd, signal, req, discovery)
   } finally {
@@ -350,7 +382,7 @@ async function codexTurn(
       if (
         codexOff.some((k) => c.features?.[k] !== false) ||
         c.notify?.length ||
-        c.web_search !== 'disabled' ||
+        c.web_search !== codexSearch(req.web) ||
         c.openai_base_url ||
         c.model_providers?.openai
       )
@@ -420,6 +452,8 @@ async function codexTurn(
         req.delta(params.delta)
       } else if (method === 'item/completed' && params.item?.type === 'agentMessage') {
         final = params.item.text
+      } else if (method === 'item/completed' && params.item?.type === 'webSearch') {
+        req.web?.(addressesIn(params.item))
       } else if (method === 'turn/completed') {
         if (tokens) {
           const usage = responseTokens('codex', turnUsage(tokens, link.totals))
@@ -494,7 +528,7 @@ async function claudeTurn(cwd: string, signal: AbortSignal, req: Request) {
   const systemFile = join(cwd, 'instructions.txt')
   writeFileSync(systemFile, req.system, { mode: 0o600 })
   const args = [
-    ...claudeIsolation,
+    ...(req.web ? claudeSearch : claudeIsolation),
     '-p',
     '--no-session-persistence',
     '--verbose',
@@ -521,14 +555,32 @@ async function claudeTurn(cwd: string, signal: AbortSignal, req: Request) {
     cwd,
     signal,
     (send) => send({ type: 'user', message: { role: 'user', content } }),
-    true,
+    // Permission answers go in the same way.
+    !req.web,
   )
-  for await (const { data } of messages) {
-    if (data.type === 'system' && data.subtype === 'init' && (data.tools?.length || data.mcp_servers?.length))
+  const found = new Set<string>()
+  for await (const { data, send } of messages) {
+    if (
+      data.type === 'system' &&
+      data.subtype === 'init' &&
+      (data.tools?.some((t: string) => !req.web || !webTools.includes(t)) || data.mcp_servers?.length)
+    )
       throw Error('Claude has native tools enabled. Task stopped.')
     if (data.type === 'stream_event' && data.event?.delta?.type === 'text_delta') {
       text += data.event.delta.text
       req.delta(data.event.delta.text)
+    }
+    if (req.web && data.type === 'user') {
+      const pages = claudeFound(data.tool_use_result)
+      for (const p of pages) found.add(p)
+      if (pages.length) req.web(pages)
+    }
+    if (req.web && data.type === 'control_request' && data.request?.subtype === 'can_use_tool') {
+      const response = webPermission(data.request.tool_name, data.request.input, found)
+      send({
+        type: 'control_response',
+        response: { subtype: 'success', request_id: data.request_id, response },
+      })
     }
     if (data.type === 'result') {
       const tokens = responseTokens('claude', data.usage)
@@ -677,12 +729,13 @@ export async function complete(
   signal: AbortSignal,
   delta: (s: string) => void,
   onUsage?: (report: UsageReport) => void,
+  web?: Request['web'],
 ): Promise<string> {
   signal.throwIfAborted()
   if (image && (!model.vision || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(image)))
     throw Error('Choose a vision model and a JPEG or PNG image.')
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)])
-  const req = { model, system, prompt, image, delta, onUsage }
+  const req = { model, system, prompt, image, delta, onUsage, web }
   let result: string
   switch (model.provider) {
     case 'codex':
@@ -692,6 +745,7 @@ export async function complete(
       result = await isolated((cwd) => claudeTurn(cwd, deadline, req))
       break
     case 'ollama':
+      if (web) throw Error('Local models can’t search the web.')
       result = await localTurn(req, deadline)
       break
     default:
