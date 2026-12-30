@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Web, tailIP } from './web.js'
 import { chromium, webkit } from 'playwright'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { Engine } from './engine.js'
 import { Store, project, thread } from './store.js'
 import { Tools } from './tools.js'
@@ -205,6 +205,13 @@ test('web compresses large replies, caches hashed assets and coalesces refresh s
     assert.equal(asset.headers.get('content-encoding'), 'gzip')
     assert.match(asset.headers.get('cache-control')!, /immutable/)
     await asset.arrayBuffer()
+  }
+  // The stylesheet's fonts arrive as they are on disk.
+  const fonts = script ? readdirSync('dist/assets').filter((f) => f.endsWith('.woff2')) : []
+  for (const name of fonts) {
+    const font = await fetch(origin + '/assets/' + name)
+    assert.equal(font.headers.get('content-type'), 'font/woff2')
+    assert.deepEqual(Buffer.from(await font.arrayBuffer()), readFileSync('dist/assets/' + name))
   }
   const stream = await fetch(origin + '/events', { headers: { Cookie: cookie } })
   const reader = stream.body!.getReader()

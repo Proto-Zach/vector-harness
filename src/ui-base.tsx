@@ -63,6 +63,7 @@ export type Tab =
   | 'Environments'
   | 'Custom view'
 export type Modal =
+  | 'font'
   | 'search'
   | 'settings'
   | 'team'
