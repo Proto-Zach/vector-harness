@@ -20,6 +20,7 @@ import {
   type Today,
 } from './contract.js'
 import type { Handler, JobContext } from './jobs.js'
+import { describe, notepadAnswer } from './notepad.js'
 import type { LifeState } from './types.js'
 
 const minute = 60_000
@@ -365,6 +366,13 @@ export class Life {
   // Tells the site where this PC can be reached (door.ts), or that it can't be.
   door(address: string | null) {
     return this.request('vector/pc', { address }, doorAnswer)
+  }
+  // The owner's notepad, for the agents' notepad tool.
+  ready() {
+    return this.online()
+  }
+  async notepad(search: string, signal?: AbortSignal) {
+    return describe(await this.request('notes/view', {}, notepadAnswer, this.link, signal), search)
   }
   get site() {
     return this.link?.site ?? ''

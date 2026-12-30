@@ -792,6 +792,49 @@ test('a job is stopped after 18 minutes, before its lease ends', async (t) => {
   assert.match(s.site.finished[0].error, /longer than 18 minutes/)
 })
 
+test('agents read the notepad while connected, and a site without one says so', async (t) => {
+  const s = setup(t)
+  const pad = {
+    now: hours(0),
+    timezone: 'UTC',
+    day: '2027-01-05',
+    todos: [
+      { title: 'Water bill', day: '2027-01-02' },
+      { title: 'Drill bit', doneAt: hours(-1) },
+    ],
+    events: [
+      { title: 'Dentist', startsAt: '2027-01-05T15:00:00Z', endsAt: '2027-01-05T16:00:00Z', allDay: false },
+    ],
+    notes: [
+      { text: 'Shelf\n72 inches', updatedAt: hours(0) },
+      { text: 'Long\n' + 'x'.repeat(50_000), updatedAt: hours(-1) },
+    ],
+  }
+  let there = true
+  const a = s.start(
+    {},
+    {
+      fetch: (async (url: string, init: RequestInit) =>
+        String(url).endsWith('/api/notes/view')
+          ? Response.json(there ? pad : { error: 'Unknown request.' }, { status: there ? 200 : 404 })
+          : s.site.fetch(url, init)) as typeof fetch,
+    },
+  )
+  assert.equal(a.life.ready(), false)
+  await a.connect()
+  assert.equal(a.life.ready(), true)
+  const all = await a.life.notepad('')
+  assert.match(all, /- \[ \] Water bill \(2027-01-02, late\)\n- \[x\] Drill bit/)
+  assert.match(all, /Jan 5, 3:00\sPM: Dentist/)
+  assert.match(all, /Shelf\n72 inches[^]*Long\nx+\n\[cut\]/)
+  assert.ok(all.length < 30_000)
+  const some = await a.life.notepad(' SHELF ')
+  assert.ok(some.includes('72 inches') && !some.includes('Water bill') && !some.includes('Long'))
+  there = false
+  await assert.rejects(a.life.notepad(''), /Unknown request/)
+  assert.equal((await a.state()).link, 'ok')
+})
+
 test('disconnecting stops a running job without reporting it', async (t) => {
   const s = setup(t)
   const started = deferred<AbortSignal>()
