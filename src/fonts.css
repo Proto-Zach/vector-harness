@@ -1,0 +1,45 @@
+/* OpenDyslexic (SIL Open Font License, fonts/LICENSE_OPENDYSLEXIC). It is only fetched when chosen. */
+@font-face {
+  font-family: OpenDyslexic;
+  size-adjust: 90%;
+  font-display: swap;
+  src: url('../fonts/opendyslexic-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: OpenDyslexic;
+  size-adjust: 90%;
+  font-style: italic;
+  font-display: swap;
+  src: url('../fonts/opendyslexic-latin-400-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: OpenDyslexic;
+  size-adjust: 90%;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/opendyslexic-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: OpenDyslexic;
+  size-adjust: 90%;
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url('../fonts/opendyslexic-latin-700-italic.woff2') format('woff2');
+}
+.font-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.font-choices button {
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.font-choices button[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}

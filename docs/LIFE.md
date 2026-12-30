@@ -36,6 +36,7 @@ With this on (Life > Setup), the owner's site opens Work and Learn from this PC,
 - On the site, everything sits under `/pc` (`src/site.ts`). Life there is the site's own Today.
 - The site's menu is drawn under Work and Learn (`src/SiteBar.tsx`), since an installed web app has no back button. It replaces the space switch there. Its areas and order are the site's (`app/life/nav.tsx`), so change both.
 - The look chosen on the site applies too (`src/look.ts`): the site keeps finished colors in the browser. Write `var(--t-line, #393939)` in a stylesheet when no token fits: the app shows the second value, the site's look the first.
+- The font (`src/font.ts`) covers everything but code. In the app it is picked with the Aa button at the bottom of the sidebar and kept there; on the site it comes with the look. `fonts` has the same list as the site's `lib/look/look.ts`, so change both.
 - `X-Vector-Scope: widget` marks an iPhone widget. It and its pairing can only use `inbox`, `approve` (allow or deny, never a standing permission) and `send`.
 - It is off by default, comes back after a restart, and ends with Vector. The private address on port 443 is separate and keeps working.
 
