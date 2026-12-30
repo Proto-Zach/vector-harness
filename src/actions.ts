@@ -68,6 +68,7 @@ export const specs = {
     note: z.string().max(500).optional(),
     pr: z.string().max(500).optional(),
   },
+  notepad: { search: str.optional() },
 }
 export type Action = keyof typeof specs
 
@@ -100,6 +101,8 @@ export const descriptions: Record<Action, string> = {
     "Hand independent work to teammates. jobs holds 1 to 10 standalone assignments that run in parallel, each with a short title and an exact teammate model ID (omit it for the smallest teammate). Set review to true for a read-only review of another worker's changes. Set card to a board card number to link the worker to that card.",
   board:
     'Use the project kanban board. Card IDs look like K-12. list shows the cards (give id for one card in detail); add takes title and optional description and column; update changes title or description; move takes column (backlog, progress, review, merged; merged only once the card has a PR); note adds a history line; pr records the GitHub pull request URL and moves the card to PR open. In Plan mode only list and add work, and add goes to the backlog.',
+  notepad:
+    "Read the user's own notepad: their to-do list, calendar for the coming week and notes. Read only. search keeps what contains those words; omit it to see everything.",
 }
 // The same tools for the JSON loop, as compact signatures in the prompt.
 export const signatures: Record<Action, string> = {
@@ -120,6 +123,7 @@ export const signatures: Record<Action, string> = {
     '{"jobs":[{"title":"short title","task":"standalone assignment","model?":"exact ID, default smallest","review?":true for read-only review,"card?":board card number}]}',
   board:
     '{action:"list"|"add"|"update"|"move"|"note"|"pr",id?:"K-12",title?,description?,column?:"backlog"|"progress"|"review"|"merged",note?,pr?:GitHub pull request URL}',
+  notepad: '{search?:words to look for}',
 }
 // Which tools a turn is offered. Delegation is for a team coordinator and the
 // desktop only while a window is shared with this project.
@@ -130,10 +134,13 @@ export function offered(o: {
   desktop: boolean
   worker?: boolean
   panels?: boolean
+  notepad?: boolean
 }): Action[] {
   const names: Action[] = ['list', 'read', 'search', 'edit', 'write', 'memory', 'command', 'browse', 'board']
   // Panels live in the desktop window, so they are offered only while it is open.
   if (o.panels) names.push('panel')
+  // Only while Vector is connected to the site that keeps the notepad.
+  if (o.notepad) names.push('notepad')
   if (o.desktop) names.push('desktop')
   if (o.delegate) names.push('delegate', 'team')
   if (o.worker) names.push('progress', 'ask_lead')
@@ -145,6 +152,7 @@ export function subject(name: Action, args: Record<string, unknown>) {
   if (name === 'search') return String(args.pattern) + (args.folder ? ' in ' + args.folder : '')
   if (name === 'list') return String(args.folder || '.')
   if (name === 'panel') return [args.action, args.kind || args.panel, args.name].filter(Boolean).join(' ')
+  if (name === 'notepad') return String(args.search ?? '')
   if (name === 'board') {
     const id = args.id === undefined ? '' : String(args.id).replace(/^(?:K-)?/i, 'K-')
     return [args.action, id].filter(Boolean).join(' ')

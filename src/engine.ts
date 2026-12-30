@@ -75,6 +75,8 @@ export class Engine {
   // Reaches the workspace panels in the desktop window. main.ts sets it while
   // the window is open; null means no panels (tests, web-only).
   panels: PanelBridge | null = null
+  // The user's notepad on their site. main.ts sets it.
+  notepad: { ready(): boolean; read(search: string, signal: AbortSignal): Promise<string> } | null = null
   constructor(
     public store: Store,
     public tools: Tools,
@@ -100,7 +102,8 @@ export class Engine {
     this.kanban.onLink = (p, child, c) => {
       if (!p.lab) return
       const item = this.feedback.byCard(p.id, c.id)
-      if (item && item.status !== 'resolved' && item.status !== 'declined') this.feedback.link(item.id, p.id, child.id)
+      if (item && item.status !== 'resolved' && item.status !== 'declined')
+        this.feedback.link(item.id, p.id, child.id)
     }
     this.kanban.onRemove = (project, c) => this.feedback.unfile(project, c.id)
     this.fileLab()
@@ -326,7 +329,8 @@ export class Engine {
     }
     // Check linked cards before anything starts: each card once, none already running.
     const claim = () => {
-      for (const j of jobs) if (j.card !== undefined) this.kanban.claimable(p.id, j.card, (id) => this.active.has(id))
+      for (const j of jobs)
+        if (j.card !== undefined) this.kanban.claimable(p.id, j.card, (id) => this.active.has(id))
     }
     capacity()
     for (const j of jobs) this.model(j.model)

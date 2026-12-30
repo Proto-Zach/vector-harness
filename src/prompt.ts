@@ -24,11 +24,12 @@ export function systemPrompt(o: {
   memory?: boolean
   desktop: boolean
   panels?: boolean
+  notepad?: boolean
 }) {
   const { p, t, m, lead, native, desktop } = o
   const team = lead && m.tools && p.team.length > 0
   const worker = !!t.parentId
-  const basic = offered({ delegate: false, desktop: false, worker, panels: o.panels })
+  const basic = offered({ delegate: false, desktop: false, worker, panels: o.panels, notepad: o.notepad })
   return [
     'You are ' +
       (lead ? 'the project coordinator' : 'an independent project assistant') +
@@ -72,6 +73,9 @@ export function systemPrompt(o: {
       : '',
     m.tools
       ? 'The project has a kanban board with card IDs like K-12; use the board tool. In Plan mode add proposed work to the backlog. When you open a pull request for a card, call board pr with its URL.'
+      : '',
+    m.tools && o.notepad
+      ? 'The user keeps a notepad with a to-do list and notes. When they mention their notes, notepad, to-dos or plans, read it with the notepad tool. You cannot change it.'
       : '',
     m.tools && desktop
       ? native
