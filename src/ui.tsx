@@ -3,6 +3,7 @@ import { connectBrowser } from './web-client.js'
 import { goEvent, onSite, siteArea } from './site.js'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
+  ALargeSmall,
   GraduationCap,
   Boxes,
   Puzzle,
@@ -53,6 +54,8 @@ import { LifeMain, LifeSidebar, useLife } from './life/LifeUI.js'
 import { Chat } from './ui-chat.js'
 import { Dialogs, browser, onGuide, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
+import { startFont } from './font.js'
+import './fonts.css'
 import './style.css'
 import { UsageSummary } from './UsagePanel.js'
 import { FeedbackLauncher } from './FeedbackUI.js'
@@ -535,6 +538,11 @@ function App() {
                   <CircleHelp size={16} />
                   Guide
                 </button>
+                {!onSite && (
+                  <IconBtn title="Font" onClick={() => dialog('font')}>
+                    <ALargeSmall size={16} />
+                  </IconBtn>
+                )}
                 <IconBtn title="Modules" onClick={() => dialog('modules')}>
                   <Puzzle size={16} />
                 </IconBtn>
@@ -808,5 +816,6 @@ function App() {
     </Ctx.Provider>
   )
 }
+startFont()
 if (browser) await connectBrowser()
 createRoot(document.getElementById('root')!).render(<App />)

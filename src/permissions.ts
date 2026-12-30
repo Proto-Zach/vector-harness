@@ -36,6 +36,8 @@ export function policy(p: Project, t: Thread, action: Action, saved = false): 'a
   if (action === 'team' || action === 'ask_lead' || action === 'progress') return 'allow'
   // The board applies its own Plan-mode rules per action (Board.tool).
   if (action === 'board') return 'allow'
+  // Reads the user's own notes. Nothing can be changed there from here.
+  if (action === 'notepad') return 'allow'
   if (action === 'list' || action === 'read' || action === 'search')
     return authorizedFolder(p, t) ? 'allow' : 'ask'
   // Opening and arranging panels changes only the screen. Panel commands that

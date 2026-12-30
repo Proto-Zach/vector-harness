@@ -351,13 +351,18 @@ export class Web {
         return
       }
       if (url === '/guide' && !signed) return deny()
-      const asset = /^\/assets\/[a-z0-9_-]+\.(css|js)$/i.test(url)
+      const asset = /^\/assets\/[a-z0-9_-]+\.(css|js|woff2)$/i.test(url)
       if (!asset && url !== '/' && url !== '/guide') return json(404, { error: 'Unknown page' })
       const file =
         url === '/guide'
           ? path.join(this.home, 'GUIDE.html')
           : path.join(this.home, 'dist', asset ? url.slice(1) : 'index.html')
       const type = url.endsWith('.js') ? 'text/javascript' : url.endsWith('.css') ? 'text/css' : 'text/html'
+      // A font is binary and already compressed.
+      if (url.endsWith('.woff2')) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+        return packed(200, 'font/woff2', readFileSync(file), '')
+      }
       // Built assets carry a content hash, so the phone can keep them. The page
       // itself stays uncached so a desktop update reaches the browser.
       if (asset) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')

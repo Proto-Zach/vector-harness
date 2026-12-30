@@ -6,17 +6,18 @@ Life is Vector's third space, next to Work and Learn. It shows the Today of a pr
 
 The site can't reach this PC, so Vector always calls: `POST <site>/api/life/<op>` with JSON and the device key. `src/life/contract.ts` is Vector's copy of the site's contract.
 
-| File                                             | What it does                                                                                                                                                                        |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/life/types.ts`                              | The contract between the window and the main process.                                                                                                                               |
-| `src/life/service.ts`                            | `Life`: the connection, the saved Today, unsent changes and the job runner.                                                                                                         |
-| `src/life/jobs.ts`                               | The job handlers, by kind.                                                                                                                                                          |
-| `src/life/diet.ts`                               | The `diet.menu` job: writes the week's dinners. The site checks them.                                                                                                               |
-| `src/life/recipes.ts`                            | `diet.inbox` turns shared text into recipes, `diet.foods` finds foods in USDA's table, `diet.estimate` estimates servings and writes lunches that keep. The site keeps the numbers. |
-| `src/life/photos.ts`                             | `diet.photos` lists the food in photos of the kitchen, for Zach to check on the site. What is not theirs was painted over on the phone.                                             |
-| `src/life/social.ts`                             | `social.rank`: orders the week's events. The site makes the suggestion itself and copes without this.                                                                               |
-| `src/life/watch.ts`                              | `watch.ask`: answers a question spoken to the watch, in a sentence or three. The site makes the changes it asks for.                                                                |
-| `src/life/LifeUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `time.ts` handles the site's time zone.                                                                                               |
+| File                                             | What it does                                                                                                                                                                             |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/life/types.ts`                              | The contract between the window and the main process.                                                                                                                                    |
+| `src/life/service.ts`                            | `Life`: the connection, the saved Today, unsent changes and the job runner.                                                                                                              |
+| `src/life/jobs.ts`                               | The job handlers, by kind.                                                                                                                                                               |
+| `src/life/diet.ts`                               | The `diet.menu` job: writes the week's dinners. The site checks them.                                                                                                                    |
+| `src/life/recipes.ts`                            | `diet.inbox` turns shared text into recipes, `diet.foods` finds foods in USDA's table, `diet.estimate` estimates servings and writes lunches that keep. The site keeps the numbers.      |
+| `src/life/photos.ts`                             | `diet.photos` lists the food in photos of the kitchen, for Zach to check on the site. What is not theirs was painted over on the phone.                                                  |
+| `src/life/social.ts`                             | `social.rank`: orders the week's events. The site makes the suggestion itself and copes without this.                                                                                    |
+| `src/life/notepad.ts`                            | What the agents' read-only `notepad` tool answers: the to-dos, calendar and notes from the site (`/api/notes/view`). It is offered while the site is connected and asks for no approval. |
+| `src/life/watch.ts`                              | `watch.ask`: answers a question spoken to the watch, in a sentence or three. The site makes the changes it asks for.                                                                     |
+| `src/life/LifeUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `time.ts` handles the site's time zone.                                                                                                    |
 
 - **Connecting.** Vector makes its own key and asks the site at `/api/life/pair` every few seconds for up to ten minutes. The owner compares a code and taps Allow there. A restart in between goes on with the same request. A key from the site can also be pasted.
 - **The key** is stored encrypted with Electron's `safeStorage`. It never goes back to a window and is only sent to the address it was saved with, which must be https (or this PC). Redirects are errors. A paired browser can use Life but not connect or disconnect it.
@@ -36,6 +37,7 @@ With this on (Life > Setup), the owner's site opens Work and Learn from this PC,
 - On the site, everything sits under `/pc` (`src/site.ts`). Life there is the site's own Today.
 - The site's menu is drawn under Work and Learn (`src/SiteBar.tsx`), since an installed web app has no back button. It replaces the space switch there. Its areas and order are the site's (`app/life/nav.tsx`), so change both.
 - The look chosen on the site applies too (`src/look.ts`): the site keeps finished colors in the browser. Write `var(--t-line, #393939)` in a stylesheet when no token fits: the app shows the second value, the site's look the first.
+- The font (`src/font.ts`) covers everything but code. In the app it is picked with the Aa button at the bottom of the sidebar and kept there; on the site it comes with the look. `fonts` has the same list as the site's `lib/look/look.ts`, so change both.
 - `X-Vector-Scope: widget` marks an iPhone widget. It and its pairing can only use `inbox`, `approve` (allow or deny, never a standing permission) and `send`.
 - It is off by default, comes back after a restart, and ends with Vector. The private address on port 443 is separate and keeps working.
 

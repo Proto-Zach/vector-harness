@@ -232,6 +232,15 @@ export async function runTurn(
         return engine.command(p, t, m, a.host || '', a.cmd, signal)
       case 'panel':
         return panelAction(engine, p, t, m, a, check)
+      case 'notepad': {
+        if (!engine.notepad?.ready())
+          throw Error('Vector is not connected to the site that keeps the notepad.')
+        const text = await engine.notepad.read(a.search ?? '', signal)
+        check()
+        // Private, so it is not passed to another provider without asking.
+        t.sensitive = true
+        return redact(text)
+      }
       case 'board': {
         // Plan-mode blocks inside tool() are Pauses, like other Plan blocks.
         const out = engine.kanban.tool(p, t, a)
@@ -271,6 +280,7 @@ export async function runTurn(
       memory,
       desktop: engine.desktop.owner === p.id,
       panels: !!engine.panels || agentKinds().length > 0,
+      notepad: !!engine.notepad?.ready(),
     })
   if (engine.agent && m.tools && nativeProviders.has(m.provider) && !engine.legacy.has(m.provider)) {
     try {
@@ -410,6 +420,7 @@ async function nativeTurn(
     desktop: engine.desktop.owner === p.id,
     worker: !!t.parentId,
     panels: !!engine.panels || agentKinds().length > 0,
+    notepad: !!engine.notepad?.ready(),
   })
   const live = (text: string, replace?: boolean) => engine.notify({ thread: t.id, text, replace })
   const tools: AgentTool[] = names.map((name) => ({
@@ -495,12 +506,17 @@ const fail = (message: string): never => {
 function checkBackground(p: Project, kind: string, name: string, args: unknown): CommandCheck {
   const { agent } = agentCommands(p, kind)
   const command = agent.commands[name]
-  if (!command) throw Error(`${kind} has no command ${name}. Commands: ${Object.keys(agent.commands).join(', ')}`)
+  if (!command)
+    throw Error(`${kind} has no command ${name}. Commands: ${Object.keys(agent.commands).join(', ')}`)
   if (!command.main && name !== 'new')
     throw Error(`${name} changes what the panel shows. Open the ${kind} panel first and use its id.`)
   const parsed = command.args.safeParse(args)
   if (!parsed.success) throw Error('Invalid arguments: ' + z.prettifyError(parsed.error))
-  return { effect: command.effect, title: agent.title, main: { kind, args: parsed.data as Record<string, unknown> } }
+  return {
+    effect: command.effect,
+    title: agent.title,
+    main: { kind, args: parsed.data as Record<string, unknown> },
+  }
 }
 
 // The panel tool. Listing, opening and view commands only change the screen.
@@ -527,7 +543,10 @@ async function panelAction(
       : { panels: [] }
     if (!background.length) return text(shown)
     if (shown.kinds)
-      return text({ ...shown, without_a_panel: background.map((k) => k.kind + ': use it as the panel id and pass file') })
+      return text({
+        ...shown,
+        without_a_panel: background.map((k) => k.kind + ': use it as the panel id and pass file'),
+      })
     return text({
       ...shown,
       kinds: background.map(({ kind, agent }) => ({

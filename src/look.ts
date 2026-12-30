@@ -1,6 +1,8 @@
 // The look chosen on the self-care site. Work and Learn have the site's address there, so they
 // can read the finished colors the site keeps in this browser (lib/look/look.ts in its repo, which
 // names them). In the desktop app nothing is set, and the stylesheets' own colors apply.
+import { showFont } from './font.js'
+
 export type SiteArea = 'work' | 'learn'
 const SAVED_VARS = 'vector.look.vars'
 
@@ -50,6 +52,7 @@ export function applyLook(area: SiteArea) {
   }
   const vars = lookVars(saved, area)
   const root = document.documentElement
+  showFont(vars['--font'] ?? '')
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value)
   document.body.style.background = vars['--bg'] ?? ''
   let meta = document.querySelector<HTMLMetaElement>('meta[name=theme-color]')

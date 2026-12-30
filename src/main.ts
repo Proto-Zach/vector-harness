@@ -727,6 +727,7 @@ async function open() {
     },
     handlers,
   })
+  engine.notepad = { ready: () => life.ready(), read: (search, signal) => life.notepad(search, signal) }
   door = new Door(db.db, {
     tunnel: new Funnel(),
     web,

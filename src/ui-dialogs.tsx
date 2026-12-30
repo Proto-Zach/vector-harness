@@ -34,6 +34,7 @@ import {
 import { root } from './site.js'
 import { modeLabels, modes, type Project } from './shared.js'
 import { reviewPolicies, reviewPolicy, tier, type ReviewPolicy } from './team-models.js'
+import { chooseFont, fonts, savedFont } from './font.js'
 import { ModulesManager } from './ModulesUI.js'
 
 export const browser = !desktop
@@ -236,6 +237,12 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
     return (
       <ModalBox title="Your reports" wide>
         <YourReports focus={Number(id) || undefined} />
+      </ModalBox>
+    )
+  if (modal === 'font')
+    return (
+      <ModalBox title="Font">
+        <FontChoice />
       </ModalBox>
     )
   if (modal === 'modules')
@@ -707,4 +714,30 @@ export function Dialogs({ modal, id }: { modal: Modal; id: string }) {
       </ModalBox>
     )
   return null
+}
+
+function FontChoice() {
+  const [font, setFont] = useState(savedFont)
+  return (
+    <>
+      <p className="desc">
+        For everything in Vector except code. The website and your phone have their own choice, under Themes.
+      </p>
+      <div className="font-choices">
+        {Object.entries(fonts).map(([id, [name, stack]]) => (
+          <button
+            key={id}
+            aria-pressed={font === id}
+            style={{ fontFamily: stack || "'Segoe UI Variable', 'Segoe UI', Arial, sans-serif" }}
+            onClick={() => {
+              chooseFont(id)
+              setFont(id)
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+    </>
+  )
 }
