@@ -151,6 +151,7 @@ export class Web {
     private home: string,
     private route: (op: string, data: any) => Promise<any>,
     private db = new DatabaseSync(':memory:'),
+    private nudged: () => void = () => {},
   ) {
     db.exec(
       'CREATE TABLE IF NOT EXISTS web_sessions (digest TEXT PRIMARY KEY, origin TEXT NOT NULL, expires INTEGER NOT NULL, paired INTEGER NOT NULL)',
@@ -287,6 +288,13 @@ export class Web {
     // The door's requests come from the site, which says where the browser is.
     // It is believed because only the site has the key.
     if (door && !(this.door && sameSecret(req.headers['x-vector-door'], this.door.key))) return deny()
+    // The site has work for this PC: look now instead of within a minute. It
+    // says nothing and starts nothing else, so the site's key is enough.
+    if (door && req.method === 'POST' && req.url === '/nudge') {
+      req.resume()
+      this.nudged()
+      return json(200, { ok: true })
+    }
     const origin = door ? siteOrigin(req.headers['x-vector-origin']) : this.origin
     if (!origin || (!door && req.headers.host !== new URL(origin).host)) return deny()
     const open = () => (door ? !!this.door : !!this.origin)

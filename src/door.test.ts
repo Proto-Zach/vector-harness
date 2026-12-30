@@ -239,3 +239,26 @@ test('the inbox lists what needs the owner', () => {
     [busy.id],
   )
 })
+
+test('the site can ask for a look at the waiting work, and nobody else can', async (t) => {
+  let nudges = 0
+  const web = new Web(
+    process.cwd(),
+    async (op) => op,
+    undefined,
+    () => void nudges++,
+  )
+  t.after(() => {
+    web.closeDoor()
+    web.close()
+  })
+  const base = 'http://127.0.0.1:' + (await web.openDoor(key))
+  const nudge = (door: string, method = 'POST') =>
+    fetch(base + '/nudge', { method, headers: { 'X-Vector-Door': door, 'X-Vector-Origin': site } })
+  assert.equal((await nudge('x'.repeat(64))).status, 403)
+  assert.equal((await nudge('')).status, 403)
+  assert.equal((await nudge(key, 'GET')).status, 404)
+  assert.equal(nudges, 0)
+  assert.equal((await nudge(key)).status, 200)
+  assert.equal(nudges, 1)
+})
