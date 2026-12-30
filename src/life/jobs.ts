@@ -7,6 +7,7 @@ import { dietMenu } from './diet.js'
 import { dietPhotos } from './photos.js'
 import { dietEstimate, dietFoods, dietInbox } from './recipes.js'
 import { rankEvents } from './social.js'
+import { answerWatch } from './watch.js'
 
 export type JobContext = {
   // Aborts when Vector quits, or 18 minutes after the job was claimed.
@@ -32,4 +33,5 @@ export const handlers: Record<string, Handler> = {
   'diet.estimate': dietEstimate,
   'diet.photos': dietPhotos,
   'social.rank': rankEvents,
+  'watch.ask': answerWatch,
 }

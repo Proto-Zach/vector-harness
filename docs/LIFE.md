@@ -16,6 +16,7 @@ The site can't reach this PC, so Vector always calls: `POST <site>/api/life/<op>
 | `src/life/photos.ts`                             | `diet.photos` lists the food in photos of the kitchen, for Zach to check on the site. What is not theirs was painted over on the phone.                                                  |
 | `src/life/social.ts`                             | `social.rank`: orders the week's events. The site makes the suggestion itself and copes without this.                                                                                    |
 | `src/life/notepad.ts`                            | What the agents' read-only `notepad` tool answers: the to-dos, calendar and notes from the site (`/api/notes/view`). It is offered while the site is connected and asks for no approval. |
+| `src/life/watch.ts`                              | `watch.ask`: answers a question spoken to the watch, in a sentence or three. The site makes the changes it asks for.                                                                     |
 | `src/life/LifeUI.tsx` and the other `.tsx` files | The sidebar and screens. `state.tsx` fetches, `time.ts` handles the site's time zone.                                                                                                    |
 
 - **Connecting.** Vector makes its own key and asks the site at `/api/life/pair` every few seconds for up to ten minutes. The owner compares a code and taps Allow there. A restart in between goes on with the same request. A key from the site can also be pasted.
@@ -46,7 +47,7 @@ Everything is written to SQLite (`life_*` tables) before Vector acts on it, so t
 
 - **Changes** go into `life_outbox`, show at once, and are sent in order. They leave the outbox when the site has answered. A change may be sent twice after a crash, which the site's operations allow.
 - **Failures.** Offline and temporary errors are retried after 15 seconds, then less often, up to every 5 minutes. If the site says no, that change is dropped and the reason is shown. If it refuses the key, everything stops until it is connected again; waiting changes are kept.
-- **Jobs** run one at a time. Vector asks for the next one every minute. An outcome is saved before it is reported. After a restart, saved outcomes go out first and are not run again. A job that was cut off is claimed again; the first claim says `started`, so the site releases it at once.
+- **Jobs** run one at a time. Vector asks for the next one every minute, or at once when the site posts to `/nudge` through the door (a question from the watch). An outcome is saved before it is reported. After a restart, saved outcomes go out first and are not run again. A job that was cut off is claimed again; the first claim says `started`, so the site releases it at once.
 - **Leases** last 20 minutes. A handler is stopped at 18. If a lease was lost anyway, the result is kept and used if the same job comes back.
 - **Quitting** doesn't ask about running jobs, because they resume.
 

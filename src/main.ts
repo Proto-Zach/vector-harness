@@ -683,7 +683,12 @@ async function open() {
     path.join(isolated ? dataDir : app.getPath('documents'), 'Vector Imports'),
     (key) => manual.has(key) || [...engine.active.values()].some((run) => run.project === key),
   )
-  web = new Web(home, (op, data) => route(op, data, true), db.db)
+  web = new Web(
+    home,
+    (op, data) => route(op, data, true),
+    db.db,
+    () => void life.wake(),
+  )
   engine = new Engine(db, new Tools(path.join(dataDir, 'browser-profiles')), (e) => {
     // Reports follow their Lab threads; any state change arrives as a refresh.
     if (e === null && engine) syncFeedback()
