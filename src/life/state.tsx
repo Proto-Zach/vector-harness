@@ -42,6 +42,8 @@ export function useLife(active: boolean): LifeData {
     [load],
   )
 
+  // The desktop window shows the site's menu in every space once it is connected.
+  useEffect(() => void load(), [load])
   // What is saved shows at once; the site's answer follows as an event.
   useEffect(() => {
     if (!active) return

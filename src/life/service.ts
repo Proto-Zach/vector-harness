@@ -377,6 +377,10 @@ export class Life {
   get site() {
     return this.link?.site ?? ''
   }
+  /** The site's address, also while its key can't be used. */
+  get address() {
+    return this.read('site') ?? ''
+  }
 
   private refresh(): Promise<void> {
     return (this.refreshing ??= this.load().finally(() => (this.refreshing = undefined)))

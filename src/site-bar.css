@@ -91,3 +91,10 @@
   background: var(--accent);
   color: var(--t-on, #000);
 }
+/* In the desktop app the window's own buttons sit in the bar, in one plain color (SitePages.tsx). */
+.desktop-site #mainbar {
+  background: var(--area-bar);
+}
+.desktop-site .board-main {
+  background: var(--bg);
+}

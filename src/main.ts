@@ -35,6 +35,7 @@ import { X509Certificate } from 'node:crypto'
 import { maxActiveChats, resumePoint, type Project } from './shared.js'
 import './services/cad.js'
 import { PanelHost } from './panel-host.js'
+import { SiteView } from './site-view.js'
 import { callService, disposeServices } from './services.js'
 import { Modules } from './modules.js'
 import { Updater } from './updater.js'
@@ -84,6 +85,7 @@ const isolated = app.commandLine.hasSwitch('user-data-dir')
 const background = process.argv.includes('--background')
 let web: Web, tray: ReturnType<typeof createTray>
 let panels: PanelHost | undefined
+let siteView: SiteView | undefined
 let importer: ProjectImporter
 let checking: Promise<void> | undefined
 let nextRenewalCheck = 0
@@ -187,6 +189,7 @@ function quit() {
   closeClaudeSessions()
   engine.panels = null
   panels?.dispose()
+  siteView?.close()
   void disposeServices()
   for (const c of manual.values()) c.abort()
   void Promise.race([engine.tools.cleanup(), new Promise((r) => setTimeout(r, 3500))]).finally(() => {
@@ -466,6 +469,16 @@ async function dispatch(op: string, d: any, remote = false) {
     case 'browserView':
       if (remote || !panels) throw Error('Browser panels run in the Vector desktop window.')
       return panels.browser(d, d.action === 'suspend' ? '' : engine.get(d.project).id)
+    case 'siteView':
+      if (remote || !siteView) throw Error('The site’s pages open in the Vector desktop window.')
+      return siteView.handle(d || {})
+    case 'titleBar': {
+      // The window's own buttons lie in the top bar, which has the area's color.
+      const hex = /^#[0-9a-f]{6}$/i
+      if (remote || !hex.test(d?.color) || !hex.test(d?.symbol)) throw Error('Invalid color.')
+      win.setTitleBarOverlay({ color: d.color, symbolColor: d.symbol, height: 44 })
+      return
+    }
     case 'panelReply':
       if (remote) throw Error('Panels answer from the desktop window.')
       panels?.reply(d)
@@ -478,8 +491,11 @@ async function dispatch(op: string, d: any, remote = false) {
     if (d.on && !life.site) throw Error('Connect your site first.')
     return door.turn(d.on)
   }
-  if ((lifeOps as readonly string[]).includes(op) || (lifeDesktopOps as readonly string[]).includes(op))
-    return life.handle(op, d || {}, remote)
+  if ((lifeOps as readonly string[]).includes(op) || (lifeDesktopOps as readonly string[]).includes(op)) {
+    const answer = await life.handle(op, d || {}, remote)
+    if (op === 'lifeDisconnect') await siteView?.forget()
+    return answer
+  }
   const p = engine.get(d.project)
   if (op.startsWith('schedule')) return scheduler.handle(op, d)
   if (op.startsWith('board')) return engine.kanban.handle(engine, op, d, boardStart)
@@ -777,6 +793,13 @@ async function open() {
     pathToFileURL(path.join(home, 'GUIDE.html')).href,
   )
   engine.panels = panels.ask
+  siteView = new SiteView(
+    win,
+    (e) => {
+      if (!closing && !win.isDestroyed()) win.webContents.send('activity', e)
+    },
+    () => life.address,
+  )
   win.webContents.on('render-process-gone', (_, details) => {
     if (details.reason !== 'clean-exit') rendererFault('render-process-gone')
   })

@@ -1,10 +1,11 @@
 // Life mode's window: the sidebar and the main area. The data is in state.tsx
 // and the contract with the main process in types.ts.
-import { HeartPulse, SlidersHorizontal, Sun } from 'lucide-react'
+import { HeartPulse, Monitor, NotebookPen, Palette, SlidersHorizontal, Sun } from 'lucide-react'
 import { Group } from '../ui-base.js'
 import { EmptyState, ErrorNote } from '../ui-kit.js'
 import { LifeSetup } from './LifeSetup.js'
 import { GoalBar, LifeToday } from './LifeToday.js'
+import { SitePage, type Site } from './SitePages.js'
 import type { LifeData, LifeView } from './state.js'
 import './life.css'
 
@@ -14,27 +15,55 @@ const views = [
   { id: 'today', title: 'Today', icon: Sun },
   { id: 'setup', title: 'Setup', icon: SlidersHorizontal },
 ] as const
+// With the site's pages in the window: the ones that are not in its menu. Its areas are in the bar.
+const pages = [
+  { path: '/', title: 'Today', icon: Sun },
+  { path: '/notes', title: 'Notepad', icon: NotebookPen },
+  { path: '/look', title: 'Themes', icon: Palette },
+  { path: '/life/setup', title: 'Setup', icon: SlidersHorizontal },
+] as const
 
-export function LifeSidebar({ life, onNavigate }: { life: LifeData; onNavigate: () => void }) {
+export function LifeSidebar({
+  life,
+  site,
+  onNavigate,
+}: {
+  life: LifeData
+  site: Site
+  onNavigate: () => void
+}) {
   const open = (view: LifeView) => {
     life.show(view)
     onNavigate()
   }
+  const row = (key: string, title: string, Icon: typeof Sun, here: boolean, go: () => void) => (
+    <button
+      key={key}
+      className={'navrow' + (here ? ' selected' : '')}
+      aria-current={here ? 'page' : undefined}
+      onClick={go}
+    >
+      <Icon size={17} />
+      {title}
+    </button>
+  )
   const goals = life.state?.today?.goals.filter((g) => !g.paused) ?? []
   return (
     <>
       <nav>
-        {views.map(({ id, title, icon: Icon }) => (
-          <button
-            key={id}
-            className={'navrow' + (life.view === id ? ' selected' : '')}
-            aria-current={life.view === id ? 'page' : undefined}
-            onClick={() => open(id)}
-          >
-            <Icon size={17} />
-            {title}
-          </button>
-        ))}
+        {site.on ? (
+          <>
+            {pages.map(({ path, title, icon }) =>
+              row(path, title, icon, life.view === 'today' && site.path === path, () => {
+                site.open(path)
+                open('today')
+              }),
+            )}
+            {row('pc', 'This PC', Monitor, life.view === 'setup', () => open('setup'))}
+          </>
+        ) : (
+          views.map(({ id, title, icon }) => row(id, title, icon, life.view === id, () => open(id)))
+        )}
       </nav>
       <div className="y-scroll sidenav">
         {goals.length > 0 && (
@@ -57,8 +86,33 @@ export function LifeSidebar({ life, onNavigate }: { life: LifeData; onNavigate: 
   )
 }
 
-export function LifeMain({ life, compact }: { life: LifeData; compact: boolean }) {
+export function LifeMain({
+  life,
+  site,
+  covered,
+  compact,
+}: {
+  life: LifeData
+  site: Site
+  covered: boolean
+  compact: boolean
+}) {
   const { state, error, view } = life
+  // Without a connection Vector's own copy of Today stands in.
+  if (site.on && view === 'today' && !site.status?.failed)
+    return (
+      <>
+        {state?.link === 'refused' && (
+          <div className="life-notice life-offline" role="alert">
+            <p>{state.error || 'Your site no longer accepts this PC.'}</p>
+            <button className="secondary" onClick={() => life.show('setup')}>
+              Connect again
+            </button>
+          </div>
+        )}
+        <SitePage site={site} covered={covered} />
+      </>
+    )
   return (
     <div className={'life y-scroll' + (compact ? ' life-compact' : '')}>
       {!state ? (
@@ -66,7 +120,17 @@ export function LifeMain({ life, compact }: { life: LifeData; compact: boolean }
       ) : view === 'setup' ? (
         <LifeSetup life={life} state={state} />
       ) : state.today ? (
-        <LifeToday life={life} state={state} today={state.today} />
+        <>
+          {site.status?.failed && (
+            <div className="life-notice life-offline" role="alert">
+              <p>{site.status.failed} This is the day as it was last saved on this PC.</p>
+              <button className="secondary" onClick={() => site.open(site.path)}>
+                Try again
+              </button>
+            </div>
+          )}
+          <LifeToday life={life} state={state} today={state.today} />
+        </>
       ) : (
         <div className="life-center">
           <EmptyState
