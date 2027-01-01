@@ -24,6 +24,16 @@ The site can't reach this PC, so Vector always calls: `POST <site>/api/life/<op>
 - **Today** is refreshed when Life opens, when the window gets focus and every minute while it is visible.
 - **A status of `unknown` reads "No record".** Never show it as missed or failed.
 
+## The site's pages in the desktop window
+
+Once connected, the desktop app has the phone's menu under every space, and Today, the notepad, Workouts, Food and Social are the site's own pages. They read and write the same data as the phone, so nothing is copied or synced here.
+
+- `src/site-view.ts` owns the page: a `WebContentsView` with a browser profile of its own (`persist:vector-site`). `src/life/SitePages.tsx` keeps it in place and hides it under dialogs. Agents can't reach it.
+- The owner signs in there once, with the emailed code. Vector's device key is not used for it. Disconnecting the site also signs out.
+- **Where links go** is decided in `src/site-link.ts`: the site stays, `/work` and `/learn` switch to Vector's own spaces, everything else opens in the person's browser. Only a redirect by the site itself (connecting Kroger) may leave it inside the window.
+- **The theme is this PC's.** It is picked on the Themes page in this window and kept in its profile, never on the server. `keepLook` copies the finished colors so Work, Learn and the title bar use them. The phone keeps its own. The font in Work and Learn is the Aa button's; the site's pages use the site's font.
+- Without a connection, Vector's saved Today stands in. A paired browser on the private address also gets that one.
+
 ## Work and Learn on the site
 
 With this on (Life > Setup), the owner's site opens Work and Learn from this PC, and the phone needs no Tailscale. `src/door.ts` runs it:

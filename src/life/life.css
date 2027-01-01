@@ -362,3 +362,16 @@
   user-select: all;
   color: inherit;
 }
+
+/* The site's page in the desktop window lies over this (SitePages.tsx). */
+.site-page {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+div.life-offline {
+  margin: 12px 28px;
+}

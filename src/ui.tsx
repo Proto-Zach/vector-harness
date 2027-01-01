@@ -51,6 +51,8 @@ import {
 import { teachEvent } from './learn/teach.js'
 import { LearnMain, LearnSidebar, useLearn } from './learn/LearnUI.js'
 import { LifeMain, LifeSidebar, useLife } from './life/LifeUI.js'
+import { SiteButtons, useSite } from './life/SitePages.js'
+import { AreaBar } from './SiteBar.js'
 import { Chat } from './ui-chat.js'
 import { Dialogs, browser, onGuide, showGuide } from './ui-dialogs.js'
 import { LogOut, Smartphone } from 'lucide-react'
@@ -115,6 +117,14 @@ function App() {
     setMenu(false)
     setSpace(next)
   }
+  const mods = useModules(),
+    [wizard, setWizard] = useState<boolean>()
+  const site = useSite(life.state, space, switchSpace)
+  // Room for the site's menu, which the desktop app has under every space.
+  const bar = site.on && !!v && wizard === false
+  useEffect(() => {
+    if (!browser) document.documentElement.classList.toggle('with-site-bar', bar)
+  }, [bar])
   // The site's menu under the page (SiteBar.tsx), and going back.
   useEffect(() => {
     if (!onSite) return
@@ -141,8 +151,6 @@ function App() {
     window.addEventListener(teachEvent, teach)
     return () => window.removeEventListener(teachEvent, teach)
   }, [])
-  const mods = useModules(),
-    [wizard, setWizard] = useState<boolean>()
   useEffect(() => {
     if (mods && wizard === undefined) setWizard(!mods.setupDone && !browser)
   }, [mods, wizard])
@@ -443,6 +451,7 @@ function App() {
           'board' +
           (browser ? ' web' : '') +
           (onSite ? ' on-site' : '') +
+          (site.on ? ' desktop-site' : '') +
           (workspace ? ' workspace-active' : '')
         }
         inert={!!mod.name || feedback}
@@ -460,11 +469,11 @@ function App() {
                 </div>
                 {sideToggle}
               </div>
-              {!onSite && <SpaceSwitch space={space} onChange={switchSpace} />}
+              {!onSite && !site.on && <SpaceSwitch space={space} onChange={switchSpace} />}
               {space === 'learn' ? (
                 <LearnSidebar learn={learn} onNavigate={() => drawer && sidebar(false)} />
               ) : space === 'life' ? (
-                <LifeSidebar life={life} onNavigate={() => drawer && sidebar(false)} />
+                <LifeSidebar life={life} site={site} onNavigate={() => drawer && sidebar(false)} />
               ) : (
                 <>
                   <nav>
@@ -565,7 +574,12 @@ function App() {
         <main className="grow stack board-main" inert={drawer && side}>
           <div className="chrome" id="mainbar">
             {(!side || drawer) && sideToggle}
-            {!working ? (
+            {space === 'life' && site.on ? (
+              <>
+                {life.view === 'today' && <SiteButtons site={site} />}
+                <span className="grow" />
+              </>
+            ) : !working ? (
               <span className="identity grow">
                 {onSite && (
                   <span className="area-mark">
@@ -661,7 +675,14 @@ function App() {
             )}
           </div>
           {space === 'learn' && <LearnMain learn={learn} compact={compact} />}
-          {space === 'life' && <LifeMain life={life} compact={compact} />}
+          {space === 'life' && (
+            <LifeMain
+              life={life}
+              site={site}
+              compact={compact}
+              covered={!!mod.name || feedback || menu || (drawer && side)}
+            />
+          )}
           <div className="work-space" hidden={!working}>
             {!p ? (
               <div className="blank" style={{ minHeight: 0, flex: 1 }}>
@@ -803,6 +824,21 @@ function App() {
           </div>
         </main>
       </div>
+      {bar && (
+        <div inert={!!mod.name || feedback}>
+          <AreaBar
+            here={site.area}
+            onGo={(event, area, href) => {
+              event.preventDefault()
+              if (drawer) sidebar(false)
+              if (area === 'work' || area === 'learn') return switchSpace(area)
+              life.show('today')
+              site.open(href)
+              switchSpace('life')
+            }}
+          />
+        </div>
+      )}
       <Dialogs key={mod.name + mod.id} modal={mod.name} id={mod.id} />
       {p && !mod.name && <FeedbackLauncher onModal={showFeedback} />}
       {toast && (
